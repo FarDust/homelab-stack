@@ -316,8 +316,19 @@ the thrash nor the leak. Evidence: the 2026-11-27 desktop memory investigation, 
   alert, no repeat for six hours across simulated runs, the reminder at exactly six hours, growth just under and at the
   step, low RAM alone repeating every 30 minutes, recovery and re-arm, state migration from 0.4.0, counter parsing
   (valid, string, float, `None`, boolean, negative, text, list, bytes), pool-tag table parsing (grow-and-retry, runaway
-  size, access denied, other status, short buffer, frees above allocations, missing tag), independent degradation of the
+  size, access denied, other status, short buffer, counter wrap, inconsistent byte counts, missing tag), independent degradation of the
   two readings to `unknown (<reason>)`, and unexpected exceptions staying visible.
 - After deploy: a forced run on the installed copy with a print-only alert command and a temporary state directory
   (`check --max-nonpaged-pct 5 --min-free-ram-gb 100000 --state-dir <temp>`, two runs) must print the new texts and real
   `page reads/s` and `File` values or `unknown (<reason>)`, and send nothing to the bridge.
+
+## Addendum 2026-11-29: pool counter wrap (0.5.1)
+
+The NT pool-tag layout uses 32-bit allocation and free counters and pointer-sized byte counts. The counters can wrap
+independently; returning an error whenever frees exceed allocations loses the diagnostic after wrap. Compute their
+difference modulo 2³² and label it as such in every alert. The result does not prove fewer than 2³² allocations are outstanding. Reject
+snapshots whose count and byte total contradict the minimum one byte per allocation, or whose zero/nonzero states differ.
+Concurrent changes can make a snapshot inconsistent; report unknown rather than invent a count and try next sample.
+This check cannot distinguish all corrupted or ambiguous values. The NT layout is undocumented and remains an explicit
+platform dependency. Verify with unit cases for wrapping, inconsistency and missing tags, and an actual live query.
+ABI reference: https://mail.geoffchappell.com/studies/windows/km/ntoskrnl/api/ex/sysinfo/pooltag.htm.

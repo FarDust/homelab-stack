@@ -99,11 +99,14 @@ def file_tag_objects(query: Callable[[int], tuple[int, bytes]], tag: bytes = b"F
     if _HEADER + count * _ENTRY.size > len(data):
         raise ProbeError(f"pool tag buffer too short for {count} entries")
     for i in range(count):
-        name, _pa, _pf, _pu, allocs, frees, _nu = _ENTRY.unpack_from(data, _HEADER + i * _ENTRY.size)
+        name, _pa, _pf, _pu, allocs, frees, used = _ENTRY.unpack_from(data, _HEADER + i * _ENTRY.size)
         if name == tag:
-            if frees > allocs:
-                raise ProbeError(f"malformed {tag!r} pool tag: {frees} frees exceed {allocs} allocations")
-            return allocs - frees
+            # ULONG counters wrap independently. This is the outstanding count modulo 2**32;
+            # see docs/adr/memory_guard_adr.md for ambiguity and non-atomic snapshot limits.
+            outstanding = (allocs - frees) % (1 << 32)
+            if (outstanding == 0) != (used == 0) or used < outstanding:
+                raise ProbeError(f"inconsistent {tag!r} pool tag counters and bytes: count {outstanding}, bytes {used}")
+            return outstanding
     raise ProbeError(f"pool tag {tag!r} not present in the table")
 
 

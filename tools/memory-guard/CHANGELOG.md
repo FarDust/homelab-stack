@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Label the pool count as modulo 2³², read wrapped 32-bit allocation counters, and report inconsistent count/byte snapshots as unknown.
+
 ## 0.5.0
 
 - The RAM alert is now named `available RAM (free + standby)` (it always measured free plus standby memory).

@@ -120,7 +120,7 @@ def test_pool_alert_names_the_condition_and_carries_the_diagnostics(tmp_path: Pa
     text = sink.sent[0]
     assert "low kernel non-paged pool" in text
     assert "non-paged pool 10.00 GiB = 32% of 31.00 GiB physical RAM (limit 6.20 GiB)" in text
-    assert "page reads/s 3,200; File pool tag objects 16,965,727" in text
+    assert "page reads/s 3,200; File pool tag objects modulo 2^32 16,965,727" in text
 
 
 def test_unreadable_diagnostics_print_unknown_with_the_reason_and_still_alert(tmp_path: Path) -> None:
@@ -130,7 +130,7 @@ def test_unreadable_diagnostics_print_unknown_with_the_reason_and_still_alert(tm
     run(tmp_path, sink, clock, [THRASH], bad)
     text = sink.sent[0]
     assert "page reads/s unknown (CIM query for PageReadsPersec failed: com_error)" in text
-    assert "File pool tag objects unknown (pool tags need elevation)" in text
+    assert "File pool tag objects modulo 2^32 unknown (pool tags need elevation)" in text
 
 
 # --- one alert per state change, reminder every 6 h ------------------------------------------------------------
@@ -272,7 +272,10 @@ def test_parse_counter_rejects_malformed_values(raw: object) -> None:
 
 def table(*rows: tuple[bytes, int, int], count: int | None = None) -> bytes:
     """A SystemPoolTagInformation buffer: header, then (tag, non-paged allocs, non-paged frees) entries."""
-    body = b"".join(struct.pack("<4sII4xQIIQ", tag, 0, 0, 0, allocs, frees, 0) for tag, allocs, frees in rows)
+    body = b"".join(
+        struct.pack("<4sII4xQIIQ", tag, 0, 0, 0, allocs, frees, (allocs - frees) % (1 << 32))
+        for tag, allocs, frees in rows
+    )
     return struct.pack("<I4x", len(rows) if count is None else count) + body
 
 
@@ -283,6 +286,26 @@ def ok(data: bytes):
 def test_file_tag_objects_is_allocations_minus_frees() -> None:
     data = table((b"Toke", 5, 1), (b"File", 17_000_000, 34_273), (b"IoFE", 9, 9))
     assert file_tag_objects(ok(data)) == 16_965_727
+
+
+def test_file_tag_objects_handles_ulong_counter_wrap() -> None:
+    assert file_tag_objects(ok(table((b"File", 5, 0xFFFF_FFFD)))) == 8
+
+
+def test_ambiguous_pool_count_is_labelled_modulo_in_alert(tmp_path: Path) -> None:
+    data = struct.pack("<I4x", 1) + struct.pack("<4sII4xQIIQ", b"File", 0, 0, 0, 5, 0, (1 << 32) + 5)
+    diagnostics = WindowsPoolDiagnostics(lambda: 1, ok(data))
+    sink, clock = Sink(), Clock()
+    run(tmp_path, sink, clock, [THRASH], diagnostics)
+    run(tmp_path, sink, clock, [THRASH], diagnostics)
+    assert "File pool tag objects modulo 2^32 5" in sink.sent[0]
+
+
+@pytest.mark.parametrize(("allocs", "frees", "used"), [(1, 1, 1), (3, 0, 2), (3, 0, 0)])
+def test_file_tag_objects_rejects_inconsistent_bytes(allocs: int, frees: int, used: int) -> None:
+    data = struct.pack("<I4x", 1) + struct.pack("<4sII4xQIIQ", b"File", 0, 0, 0, allocs, frees, used)
+    with pytest.raises(ProbeError, match="inconsistent"):
+        file_tag_objects(ok(data))
 
 
 def test_file_tag_objects_grows_the_buffer_on_length_mismatch() -> None:
@@ -337,7 +360,6 @@ def test_file_tag_objects_denied_names_elevation() -> None:
     [
         (b"", "shorter than its header"),
         (table((b"File", 1, 0), count=5), "too short"),
-        (table((b"File", 1, 5)), "frees exceed"),
         (table((b"Toke", 1, 0)), "not present"),
     ],
 )
