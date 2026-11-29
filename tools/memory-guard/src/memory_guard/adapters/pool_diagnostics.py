@@ -104,7 +104,7 @@ def file_tag_objects(query: Callable[[int], tuple[int, bytes]], tag: bytes = b"F
             # ULONG counters wrap independently. This is the outstanding count modulo 2**32;
             # see docs/adr/memory_guard_adr.md for ambiguity and non-atomic snapshot limits.
             outstanding = (allocs - frees) % (1 << 32)
-            if (outstanding == 0) != (used == 0) or used < outstanding:
+            if used < outstanding or (outstanding == 0 and 0 < used < (1 << 32)):
                 raise ProbeError(f"inconsistent {tag!r} pool tag counters and bytes: count {outstanding}, bytes {used}")
             return outstanding
     raise ProbeError(f"pool tag {tag!r} not present in the table")

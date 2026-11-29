@@ -327,7 +327,8 @@ the thrash nor the leak. Evidence: the 2026-11-27 desktop memory investigation, 
 The NT pool-tag layout uses 32-bit allocation and free counters and pointer-sized byte counts. The counters can wrap
 independently; returning an error whenever frees exceed allocations loses the diagnostic after wrap. Compute their
 difference modulo 2³² and label it as such in every alert. The result does not prove fewer than 2³² allocations are outstanding. Reject
-snapshots whose count and byte total contradict the minimum one byte per allocation, or whose zero/nonzero states differ.
+snapshots whose count and byte total contradict the minimum one byte per allocation; a zero modulo count with at least
+2³² bytes can represent a full counter cycle and remains a labelled modulo reading.
 Concurrent changes can make a snapshot inconsistent; report unknown rather than invent a count and try next sample.
 This check cannot distinguish all corrupted or ambiguous values. The NT layout is undocumented and remains an explicit
 platform dependency. Verify with unit cases for wrapping, inconsistency and missing tags, and an actual live query.

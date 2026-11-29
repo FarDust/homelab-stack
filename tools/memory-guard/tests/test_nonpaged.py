@@ -292,6 +292,11 @@ def test_file_tag_objects_handles_ulong_counter_wrap() -> None:
     assert file_tag_objects(ok(table((b"File", 5, 0xFFFF_FFFD)))) == 8
 
 
+def test_zero_modulo_with_possible_full_counter_cycle_is_valid() -> None:
+    data = struct.pack("<I4x", 1) + struct.pack("<4sII4xQIIQ", b"File", 0, 0, 0, 1, 1, 1 << 32)
+    assert file_tag_objects(ok(data)) == 0
+
+
 def test_ambiguous_pool_count_is_labelled_modulo_in_alert(tmp_path: Path) -> None:
     data = struct.pack("<I4x", 1) + struct.pack("<4sII4xQIIQ", b"File", 0, 0, 0, 5, 0, (1 << 32) + 5)
     diagnostics = WindowsPoolDiagnostics(lambda: 1, ok(data))
