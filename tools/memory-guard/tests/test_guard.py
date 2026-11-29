@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -20,6 +21,13 @@ T0 = datetime(2026, 11, 25, 15, 0, tzinfo=UTC)
 LOW = MemorySample(70 * GIB, 78 * GIB - 1, 5 * GIB, 9 * GIB, 64 * GIB)  # free virtual just under 8 GiB
 LOW_RAM = MemorySample(10 * GIB, 78 * GIB, GIB // 2, 9 * GIB, 64 * GIB)
 OK = MemorySample(30 * GIB, 78 * GIB, 8 * GIB, 9 * GIB, 64 * GIB)
+
+
+def test_cli_version_matches_project_manifest() -> None:
+    manifest = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    result = CliRunner().invoke(app, ["version"])
+    assert result.exit_code == 0
+    assert result.stdout.strip() == manifest["project"]["version"]
 
 
 class FakeProbe:

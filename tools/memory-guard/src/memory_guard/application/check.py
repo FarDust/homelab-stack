@@ -71,7 +71,9 @@ class CheckMemory:
         ]
         if self._diagnostics is not None:
             d = self._diagnostics()
-            lines.append(f"page reads/s {show(d.page_reads_per_s)}; File pool tag objects {show(d.file_pool_objects)}")
+            lines.append(
+                f"page reads/s {show(d.page_reads_per_s)}; File pool tag objects modulo 2^32 {show(d.file_pool_objects)}"
+            )
         lines.append(f"top {len(top)} processes by private bytes ({skipped} unreadable):")
         lines += [f"  {p.pid} {p.name} {gib(p.private_bytes)}" for p in top]
         lines += notes
