@@ -4,9 +4,10 @@ Description=Node retention guard: publish free-space metric, prune when / is und
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/node-retention.env
-# Install the tool's venv with copies: symlinks into the shared uv cache break when another uv run garbage-collects the archive (ADR node_disk_retention_adr.md, "Self-contained tool venv").
+# Keep imports independent of the uv cache; see docs/adr/node_disk_retention_adr.md.
 Environment=UV_LINK_MODE=copy
 WorkingDirectory=%h/node-retention
+ExecStartPre=%h/node-retention/.venv/bin/python -c "import rich.console, psutil"
 ExecStart=%h/.local/bin/uv run --python 3.13 --project %h/node-retention node-retention guard
 Nice=10
 IOSchedulingClass=idle

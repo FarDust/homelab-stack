@@ -15,6 +15,20 @@ uv run --project tools/node-retention node-retention verify-images # exit 1 when
 Configuration comes from `NODE_RETENTION_*` variables (see `deploy/node-retention.env.example`). Two user
 timers run it: `node-retention-guard` every 10 minutes and `node-retention-apply` every 6 hours.
 
+## Deploy and upgrade
+
+After installing each reviewed release at the project's deployed directory, rebuild its
+environment with copies, including on upgrades. A plain sync may retain existing symlinks:
+
+```bash
+UV_LINK_MODE=copy uv sync --frozen --reinstall --python 3.13 --project "$HOME/node-retention"
+```
+
+Run `"$HOME/node-retention/.venv/bin/python" -c 'import rich.console, psutil'` and
+check both user units after deploying their updated definitions. A failed import or
+unit is an explicit deployment failure. Preserve the previous release for rollback;
+reinstall that release with the same command before starting its units.
+
 Protected images: `NODE_RETENTION_PROTECTED_IMAGE_REFS` is a JSON object of image reference to expected image id
 (empty by default; the node's private settings file supplies the real value, nothing node-specific is committed).
 Every image prune is refused, and the command exits 1, when a reference is missing or resolves to another id. Any

@@ -202,7 +202,7 @@ On 2026-11-30 08:36 UTC frost-fang `/ps` was again at 100 % of its blocks (5.9 G
 
 ### Decision
 
-The deploy units set `UV_LINK_MODE=copy`, and the deploy procedure installs the venv with `UV_LINK_MODE=copy uv sync --frozen --reinstall`. The tool's runtime does not depend on a cache that other writers prune. Version 0.7.1.
+The deploy units set `UV_LINK_MODE=copy`, and the deploy procedure installs or rebuilds the venv with `UV_LINK_MODE=copy uv sync --frozen --reinstall`. The units check runtime imports before each run and fail explicitly if the environment is broken. The tool's runtime does not depend on a cache that other writers prune. The caller that created the symlinked environment is unknown: a historical gate fixture contains a symlink default, but is not evidence that the live installation used it. Version 0.7.1.
 
 ### Alternatives
 
@@ -212,8 +212,8 @@ The deploy units set `UV_LINK_MODE=copy`, and the deploy procedure installs the 
 
 ### Consequences
 
-The venv costs about 40 MB of real files and survives any cache pruning, including this tool's own. Failure of the tool itself remains silent unless something watches the unit: a failed `node-retention-apply.service` or `node-retention-guard.service` is an alarm and is tracked as an open item below. The pytest scratch policy does not count inodes: the LV has 393,216 inodes for 5.9 GB, so a few runs with 50,000-70,000 files each exhaust inodes before the 4 GiB cap acts. A follow-up adds an inode cap.
+The venv costs about 40 MB of real files and survives cache pruning. The existing `NodeRetentionStale` alert detects an old check timestamp; Prometheus recorded it firing during the incident, while notification delivery remains unverified. A missing series is not detected by that expression. `NodeRetentionMetricsMissing` checks the one currently verified retention host through the node-exporter discovery identity, and `NodeRetentionExpectedExporterMissing` distinguishes loss of that exporter. This is an explicit current-deployment selector, not a placement constraint or an inventory for future nodes: the retention deployment owner must update it when adding or moving a deployment and verify the discovered identity and alert tests. The pytest scratch policy does not count inodes, so inode exhaustion can precede the byte cap.
 
 ### Verification
 
-On the node: `.venv/bin/python -c "import rich.console"`, `systemctl --user start node-retention-guard.service` finishing with exit 0, `df /ps` and `df -i /ps` before and after the sweep, and a later guard run finishing green. Before and after numbers are in the agent memory vault under `Learnings/frost-fang/`.
+`tests/test_deploy_units.py` checks the environment mode and preflight on both uv units; `tests/prometheus/node-retention-and-minecraft-alerts.test.yml` covers missing metrics, missing exporter, healthy target and stale timestamps. On the node: `.venv/bin/python -c "import rich.console, psutil"`, `systemctl --user start node-retention-guard.service` finishing with exit 0, `df /ps` and `df -i /ps` before and after the sweep, and a later guard run finishing green. Before and after numbers are in the agent memory vault under `Learnings/frost-fang/`.

@@ -2,7 +2,7 @@
 
 ## 0.7.1
 
-- Deploy units set `UV_LINK_MODE=copy`, and the deploy procedure installs the tool's own venv with `UV_LINK_MODE=copy uv sync --frozen`. On frost-fang the 0.7.0 venv held symlinks into `~/.cache/uv/archive-v0`; when that archive entry was garbage-collected the tool failed on import (`No module named 'rich.console'`) from 2026-11-27 18:18 UTC, every apply and guard run failed for three days, and `/ps` filled again (100 % of its blocks and of its 393,216 inodes) because the pytest scratch sweep never ran.
+- Deploy units set `UV_LINK_MODE=copy`; the documented upgrade rebuilds existing environments with `UV_LINK_MODE=copy uv sync --frozen --reinstall`. A 0.7.0 environment held symlinks into the shared uv archive; after its archive entry disappeared, imports and scheduled retention runs failed. The caller that created the symlinks is unproven.
 
 ## 0.7.0
 

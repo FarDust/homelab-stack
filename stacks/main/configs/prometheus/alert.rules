@@ -247,6 +247,27 @@ groups:
       summary: "Retention guard on {{ $labels.host }} has not run"
       description: "No retention guard or prune run was recorded for more than an hour on {{ $labels.host }}. Check the systemd user timers node-retention-guard and node-retention-apply."
 
+  # Current verified deployment target; see docs/adr/node_disk_retention_adr.md.
+  - alert: NodeRetentionMetricsMissing
+    expr: node_uname_info{job="node-exporter",nodename="frost-fang"} unless on (job, instance) node_retention_last_check_timestamp_seconds{job="node-exporter"}
+    for: 10m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Retention metrics missing on {{ $labels.nodename }}"
+      description: "The expected node exporter is present but has no retention check timestamp. Check the retention units and textfile collector."
+
+  - alert: NodeRetentionExpectedExporterMissing
+    expr: absent(node_uname_info{job="node-exporter",nodename="frost-fang"})
+    for: 10m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Retention node exporter missing on {{ $labels.nodename }}"
+      description: "The expected retention node is not visible in node exporter discovery. Check the node, exporter and Prometheus scrape path."
+
   - alert: NodeRetentionRunFailed
     expr: node_retention_last_run_success == 0
     for: 5m
