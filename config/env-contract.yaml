@@ -3931,6 +3931,30 @@ variables:
   required: true
   description: Protected source file for the service identity credential.
   example: <protected-secret-file>
+- name: TRUST_AGENT_REGISTRY_TOKEN_REPOSITORY
+  kind: literal
+  owner: main/trust-agent
+  used_by:
+  - main/trust-agent
+  required: true
+  description: Registry repository allowed for read tokens.
+  example: <registry-repository>
+- name: TRUST_AGENT_REGISTRY_TOKEN_TARGET_PRINCIPAL
+  kind: literal
+  owner: main/trust-agent
+  used_by:
+  - main/trust-agent
+  required: true
+  description: Email of the reader-only service account Trust Agent impersonates for registry read tokens.
+  example: <reader-service-account-email>
+- name: TRUST_AGENT_REGISTRY_TOKEN_INDEX_URL
+  kind: literal
+  owner: main/trust-agent
+  used_by:
+  - main/trust-agent
+  required: true
+  description: Simple index URL of the private Python registry repository, ending in /simple/.
+  example: https://<location>-python.pkg.dev/<project>/<repository>/simple/
 - name: TRUST_AGENT_CONFIG_VERSION
   kind: literal
   owner: main/trust-agent
