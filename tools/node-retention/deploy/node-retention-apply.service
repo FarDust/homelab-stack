@@ -4,6 +4,8 @@ Description=Node retention: plan, manifest, prune, ledger row and metrics
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/node-retention.env
+# Install the tool's venv with copies: symlinks into the shared uv cache break when another uv run garbage-collects the archive (ADR node_disk_retention_adr.md, "Self-contained tool venv").
+Environment=UV_LINK_MODE=copy
 WorkingDirectory=%h/node-retention
 ExecStart=%h/.local/bin/uv run --python 3.13 --project %h/node-retention node-retention apply
 Nice=10
