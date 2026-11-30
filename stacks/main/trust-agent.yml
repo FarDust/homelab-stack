@@ -38,9 +38,9 @@ services:
       - OPERATIONAL_FLAG_ADMIN_TOKEN_FILE=/run/secrets/trust_agent_unleash_admin
       - OPERATIONAL_FLAG_SERVICE_SECRET_FILE=/run/secrets/trust_agent_japan_service_credential
       # Registry read tokens for the CI worker; registry identity is supplied by configuration.
-      - REGISTRY_TOKEN_REPOSITORY=${TRUST_AGENT_REGISTRY_TOKEN_REPOSITORY?err}
-      - REGISTRY_TOKEN_TARGET_PRINCIPAL=${TRUST_AGENT_REGISTRY_TOKEN_TARGET_PRINCIPAL?err}
-      - REGISTRY_TOKEN_INDEX_URL=${TRUST_AGENT_REGISTRY_TOKEN_INDEX_URL?err}
+      - REGISTRY_TOKEN_REPOSITORY=${TRUST_AGENT_REGISTRY_TOKEN_REPOSITORY:?err}
+      - REGISTRY_TOKEN_TARGET_PRINCIPAL=${TRUST_AGENT_REGISTRY_TOKEN_TARGET_PRINCIPAL:?err}
+      - REGISTRY_TOKEN_INDEX_URL=${TRUST_AGENT_REGISTRY_TOKEN_INDEX_URL:?err}
       - REGISTRY_TOKEN_LIFETIME_S=600
       - REGISTRY_TOKEN_SOURCE_CREDENTIALS_FILE=/run/secrets/trust_agent_gcp_registry_token_source
     secrets:
