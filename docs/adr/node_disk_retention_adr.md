@@ -193,3 +193,27 @@ A failed run's scratch is available for at most two hours: a dead run goes after
 ### Verification
 
 `tests/test_pytest_scratch.py`: dead and recent runs, live pid, unknown names, the cap order, running ledger job, the full plan and the allowed-target check. On the node: `df /ps` before and after an apply, and no `ENOSPC` in new CI logs over the stated window.
+
+## Self-contained tool venv (2026-11-30, owner lira, review 2026-12-14)
+
+### Context
+
+On 2026-11-30 08:36 UTC frost-fang `/ps` was again at 100 % of its blocks (5.9 GB) and of its inodes (393,216), and CI fallback runs failed with spurious errors. The 0.7.0 sweep of `/ps` was deployed and had worked until 2026-11-27 12:21 UTC. From the 18:18 UTC run on, every `node-retention-apply` and `node-retention-guard` run (6 h and 10 min timers) failed on import: `ModuleNotFoundError: No module named 'rich.console'`. The tool's `.venv` held symlinks into `~/.cache/uv/archive-v0/<hash>/`; that archive entry no longer existed (uv garbage-collects archive entries that no cache entry references, and several uv versions and lanes share the cache), so the venv was a set of dangling links. `uv run --project` did not repair it, because the dist-info metadata was still present. Three days of pytest runs then left 64 dead `run-*` directories on the volume, each up to 70,000 files.
+
+### Decision
+
+The deploy units set `UV_LINK_MODE=copy`, and the deploy procedure installs or rebuilds the venv with `UV_LINK_MODE=copy uv sync --frozen --reinstall`. The units check runtime imports before each run and fail explicitly if the environment is broken. The tool's runtime does not depend on a cache that other writers prune. The caller that created the symlinked environment is unknown: a historical gate fixture contains a symlink default, but is not evidence that the live installation used it. Version 0.7.1.
+
+### Alternatives
+
+- `uv sync` with the default link mode after each failure: repairs the symptom, and the next archive collection breaks it again.
+- A dedicated `UV_CACHE_DIR` for the tool: isolates it but keeps a second cache to retain; a copy of about 40 MB is cheaper.
+- A venv outside uv (system site packages): rejected; uv owns environments here.
+
+### Consequences
+
+The venv costs about 40 MB of real files and survives cache pruning. The existing `NodeRetentionStale` alert detects an old check timestamp; Prometheus recorded it firing during the incident, while notification delivery remains unverified. A missing series is not detected by that expression. `NodeRetentionMetricsMissing` checks the one currently verified retention host through the node-exporter discovery identity, and `NodeRetentionExpectedExporterMissing` distinguishes loss of that exporter. This is an explicit current-deployment selector, not a placement constraint or an inventory for future nodes: the retention deployment owner must update it when adding or moving a deployment and verify the discovered identity and alert tests. The pytest scratch policy does not count inodes, so inode exhaustion can precede the byte cap.
+
+### Verification
+
+`tests/test_deploy_units.py` checks the environment mode and preflight on both uv units; `tests/prometheus/node-retention-and-minecraft-alerts.test.yml` covers missing metrics, missing exporter, healthy target and stale timestamps. On the node: `.venv/bin/python -c "import rich.console, psutil"`, `systemctl --user start node-retention-guard.service` finishing with exit 0, `df /ps` and `df -i /ps` before and after the sweep, and a later guard run finishing green. Before and after numbers are in the agent memory vault under `Learnings/frost-fang/`.

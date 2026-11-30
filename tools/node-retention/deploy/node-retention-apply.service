@@ -4,7 +4,10 @@ Description=Node retention: plan, manifest, prune, ledger row and metrics
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/node-retention.env
+# Keep imports independent of the uv cache; see docs/adr/node_disk_retention_adr.md.
+Environment=UV_LINK_MODE=copy
 WorkingDirectory=%h/node-retention
+ExecStartPre=%h/node-retention/.venv/bin/python -c "import rich.console, psutil"
 ExecStart=%h/.local/bin/uv run --python 3.13 --project %h/node-retention node-retention apply
 Nice=10
 IOSchedulingClass=idle

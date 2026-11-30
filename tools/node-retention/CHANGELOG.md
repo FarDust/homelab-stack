@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- Deploy units set `UV_LINK_MODE=copy`; the documented upgrade rebuilds existing environments with `UV_LINK_MODE=copy uv sync --frozen --reinstall`. A 0.7.0 environment held symlinks into the shared uv archive; after its archive entry disappeared, imports and scheduled retention runs failed. The caller that created the symlinks is unproven.
+
 ## 0.7.0
 
 - Pytest scratch volumes: `pytest_scratch_roots` (for example the `/ps` LV behind `HEADLESS_PYTEST_SCRATCH_ROOT`) are
