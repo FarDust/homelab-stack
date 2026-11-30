@@ -37,6 +37,12 @@ services:
       - FIREFLY_PAT_FILE=/run/secrets/trust_agent_firefly_accounting_api_token
       - OPERATIONAL_FLAG_ADMIN_TOKEN_FILE=/run/secrets/trust_agent_unleash_admin
       - OPERATIONAL_FLAG_SERVICE_SECRET_FILE=/run/secrets/trust_agent_japan_service_credential
+      # Registry read tokens for the CI worker; registry identity is supplied by configuration.
+      - REGISTRY_TOKEN_REPOSITORY=${TRUST_AGENT_REGISTRY_TOKEN_REPOSITORY:?err}
+      - REGISTRY_TOKEN_TARGET_PRINCIPAL=${TRUST_AGENT_REGISTRY_TOKEN_TARGET_PRINCIPAL:?err}
+      - REGISTRY_TOKEN_INDEX_URL=${TRUST_AGENT_REGISTRY_TOKEN_INDEX_URL:?err}
+      - REGISTRY_TOKEN_LIFETIME_S=600
+      - REGISTRY_TOKEN_SOURCE_CREDENTIALS_FILE=/run/secrets/trust_agent_gcp_registry_token_source
     secrets:
       - source: trust_agent_unleash_admin
         target: trust_agent_unleash_admin
@@ -50,6 +56,8 @@ services:
         target: trust_agent_litellm_key
       - source: trust_agent_firefly_accounting_api_token
         target: trust_agent_firefly_accounting_api_token
+      - source: trust_agent_gcp_registry_token_source
+        target: trust_agent_gcp_registry_token_source
     deploy:
       mode: replicated
       replicas: 1
@@ -158,3 +166,6 @@ secrets:
   trust_agent_firefly_accounting_api_token:
     name: trust_agent_firefly_accounting_api_token-${TRUST_AGENT_CONFIG_VERSION:?err}
     file: ../../secrets/fireflyiii/accounting_api_token
+  trust_agent_gcp_registry_token_source:
+    name: trust_agent_gcp_registry_token_source-${TRUST_AGENT_CONFIG_VERSION:?err}
+    file: ../../secrets/trust-agent/gcp_registry_token_source.json

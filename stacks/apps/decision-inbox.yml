@@ -33,6 +33,12 @@ services:
       DECISION_INBOX_ISSUERS: >-
         [{"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "audience": "decision-inbox"},
         {"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services", "audience": "decision-inbox"}]
+      # MCP resource identifier base and authorization servers.
+      DECISION_INBOX_PUBLIC_URL: https://decision-inbox.${LOCAL_DOMAIN?err}
+      DECISION_INBOX_MCP_AUTHORIZATION_SERVERS: >-
+        ["https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services"]
+      # Readable names of service-account clients.
+      DECISION_INBOX_CLIENT_LABELS: '{"decision-inbox-agent": "Decision Inbox agent"}'
       DECISION_INBOX_FLAGS_URL: https://flags.${LOCAL_DOMAIN?err}
       DECISION_INBOX_FLAGS_TOKEN_FILE: /run/secrets/decision_inbox_flags_token
     deploy:
