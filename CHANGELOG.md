@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: `disk-cleanup` runs `configs/maintenance/image-retention.sh`. Hourly it tags service-spec and previous-spec digests (managers) and the newest 3 digests per repository as `retained-*`, so no prune deletes images pulled by digest only. Daily it releases old stale tags and runs the same Docker prunes. Rolling out a change to the script needs `--bump-config`. See `docs/adr/deploy_source_binding_and_image_retention_adr.md`.
+- `cluster-utils` 0.2.0 (nested repository): `deploy service` and `deploy stack` stop before any `.env` or Swarm change unless the compose file and every local file it reads are byte-identical to a freshly fetched `origin/main`. The only bypass is `--allow-unreviewed-source "<reason>"`. Same ADR.
 - Fix: restore four services left at 0/1. MinIO moves to the digest-pinned Chainguard build of the community source (`cgr.dev/chainguard/minio`, run as root for the existing volume) because the upstream images were withdrawn; Firecrawl Playwright (live shape persisted, digest pinned) and the Firefly upload backup use `restart_policy.condition: any` with a 300 s window so a node loss or exit 0 refills the slot. See `docs/adr/zero_replica_service_recovery_adr.md`.
 - `tools/node-retention` 0.7.1: reinstall the tool environment with copies to remove its dependency on shared uv-cache entries. See `docs/adr/node_disk_retention_adr.md`.
 - Lower the `llms-governance_open-webui` memory limit from 8G to 3G and add a 768M reservation (7-day peak 644 MB resident, 1,245 MB with swap). No swap setting is added; the benefit is small because the swapped pages are cold. See `docs/adr/open_webui_memory_limit_adr.md`.
