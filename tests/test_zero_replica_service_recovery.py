@@ -35,14 +35,16 @@ def test_playwright_refills_its_slot_and_keeps_live_shape() -> None:
     assert deploy["placement"]["max_replicas_per_node"] == 1
     assert deploy["placement"]["constraints"] == ["node.labels.load.tier != light"]
     policy = deploy["restart_policy"]
-    assert policy["condition"] == "any" and policy["window"] == "300s"
+    assert policy == {"condition": "any", "delay": "5s", "max_attempts": 10, "window": "300s"}
 
 
 def test_firefly_upload_backup_refills_its_slot_next_to_firefly() -> None:
     backup = _service("stacks/productivity/finance.yml", "firefly-upload-backup")
     firefly = _service("stacks/productivity/finance.yml", "fireflyiii")
     policy = backup["deploy"]["restart_policy"]
-    assert policy["condition"] == "any" and policy["window"] == "300s"
+    assert policy == {"condition": "any", "delay": "10s", "max_attempts": 10, "window": "300s"}
+    # condition any is only safe while the script stays long-running; BACKUP_ONCE=true would loop backups.
+    assert not any("BACKUP_ONCE" in str(e) for e in backup.get("environment", []))
     assert backup["deploy"]["placement"] == firefly["deploy"]["placement"]
     assert "node.labels.storage.manager == true" in backup["deploy"]["placement"]["constraints"]
 

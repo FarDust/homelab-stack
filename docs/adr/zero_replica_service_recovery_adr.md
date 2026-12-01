@@ -54,10 +54,18 @@ container uses them.
   MLflow; Chainguard's public build avoids it.
 - `bitnamilegacy/minio` or the `pgsty/minio` fork: legacy and unmaintained, or below the adoption bar.
 - Raise `max_attempts` only: a graceful exit 0 still leaves an `on-failure` slot empty.
+- `max_attempts: 0` (unlimited): rejected; a real crash loop would restart forever and hide the fault from the
+  crash-loop sentinel.
 
 ## Consequences
 
 - The MinIO console of current community releases is reduced to the object browser.
+- `condition: any` with `max_attempts: 10` in a 300 s window still ends at 0/1 after ten failures inside five
+  minutes (a real crash loop). The window only limits which restarts are counted; Swarm schedules nothing after
+  exhaustion. Recovery after fixing the cause: `uv run cluster-utils deploy service <name> --compose-file <stack>
+  --stack-name <stack> --force`.
+- Objects of the `k8s-hot` bucket were transitioned by ILM to the remote tier `GCS-K8S-COLD`; reading them needs
+  egress to that tier (small GCS egress per read).
 - The Chainguard `latest` digest moves; updates are a reviewed digest change, rehearsed on a copy of the volume.
 - MLflow still depends on the image being present on the leader; a re-pull after a prune needs a fresh deploy with
   registry credentials. Excluding images that service specs reference from `docker-safe-prune` is the follow-up
@@ -67,12 +75,19 @@ container uses them.
 
 - Before the change: tar of `main-storage_minio_data` in the operator's `minio-backups` directory on the manager
   (`minio_data-20261201T185303Z.tar.gz`, sha256 `3f9cfb87...`). The Chainguard image served a copy of the volume
-  with the production credentials on an internal network and listed 32 buckets, matching the 32 on disk.
+  with the production credentials on an internal network and listed 32 buckets, matching the 32 on disk. A full
+  GET of every object in every bucket on the copy (MinIO verifies its bitrot checksums on read) and a 3 MiB
+  PUT/GET round trip with matching sha256 are recorded in the PR; the only unreadable objects were the nine
+  tiered `k8s-hot` objects, because the rehearsal network has no egress.
 - `tests/test_zero_replica_service_recovery.py` checks the image pins, the restart policies and the placement.
 - After deploy: each service 1/1; MinIO `/minio/health/live` 200 and 32 buckets; MLflow `/health` 200; Firecrawl
   worker reaches `playwright:3000`; the backup receipt reports `source_file_count` equal to the volume's file count.
 
 ## Rollback
 
-`docker service rollback <service>` returns the previous spec of each service. MinIO data is untouched by the image
-change; the tar above restores it if needed.
+- Firecrawl Playwright, Firefly upload backup, MLflow: `docker service rollback <service>` returns the previous
+  spec; their images are still available.
+- MinIO: the previous upstream image can no longer be pulled, so a spec rollback is not a recovery path. Roll
+  forward to another Chainguard digest, or stop the service and restore the volume from the tar (verify its
+  sha256 first). A newer MinIO binary may rewrite on-disk metadata as it heals or updates objects, so the tar,
+  not the live volume, is the pre-change state.
