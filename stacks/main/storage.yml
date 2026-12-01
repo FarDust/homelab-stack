@@ -297,7 +297,11 @@ services:
         - "traefik.swarm.network=traefik-public"
 
   minio:
-    image: quay.io/minio/minio:latest
+    # Upstream quay.io/docker.io MinIO images were withdrawn (pulls denied since 2026-11); Chainguard builds the
+    # AGPL community source. Root keeps the existing root-owned xl-single volume readable; as decided in
+    # docs/adr/zero_replica_service_recovery_adr.md
+    image: cgr.dev/chainguard/minio:latest@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
+    user: "0:0"
     networks:
       - traefik-public
     volumes:
