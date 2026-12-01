@@ -15,9 +15,9 @@ import pytest
 
 from node_retention import cli
 from node_retention.adapters.git_custody import GitCustody
+from node_retention.application.applying import Applier
 from node_retention.application.planning import Planner, Ports
 from node_retention.domain.errors import SourceCustodyUnknownError
-from node_retention.application.applying import Applier
 from node_retention.domain.models import Outcome
 from tests.fakes import (
     GIB,
