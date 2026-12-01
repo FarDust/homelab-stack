@@ -11,6 +11,10 @@ Rules, evaluated per tree and then for the whole directory:
 3b. any other tree untouched for `shm_idle_minutes` (120 min) goes when its lane has no job running (a job waiting
     for admission holds no tree, and the placeholder lane `unspecified` owns nothing);
 4. while the directory exceeds `shm_cap_gib`, the oldest trees idle for at least `shm_cap_min_idle_minutes` go first.
+
+Under every rule a tree that holds Git work kept nowhere else (uncommitted or untracked changes, commits, tags or
+stashes on no remote-tracking branch), or whose custody cannot be observed, is kept (section "Tmpfs collection apart
+from the root hold").
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from node_retention.config import Settings
+from node_retention.domain.errors import SourceCustodyUnknownError
 from node_retention.domain.models import Candidate, Category, Skipped, TreeStats
 from node_retention.domain.rules import in_use, job_lanes, job_pid, lane_of, parse_job_record
 
@@ -47,7 +52,7 @@ class ShmTreePolicy:
         self._s = settings
         self._p = ports
         self._held = held
-        self._gate = gate
+        self._policy_gate = gate
         self._skipped = skipped
         self._now = now
 
@@ -132,6 +137,30 @@ class ShmTreePolicy:
             )
         )
         return None, self._usable(path)
+
+    def _gate(
+        self, path: str, category: Category, min_age_s: float, reason: str, idle_s: float | None
+    ) -> Candidate | None:
+        """The planner's gate, then source custody: a tree holding Git work kept nowhere else, or whose custody
+        cannot be observed, is never a candidate under any rule, the cap included."""
+        cand = self._policy_gate(path, category, min_age_s, reason, idle_s)
+        if cand is None:
+            return None
+        try:
+            unpreserved = self._p.custody.unpreserved_work(path)
+        except SourceCustodyUnknownError as exc:
+            unpreserved = f"source custody unknown: {exc}"
+        if unpreserved is not None:
+            self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=unpreserved))
+            return None
+        # The custody check reads `.git` and may refresh atimes; a write during it keeps the tree, and apply then
+        # compares against what was seen after the check instead of the idle window.
+        after = self._p.fs.stats(path)
+        if after.newest_mtime > self._now - cand.age_seconds + 1.0:
+            reason = "written during the source custody check"
+            self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=reason))
+            return None
+        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
 
     def _usable(self, path: str) -> bool:
         """True unless a process or container uses the tree (the cap never evicts those)."""

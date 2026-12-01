@@ -66,6 +66,15 @@ class Docker(Protocol):
     def dangling_images_reclaimable(self) -> int: ...
 
 
+class SourceCustody(Protocol):
+    def unpreserved_work(self, path: str) -> str | None:
+        """Why `path` holds source work kept nowhere else (uncommitted changes, stashes, commits on no remote), or None.
+
+        Raises `SourceCustodyUnknownError` when that cannot be determined, so the caller keeps the tree.
+        """
+        ...
+
+
 class Ledger(Protocol):
     def append(self, row: dict[str, object]) -> None: ...
 

@@ -9,7 +9,7 @@ from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metr
 from node_retention.application.planning import Ports
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.config import Settings
-from node_retention.domain.errors import ImageLookupError, PartialPruneError
+from node_retention.domain.errors import ImageLookupError, PartialPruneError, SourceCustodyUnknownError
 from node_retention.domain.models import (
     Candidate,
     Category,
@@ -167,9 +167,22 @@ class Applier:
         if self._unsafe(entry, c):
             return
         st = p.fs.stats(c.path)
-        if p.clock.now() - st.newest_ts < c.min_idle_seconds:
+        if c.activity_baseline_ts is not None:
+            recent = st.newest_ts > c.activity_baseline_ts + 1.0
+        else:
+            recent = p.clock.now() - st.newest_ts < c.min_idle_seconds
+        if recent:
             entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "used since the plan was made"
             return
+        if c.category is Category.SHM:
+            if self._unpreserved(entry, c):
+                return
+            # The custody check takes time and reads the tree (atimes move); a write during it keeps the tree.
+            after = p.fs.stats(c.path)
+            if after.newest_mtime > st.newest_mtime:
+                entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "written during the source custody check"
+                return
+            st = after
         if st.has_socket:
             entry.outcome, entry.detail = Outcome.SKIPPED_OPEN, "holds a Unix socket"
             return
@@ -189,6 +202,17 @@ class Applier:
             entry.outcome, entry.detail = Outcome.FAILED, "path still exists after removal"
             return
         entry.outcome, entry.freed_bytes = Outcome.DELETED, st.size_bytes
+
+    def _unpreserved(self, entry: ManifestEntry, c: Candidate) -> bool:
+        """Re-check source custody just before removing a tmpfs tree; unknown custody keeps it."""
+        try:
+            reason = self._p.custody.unpreserved_work(c.path)
+        except SourceCustodyUnknownError as exc:
+            reason = f"source custody unknown: {exc}"
+        if reason is None:
+            return False
+        entry.outcome, entry.detail = Outcome.SKIPPED_UNPRESERVED_SOURCE, reason
+        return True
 
     def _unsafe(self, entry: ManifestEntry, c: Candidate, *, whole_path_resolves: bool = False) -> bool:
         """Re-check path safety just before deleting, re-reading the job ledger (an unreadable one raises)."""

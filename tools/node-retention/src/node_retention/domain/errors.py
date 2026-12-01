@@ -23,6 +23,10 @@ class PartialPruneError(IncompleteTreeError):
         self.freed_bytes = freed_bytes
         self.removed_path_bytes_hex = tuple(removed_path_bytes_hex)
 
+class SourceCustodyUnknownError(RetentionError):
+    """Whether a tree holds source work kept nowhere else could not be determined: keep the tree."""
+
+
 class IncompleteProcessScanError(RetentionError):
     """A process reference could not be inspected; consumers are unknown."""
 

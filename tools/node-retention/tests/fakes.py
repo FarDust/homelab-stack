@@ -180,6 +180,23 @@ class FakePrs:
         return None if self.value is None else set(self.value)
 
 
+class FakeCustody:
+    """SourceCustody port: trees in `work` hold unpreserved work, trees in `unknown` cannot be observed."""
+
+    def __init__(self, work: dict[str, str] | None = None, unknown: set[str] | None = None) -> None:
+        self.work = work or {}
+        self.unknown = unknown or set()
+        self.asked: list[str] = []
+
+    def unpreserved_work(self, path: str) -> str | None:
+        from node_retention.domain.errors import SourceCustodyUnknownError
+
+        self.asked.append(path)
+        if path in self.unknown:
+            raise SourceCustodyUnknownError(f"cannot walk {path}")
+        return self.work.get(path)
+
+
 class FakePublisher:
     def __init__(self) -> None:
         self.files: dict[str, str] = {}
