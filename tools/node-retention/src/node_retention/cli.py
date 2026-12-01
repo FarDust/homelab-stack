@@ -14,6 +14,7 @@ from rich.console import Console
 from rich.table import Table
 
 from node_retention.adapters.docker_cli import DockerCli
+from node_retention.adapters.git_custody import GitCustody
 from node_retention.adapters.local import (
     JsonlLedger,
     LocalFileSystem,
@@ -67,6 +68,7 @@ def _ports(settings: Settings) -> Ports:
         clock=clock,
         jobs=_job_ledger(settings),
         prs=OpenPrsFile(settings.open_prs_file, settings.open_prs_max_age_hours * 3600, clock),
+        custody=GitCustody(),
     )
 
 

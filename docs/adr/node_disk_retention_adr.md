@@ -223,3 +223,41 @@ The venv costs about 40 MB of real files and survives cache pruning. The existin
 ### Verification
 
 `tests/test_deploy_units.py` checks the environment mode and preflight on both uv units; `tests/prometheus/node-retention-and-minecraft-alerts.test.yml` covers missing metrics, missing exporter, healthy target and stale timestamps. On the node: `.venv/bin/python -c "import rich.console, psutil"`, `systemctl --user start node-retention-guard.service` finishing with exit 0, `df /ps` and `df -i /ps` before and after the sweep, and a later guard run finishing green. Before and after numbers are in the agent memory vault under `Learnings/frost-fang/`.
+
+## Tmpfs collection apart from the root hold (2026-12-01, owner lira, review 2026-12-15)
+
+**Context.** On 2026-11-30 at 23:36 UTC the user guard and apply timers were stopped as a hold while root-disk
+retention lacked a source-provenance gate. The guard was also the only driver of `shm-gc`, and the admission-time
+sweep in the gate library had been removed the same evening, so nothing collected `/dev/shm/agent-jobs`. In 13 hours
+tmpfs reached 8.86 GB while resident `Shmem` was 0.98 GB: about 7.9 GB of job trees sat in swap, `SwapFree` fell to
+1-90 MB of 16 GiB and the gate refused every non-light job on its tmpfs budget (8452 + 1024 > 9216 MB) or its 32 MiB
+hard swap floor. Memory PSI stayed at 0: the cost was refused admissions and a node one burst away from swap
+exhaustion. The hold's concern was real for tmpfs too: the 24 h ceiling would have removed a finished lane's
+checkout with uncommitted changes.
+
+**Decision.**
+
+1. Source custody under every tmpfs rule: before a tree becomes a candidate (rules 1-4, the cap included), the
+   `SourceCustody` port reports Git work kept nowhere else. `GitCustody` walks the tree (skipping dependency and build
+   directories, stopping at each work tree), and keeps it when `git status` shows uncommitted or untracked changes or
+   when any ref, stash or detached HEAD reaches a commit that no remote-tracking ref reaches. A walk or git failure is
+   `SourceCustodyUnknownError`: the tree is kept and the reason reported. `GIT_OPTIONAL_LOCKS=0` keeps the check from
+   writing the index, so it does not refresh the tree's idle time.
+2. `node-retention-shm-gc@<user>.timer` (system units, every 10 minutes) runs `shm-gc` alone, from a built release
+   environment (`~/node-retention-shm/.venv`), so a hold on root-disk retention no longer stops tmpfs collection.
+   It runs as the user with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` only (ambient, bounded, `NoNewPrivileges`):
+   since 0.8.0 the process scan fails closed when another user's `/proc/PID/{cwd,exe,fd,maps}` is unreadable, and
+   tree measurement fails closed on container-owned directories. Removal still goes through the existing paths.
+
+**Alternatives.** Restarting the guard would also run root `apply` under the open provenance hold. Restoring the
+gate's admission sweep would bring back an unmanifested `rm -rf`. Running `shm-gc` as root grants write power the
+scan does not need. A user unit cannot hold capabilities.
+
+**Consequences.** Trees with unpushed work stay in RAM until their owner pushes or removes them; they are listed in
+the plan's skipped entries with the reason. Trees outside `/dev/shm/agent-jobs` remain outside this policy. Bytes not
+in a Git work tree (an extracted archive edited in place) are not detected; that residual is accepted.
+
+**Verification.** `tests/test_shm_custody.py` (custody under the idle rules, the 24 h ceiling and the cap; unknown
+custody; the production wiring; real repositories: clean clone, untracked file, stash, local commit, deep nested
+repository, no index write, broken repository) and `tests/test_deploy_units.py` (unit capabilities and command).
+Live before and after numbers are in the agent memory vault.

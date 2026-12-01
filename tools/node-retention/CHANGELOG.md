@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- tmpfs job trees: a tree holding Git work kept nowhere else (uncommitted or untracked changes, commits, tags or stashes on no remote-tracking branch) is never collected, under any rule including the cap; unknown custody keeps the tree.
+- New system units `node-retention-shm-gc@<user>.service`/`.timer`: tmpfs collection every 10 minutes, independent of the user guard/apply timers, with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` for complete process and tree observation.
+
 ## 0.9.0
 
 - Add a correlated pressure-window CLI for admission, with explicit unknown and refusal outcomes; the result is not an aggregate reservation.
