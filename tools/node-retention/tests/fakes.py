@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from node_retention.config import GIB, Settings
@@ -73,7 +74,7 @@ class FakeFs:
         size = self.stale.get(path, 0)
         return StaleFiles(size_bytes=size, count=1 if size else 0)
 
-    def prune_stale_files(self, path: str, cutoff_ts: float, open_paths: set[str]) -> int:
+    def prune_stale_files(self, path: str, cutoff_ts: float, open_paths: Callable[[], set[str]]) -> int:
         size = self.stale.pop(path, 0)
         self.root_free += size
         self.pruned_stale.append(path)

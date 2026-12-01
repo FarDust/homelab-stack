@@ -11,6 +11,22 @@ class LedgerUnreadableError(RetentionError):
     """The node's job ledger could not be read or parsed, so running jobs are unknown: delete nothing."""
 
 
+class IncompleteTreeError(RetentionError):
+    """A candidate tree could not be completely observed; its age and size are unknown."""
+
+
+class PartialPruneError(IncompleteTreeError):
+    """A stale-file prune stopped after recording its completed unlinks."""
+
+    def __init__(self, path: str, freed_bytes: int, removed_path_bytes_hex: list[str], reason: str = "") -> None:
+        super().__init__(f"cannot remove stale candidate entry: {path!a}" + (f": {reason}" if reason else ""))
+        self.freed_bytes = freed_bytes
+        self.removed_path_bytes_hex = tuple(removed_path_bytes_hex)
+
+class IncompleteProcessScanError(RetentionError):
+    """A process reference could not be inspected; consumers are unknown."""
+
+
 class ProtectedImageError(RetentionError):
     """A protected image is missing or resolves to another id, so no image prune may run."""
 
