@@ -238,11 +238,18 @@ checkout with uncommitted changes.
 **Decision.**
 
 1. Source custody under every tmpfs rule: before a tree becomes a candidate (rules 1-4, the cap included), the
-   `SourceCustody` port reports Git work kept nowhere else. `GitCustody` walks the tree (skipping dependency and build
-   directories, stopping at each work tree), and keeps it when `git status` shows uncommitted or untracked changes or
-   when any ref, stash or detached HEAD reaches a commit that no remote-tracking ref reaches. A walk or git failure is
-   `SourceCustodyUnknownError`: the tree is kept and the reason reported. `GIT_OPTIONAL_LOCKS=0` keeps the check from
-   writing the index, so it does not refresh the tree's idle time.
+   `SourceCustody` port reports Git work kept nowhere else. `GitCustody` walks the whole tree (skipping only `.git`
+   and dependency or build directories, so a repository nested under an ignored directory is still found) and keeps
+   it when `git status` shows uncommitted or untracked changes, when any ref, stash or detached HEAD reaches a commit
+   that no remote-tracking ref reaches, or when it holds a bare repository. A walk or git failure is
+   `SourceCustodyUnknownError`: the tree is kept and the reason reported. Without a wired adapter the planner's
+   default answers unknown, so a composition that forgets it collects nothing. Apply checks custody again just
+   before removal (`skipped-unpreserved-source`).
+   The trees are untrusted: git runs with `core.fsmonitor`, hooks and protocols disabled and, on Linux, behind
+   `setpriv --inh-caps=-all --ambient-caps=-all`, so no command a repository names inherits the collector's
+   capabilities (a missing `setpriv` is unknown custody). Reading `.git` can refresh atimes under `relatime`; the
+   planner re-reads the tree after the check, keeps it when it was written meanwhile, and records the observed
+   newest read as the candidate's `activity_baseline_ts`, which apply compares instead of the idle window.
 2. `node-retention-shm-gc@<user>.timer` (system units, every 10 minutes) runs `shm-gc` alone, from a built release
    environment (`~/node-retention-shm/.venv`), so a hold on root-disk retention no longer stops tmpfs collection.
    It runs as the user with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` only (ambient, bounded, `NoNewPrivileges`):
@@ -253,7 +260,10 @@ checkout with uncommitted changes.
 gate's admission sweep would bring back an unmanifested `rm -rf`. Running `shm-gc` as root grants write power the
 scan does not need. A user unit cannot hold capabilities.
 
-**Consequences.** Trees with unpushed work stay in RAM until their owner pushes or removes them; they are listed in
+**Consequences.** `shm-gc` also collects dead pytest runs on `pytest_scratch_roots` (named `run-<pid>-<random>`,
+pid dead), which the root hold did not concern; they keep the 0.7.0 rules. The collector user is already
+root-equivalent through the Docker socket, so the two read capabilities do not move the host's trust boundary, but
+the release directory must stay writable only by that user. Trees with unpushed work stay in RAM until their owner pushes or removes them; they are listed in
 the plan's skipped entries with the reason. Trees outside `/dev/shm/agent-jobs` remain outside this policy. Bytes not
 in a Git work tree (an extracted archive edited in place) are not detected; that residual is accepted.
 

@@ -19,6 +19,7 @@ from tests.fakes import (
     GIB,
     HOUR,
     FakeClock,
+    FakeCustody,
     FakeDocker,
     FakeFs,
     FakeJobs,
@@ -41,7 +42,12 @@ def _plan(tmp_path: Path, fs: FakeFs, rows=None, procs=None, docker=None, **kw: 
     ledger = FakeLedger(rows or [])
     settings = make_settings(tmp_path, **kw)
     ports = Ports(
-        fs=fs, procs=procs or FakeProcs(), docker=docker or FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger)
+        fs=fs,
+        procs=procs or FakeProcs(),
+        docker=docker or FakeDocker(),
+        clock=FakeClock(),
+        jobs=FakeJobs(ledger),
+        custody=FakeCustody(),
     )
     return settings, ports, ledger, Planner(settings, ports).build_shm()
 
@@ -182,7 +188,9 @@ def test_unreadable_ledger_fails_closed_for_trees_too(tmp_path: Path) -> None:
     ledger = FakeLedger()
     ledger.unreadable = True
     settings = make_settings(tmp_path)
-    ports = Ports(fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger))
+    ports = Ports(
+        fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), custody=FakeCustody()
+    )
     with pytest.raises(LedgerUnreadableError):
         Planner(settings, ports).build_shm()
     assert fs.removed == []
@@ -223,7 +231,14 @@ def test_apply_without_removals_writes_no_note(tmp_path: Path) -> None:
 def _cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fs: FakeFs, rows, alive=None) -> FakeLedger:
     ledger = FakeLedger(rows)
     settings = make_settings(tmp_path)
-    ports = Ports(fs=fs, procs=FakeProcs(alive=alive), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger))
+    ports = Ports(
+        fs=fs,
+        procs=FakeProcs(alive=alive),
+        docker=FakeDocker(),
+        clock=FakeClock(),
+        jobs=FakeJobs(ledger),
+        custody=FakeCustody(),
+    )
     monkeypatch.setattr(cli, "_settings", lambda: settings)
     monkeypatch.setattr(cli, "_ports", lambda s: ports)
     monkeypatch.setattr(cli, "TextfilePublisher", lambda directory, image: FakePublisher())
@@ -306,7 +321,9 @@ def test_guard_exits_1_when_shm_gc_fails_but_still_checks_the_root_floor(
     ledger = FakeLedger()
     ledger.unreadable = True
     settings = make_settings(tmp_path)
-    ports = Ports(fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger))
+    ports = Ports(
+        fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), custody=FakeCustody()
+    )
     monkeypatch.setattr(cli, "_settings", lambda: settings)
     monkeypatch.setattr(cli, "_ports", lambda s: ports)
     monkeypatch.setattr(cli, "TextfilePublisher", lambda directory, image: FakePublisher())

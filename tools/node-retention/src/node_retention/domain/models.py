@@ -61,6 +61,9 @@ class Candidate(BaseModel):
     age_seconds: float = Field(ge=0)
     min_idle_seconds: float = Field(default=0, ge=0)
     reason: str
+    # Newest read or write observed after the plan's own reads (the custody check reads `.git`, which can refresh
+    # atimes). When set, apply skips the path only on activity newer than this, not on the idle window.
+    activity_baseline_ts: float | None = None
 
 
 class Skipped(BaseModel):
@@ -103,6 +106,7 @@ class Outcome(StrEnum):
     SKIPPED_MISSING = "skipped-missing"
     SKIPPED_RUNNING_JOB = "skipped-running-job"
     SKIPPED_UNSAFE = "skipped-unsafe-path"
+    SKIPPED_UNPRESERVED_SOURCE = "skipped-unpreserved-source"
     FAILED = "failed"
 
 

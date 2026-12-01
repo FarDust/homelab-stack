@@ -150,10 +150,17 @@ class ShmTreePolicy:
             unpreserved = self._p.custody.unpreserved_work(path)
         except SourceCustodyUnknownError as exc:
             unpreserved = f"source custody unknown: {exc}"
-        if unpreserved is None:
-            return cand
-        self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=unpreserved))
-        return None
+        if unpreserved is not None:
+            self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=unpreserved))
+            return None
+        # The custody check reads `.git` and may refresh atimes; a write during it keeps the tree, and apply then
+        # compares against what was seen after the check instead of the idle window.
+        after = self._p.fs.stats(path)
+        if after.newest_mtime > self._now - cand.age_seconds + 1.0:
+            reason = "written during the source custody check"
+            self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=reason))
+            return None
+        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
 
     def _usable(self, path: str) -> bool:
         """True unless a process or container uses the tree (the cap never evicts those)."""

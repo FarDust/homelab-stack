@@ -17,23 +17,25 @@ from node_retention import cli
 from node_retention.adapters.git_custody import GitCustody
 from node_retention.application.planning import Planner, Ports
 from node_retention.domain.errors import SourceCustodyUnknownError
-from tests.fakes import GIB, HOUR, FakeClock, FakeDocker, FakeFs, FakeJobs, FakeLedger, FakeProcs, make_settings
+from node_retention.application.applying import Applier
+from node_retention.domain.models import Outcome
+from tests.fakes import (
+    GIB,
+    HOUR,
+    NOW,
+    FakeClock,
+    FakeCustody,
+    FakeDocker,
+    FakeFs,
+    FakeJobs,
+    FakeLedger,
+    FakeProcs,
+    FakePublisher,
+    make_settings,
+)
 
 ROOT = "/dev/shm/agent-jobs"
 MIN = 60.0
-
-
-class FakeCustody:
-    def __init__(self, work: dict[str, str] | None = None, unknown: set[str] | None = None) -> None:
-        self.work = work or {}
-        self.unknown = unknown or set()
-        self.asked: list[str] = []
-
-    def unpreserved_work(self, path: str) -> str | None:
-        self.asked.append(path)
-        if path in self.unknown:
-            raise SourceCustodyUnknownError(f"cannot walk {path}")
-        return self.work.get(path)
 
 
 def _row(event: str, job_id: str, who: str, pid: int = 500) -> dict[str, object]:
@@ -104,6 +106,83 @@ def test_production_composition_wires_git_custody(tmp_path: Path) -> None:
     assert isinstance(cli._ports(make_settings(tmp_path)).custody, GitCustody)
 
 
+def test_without_a_custody_adapter_no_tree_is_collected(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    fs.add(f"{ROOT}/lane-g1", 100, 3 * HOUR)
+    ports = Ports(fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(FakeLedger([])))
+    plan = Planner(make_settings(tmp_path), ports).build_shm()
+    assert plan.candidates == []
+
+
+class AtimeBumpingCustody(FakeCustody):
+    """Reading `.git` under relatime refreshes atimes: the check itself makes the tree look just read."""
+
+    def __init__(self, fs: FakeFs) -> None:
+        super().__init__()
+        self.fs = fs
+
+    def unpreserved_work(self, path: str) -> str | None:
+        size, mtime, _, owned = self.fs.nodes[path]
+        self.fs.nodes[path] = (size, mtime, NOW, owned)
+        return super().unpreserved_work(path)
+
+
+def test_the_custody_checks_own_reads_do_not_block_removal(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    fs.add(f"{ROOT}/orphan-old", 100, 25 * HOUR)  # only the 24 h ceiling applies
+    rows = [_row("start", "a", "other"), _row("end", "a", "other")]
+    settings = make_settings(tmp_path)
+    ports = Ports(
+        fs=fs,
+        procs=FakeProcs(),
+        docker=FakeDocker(),
+        clock=FakeClock(),
+        jobs=FakeJobs(FakeLedger(rows)),
+        custody=AtimeBumpingCustody(fs),
+    )
+    plan = Planner(settings, ports).build_shm()
+    assert [c.path for c in plan.candidates] == [f"{ROOT}/orphan-old"]
+    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1, what="t")
+    assert [e.outcome for e in manifest.entries] == [Outcome.DELETED]
+
+
+def test_apply_rechecks_custody_and_keeps_work_that_appeared_after_the_plan(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    fs.add(f"{ROOT}/lane-g1", 100, 3 * HOUR)
+    custody = FakeCustody()
+    rows = [_row("start", "a", "lane"), _row("end", "a", "lane")]
+    settings = make_settings(tmp_path)
+    ports = Ports(
+        fs=fs,
+        procs=FakeProcs(),
+        docker=FakeDocker(),
+        clock=FakeClock(),
+        jobs=FakeJobs(FakeLedger(rows)),
+        custody=custody,
+    )
+    plan = Planner(settings, ports).build_shm()
+    custody.work[f"{ROOT}/lane-g1"] = "Git work tree has uncommitted or untracked changes"
+    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1, what="t")
+    assert [e.outcome for e in manifest.entries] == [Outcome.SKIPPED_UNPRESERVED_SOURCE]
+    assert fs.removed == []
+
+
+def test_a_write_during_the_custody_check_keeps_the_tree(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    fs.add(f"{ROOT}/lane-g1", 100, 3 * HOUR)
+
+    class Writer(FakeCustody):
+        def unpreserved_work(self, path: str) -> str | None:
+            size, _, atime, owned = fs.nodes[path]
+            fs.nodes[path] = (size, NOW, atime, owned)
+            return None
+
+    rows = [_row("start", "a", "lane"), _row("end", "a", "lane")]
+    plan = _plan(tmp_path, fs, Writer(), rows)
+    assert plan.candidates == []
+    assert "written during the source custody check" in {s.path: s.reason for s in plan.skipped}[f"{ROOT}/lane-g1"]
+
+
 # -- GitCustody against real repositories -------------------------------------------------------------------
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -169,6 +248,54 @@ def test_custody_check_does_not_write_into_the_tree(pushed_clone: Path) -> None:
     GitCustody().unpreserved_work(str(pushed_clone))
     assert index.stat().st_mtime_ns == before
     assert not (pushed_clone / "src" / ".git" / "index.lock").exists()
+
+
+@needs_git
+def test_repository_configured_commands_do_not_run(pushed_clone: Path, tmp_path: Path) -> None:
+    marker = tmp_path / "fsmonitor-ran"
+    hook = tmp_path / "fsmonitor.sh"
+    hook.write_text(f"#!/bin/sh\ntouch {marker.as_posix()}\n")
+    hook.chmod(0o755)
+    _git(pushed_clone / "src", "config", "core.fsmonitor", hook.as_posix())
+    GitCustody().unpreserved_work(str(pushed_clone))
+    assert not marker.exists()
+
+
+def test_git_runs_behind_the_capability_drop_prefix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "job" / "src" / ".git").mkdir(parents=True)
+    seen: list[list[str]] = []
+
+    def run(argv, **kwargs):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr("node_retention.adapters.git_custody.subprocess.run", run)
+    drop = ["setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--"]
+    assert GitCustody(drop_prefix=drop).unpreserved_work(str(tmp_path / "job")) is None
+    assert seen and all(argv[: len(drop)] == drop for argv in seen)
+    assert all("core.fsmonitor=false" in argv and any(a.startswith("core.hooksPath=") for a in argv) for argv in seen)
+
+
+@needs_git
+def test_bare_repository_is_unpreserved(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "--bare", "-q", str(tmp_path / "job" / "origin.git"))
+    assert "bare Git repository" in str(GitCustody().unpreserved_work(str(tmp_path / "job")))
+
+
+@needs_git
+def test_repository_under_an_ignored_directory_is_still_checked(pushed_clone: Path) -> None:
+    src = pushed_clone / "src"
+    (src / ".gitignore").write_text("build/\n")
+    _git(src, "add", ".gitignore")
+    _git(src, "commit", "-q", "-m", "ignore")
+    _git(src, "push", "-q", "origin", "HEAD:main")
+    nested = src / "build" / "inner"
+    nested.mkdir(parents=True)
+    _git(nested, "init", "-q")
+    (nested / "x.txt").write_text("x\n")
+    _git(nested, "add", "x.txt")
+    _git(nested, "commit", "-q", "-m", "local only")
+    assert "no remote-tracking branch" in str(GitCustody().unpreserved_work(str(pushed_clone)))
 
 
 @needs_git

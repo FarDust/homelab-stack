@@ -2,7 +2,7 @@
 
 ## 0.10.0
 
-- tmpfs job trees: a tree holding Git work kept nowhere else (uncommitted or untracked changes, commits, tags or stashes on no remote-tracking branch) is never collected, under any rule including the cap; unknown custody keeps the tree.
+- tmpfs job trees: a tree holding Git work kept nowhere else (uncommitted or untracked changes, commits, tags or stashes on no remote-tracking branch) is never collected, under any rule including the cap; unknown custody keeps the tree. Bare repositories and repositories nested under ignored directories count; apply re-checks custody before removal (`skipped-unpreserved-source`). Git runs with repository-configured commands disabled and, on Linux, without inherited capabilities (`setpriv`). Breaking for embedders: `Ports` without a `custody` adapter now collects no tmpfs tree.
 - New system units `node-retention-shm-gc@<user>.service`/`.timer`: tmpfs collection every 10 minutes, independent of the user guard/apply timers, with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` for complete process and tree observation.
 
 ## 0.9.0
