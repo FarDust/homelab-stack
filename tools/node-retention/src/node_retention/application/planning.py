@@ -124,8 +124,9 @@ class Planner:
         unmet = ""
         if free + reclaimable < s.floor_bytes:
             hint = (
-                "; the step-down is disabled (floor_step_days is empty)"
-                if not s.floor_step_days and (s.ci_job_roots or s.ci_scratch_roots)
+                "; the step-down is disabled (no floor_step_days entry is below the 14-day base gates)"
+                if not [d for d in s.floor_step_days if d < min(s.ci_scratch_days, s.evidence_days)]
+                and (s.ci_job_roots or s.ci_scratch_roots)
                 else ""
             )
             unmet = (

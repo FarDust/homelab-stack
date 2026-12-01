@@ -182,6 +182,9 @@ class Applier:
                 return
             if c.category is Category.CI_JOB and self._unreproducible(entry, c):
                 return
+            # The checks take minutes on a large tree: a job that started on the path meanwhile keeps it.
+            if self._unsafe(entry, c):
+                return
             # The custody check takes time and reads the tree (atimes move); a write during it keeps the tree.
             after = p.fs.stats(c.path)
             if after.newest_mtime > st.newest_mtime:
@@ -260,7 +263,7 @@ class Applier:
                 "root_free_before": manifest.root_free_before,
                 "root_free_after": manifest.root_free_after,
                 "manifest": str(self.manifest_path(run_id)),
-                "owner_notices": len(manifest.owner_notices),
+                "owner_notice_paths": len(manifest.owner_notices),
                 "owner_notice_bytes": sum(n.size_bytes for n in manifest.owner_notices),
             }
         return row

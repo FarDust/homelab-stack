@@ -130,6 +130,9 @@ class FloorStepDown:
         self._s = settings
         self._skipped = skipped
         self._notices = notices
+        # Verdict of the custody checks per dir: the 1-day step revisits dirs the 3-day step kept, and must neither
+        # walk them again nor replace the real reason with an idle-window one.
+        self._kept: dict[str, Skipped] = {}
         self._p = ports
         self._gate = gate
         self._now = now
@@ -181,6 +184,9 @@ class FloorStepDown:
                     continue
                 if already(child) or any(c.path == child for c in chosen):
                     continue
+                if child in self._kept:
+                    self._skipped.append(self._kept[child])
+                    continue
                 if not p.fs.exists(child) or p.fs.device(child) != root_dev:
                     continue
                 ended = history.ended_at(child)
@@ -222,11 +228,11 @@ class FloorStepDown:
             )
             return None
         if unpreserved is not None:
-            self._skipped.append(Skipped(path=child, size_bytes=cand.size_bytes, reason=unpreserved))
+            self._keep(child, cand, unpreserved)
             return None
         if not found.reproducible:
             reason = "no Git work tree and no lock file outside dependency directories: not provably reproducible, kept"
-            self._skipped.append(Skipped(path=child, size_bytes=cand.size_bytes, reason=reason))
+            self._keep(child, cand, reason)
             if all(n.path != child for n in self._notices):
                 self._notices.append(
                     OwnerNotice(
@@ -242,10 +248,14 @@ class FloorStepDown:
         # against what was seen after them instead of the idle window.
         after = p.fs.stats(child)
         if after.newest_mtime > self._now - cand.age_seconds + 1.0:
-            reason = "written during the source custody check"
-            self._skipped.append(Skipped(path=child, size_bytes=cand.size_bytes, reason=reason))
+            self._keep(child, cand, "written during the source custody check")
             return None
         return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
+
+    def _keep(self, child: str, cand: Candidate, reason: str) -> None:
+        kept = Skipped(path=child, size_bytes=cand.size_bytes, reason=reason)
+        self._kept[child] = kept
+        self._skipped.append(kept)
 
     @staticmethod
     def _pr_tied(child: str, history: JobDirHistory, open_prs: set[int] | None) -> bool:

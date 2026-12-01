@@ -36,8 +36,8 @@ def render_run_metrics(
     freed_bytes: int,
     success: bool,
     planned_bytes: int,
-    owner_notice_bytes: int = 0,
-    owner_notice_paths: int = 0,
+    owner_notice_bytes: int | None = None,
+    owner_notice_paths: int | None = None,
 ) -> str:
     """Result of the last prune run, including one that failed before deleting anything."""
     host = settings.host
@@ -54,11 +54,15 @@ def render_run_metrics(
         "# HELP node_retention_last_planned_bytes Bytes the last plan proposed to free.",
         "# TYPE node_retention_last_planned_bytes gauge",
         f'node_retention_last_planned_bytes{{host="{host}"}} {planned_bytes}',
-        "# HELP node_retention_owner_notice_paths CI job dirs kept for their owners: no Git work and no lock file.",
-        "# TYPE node_retention_owner_notice_paths gauge",
-        f'node_retention_owner_notice_paths{{host="{host}"}} {owner_notice_paths}',
-        "# HELP node_retention_owner_notice_bytes Bytes in the CI job dirs counted by node_retention_owner_notice_paths.",
-        "# TYPE node_retention_owner_notice_bytes gauge",
-        f'node_retention_owner_notice_bytes{{host="{host}"}} {owner_notice_bytes}',
     ]
+    if owner_notice_paths is not None and owner_notice_bytes is not None:
+        # A failed run publishes no notice gauges: it observed nothing, so it must not report zero.
+        lines += [
+            "# HELP node_retention_owner_notice_paths CI job dirs seen by the last step-down with no Git work and no lock file.",
+            "# TYPE node_retention_owner_notice_paths gauge",
+            f'node_retention_owner_notice_paths{{host="{host}"}} {owner_notice_paths}',
+            "# HELP node_retention_owner_notice_bytes Bytes in the dirs counted by node_retention_owner_notice_paths.",
+            "# TYPE node_retention_owner_notice_bytes gauge",
+            f'node_retention_owner_notice_bytes{{host="{host}"}} {owner_notice_bytes}',
+        ]
     return "\n".join(lines) + "\n"

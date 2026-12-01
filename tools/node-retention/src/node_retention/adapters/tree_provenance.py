@@ -9,6 +9,7 @@ source. A walk failure raises `SourceCustodyUnknownError`; the caller then keeps
 from __future__ import annotations
 
 import os
+import stat
 
 from node_retention.domain.errors import SourceCustodyUnknownError
 from node_retention.domain.models import TreeProvenance
@@ -34,20 +35,16 @@ LOCKFILES = frozenset(
         "packages.lock.json",
     }
 )
+# A lock file counts only beside the manifest it locks, so a lone or vendored file proves nothing.
+MANIFESTS = frozenset(
+    {"package.json", "pyproject.toml", "Pipfile", "Cargo.toml", "go.mod", "pubspec.yaml", "Gemfile", "composer.json",
+     "build.gradle", "build.gradle.kts", "requirements.txt", "setup.py"}
+)  # fmt: skip
 DEPENDENCY_DIRS = frozenset(
-    {
-        "node_modules",
-        ".venv",
-        "venv",
-        "site-packages",
-        ".gradle",
-        ".pub-cache",
-        ".cargo",
-        "target",
-        ".tox",
-        "__pypackages__",
-    }
-)
+    {"node_modules", ".venv", "venv", "site-packages", ".gradle", ".pub-cache", ".cargo", "target", ".tox", ".nox",
+     "__pypackages__", "vendor", "pkg", ".cache", "bower_components", ".yarn", ".pnpm-store", ".dart_tool", "Pods",
+     ".bundle", ".m2", ".npm", ".terraform", ".stack-work", "dist-newstyle"}
+)  # fmt: skip
 
 
 class WalkTreeProvenance:
@@ -57,9 +54,9 @@ class WalkTreeProvenance:
 
         repository = lockfile = False
         for dirpath, dirnames, filenames in os.walk(path, onerror=fail, followlinks=False):
-            if ".git" in dirnames or ".git" in filenames or _is_bare(dirpath, dirnames, filenames):
+            if _has_git(dirpath, dirnames, filenames) or _is_bare(dirpath, dirnames, filenames):
                 repository = True
-            lockfile = lockfile or any(name in LOCKFILES for name in filenames)
+            lockfile = lockfile or _has_lockfile(dirpath, filenames)
             if repository and lockfile:
                 break
             dirnames[:] = [d for d in dirnames if d != ".git" and d not in DEPENDENCY_DIRS]
@@ -68,3 +65,27 @@ class WalkTreeProvenance:
 
 def _is_bare(dirpath: str, dirnames: list[str], filenames: list[str]) -> bool:
     return "HEAD" in filenames and "objects" in dirnames and "refs" in dirnames
+
+
+def _has_git(dirpath: str, dirnames: list[str], filenames: list[str]) -> bool:
+    """A real `.git` directory or gitfile; a link named `.git` could point anywhere."""
+    if ".git" in dirnames:
+        return not os.path.islink(os.path.join(dirpath, ".git"))
+    if ".git" in filenames:
+        return _regular_file(os.path.join(dirpath, ".git"))
+    return False
+
+
+def _has_lockfile(dirpath: str, filenames: list[str]) -> bool:
+    """A non-empty regular lock file beside a project manifest."""
+    if not any(name in MANIFESTS for name in filenames):
+        return False
+    return any(name in LOCKFILES and _regular_file(os.path.join(dirpath, name)) for name in filenames)
+
+
+def _regular_file(path: str) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        raise SourceCustodyUnknownError(f"cannot stat {path!a}: {exc.strerror}") from exc
+    return stat.S_ISREG(st.st_mode) and st.st_size > 0

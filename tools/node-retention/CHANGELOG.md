@@ -5,9 +5,12 @@
 - Source custody for the root floor step-down: a ledger-ended CI job dir becomes a `ci-job-ended` candidate only when
   `SourceCustody` finds no Git work kept nowhere else and `TreeProvenanceProbe` finds Git work or a dependency lock
   file outside dependency directories. Unobservable custody keeps the dir. A dir with neither is never pruned: it is
-  reported as an owner notice (plan, manifest, ledger `end` row fields `owner_notices` and `owner_notice_bytes`, and
+  reported as an owner notice (plan, manifest, ledger `end` row fields `owner_notice_paths` and `owner_notice_bytes`, and
   the gauges `node_retention_owner_notice_paths` and `node_retention_owner_notice_bytes`). Apply re-checks both before
   removal (`skipped-unpreserved-source`, new `skipped-unreproducible-source`).
+- A lock file counts only as a non-empty regular file beside its manifest outside dependency, vendor and cache
+  directories, and `.git` only as a real directory or gitfile. Apply re-reads the job ledger after the checks. A failed
+  run publishes no notice gauges.
 - Breaking for embedders: `Ports` without a `provenance` adapter now takes no ci-job dir (unknown custody), and
   `FloorStepDown` takes the owner-notice list. `cli` wires `WalkTreeProvenance`.
 - An empty `floor_step_days` is named in `floor_unmet_reason`, so a disabled step-down shows in the plan instead of

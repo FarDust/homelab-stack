@@ -148,7 +148,7 @@ def test_a_write_during_the_custody_check_keeps_the_dir(tmp_path: Path) -> None:
             fs.nodes[path] = (size, NOW, atime, owned)
             return None
 
-    _, _, plan = _plan(tmp_path, fs, _job("a", f"{CI}/old", 5 * DAY), custody=Writer(), floor_step_days=[3.0])
+    _, _, plan = _plan(tmp_path, fs, _job("a", f"{CI}/old", 5 * DAY), custody=Writer())
     assert _paths(plan, Category.CI_JOB) == []
     assert "written during the source custody check" in {s.path: s.reason for s in plan.skipped}[f"{CI}/old"]
 
@@ -186,7 +186,7 @@ def test_owner_notices_reach_the_manifest_the_ledger_row_and_the_metrics(tmp_pat
     manifest = Applier(settings, ports, ledger, publisher).apply(plan, "r1", 1)
     assert [n.path for n in manifest.owner_notices] == [f"{INBOX}/r020"]
     end = next(r for r in ledger.rows if r["event"] == "end")
-    assert end["owner_notices"] == 1 and end["owner_notice_bytes"] == 2 * GIB
+    assert end["owner_notice_paths"] == 1 and end["owner_notice_bytes"] == 2 * GIB
     run = publisher.files["node_retention_run.prom"]
     assert 'node_retention_owner_notice_paths{host="node-a"} 1' in run
     assert f'node_retention_owner_notice_bytes{{host="node-a"}} {2 * GIB}' in run
@@ -197,7 +197,7 @@ def test_an_empty_step_down_list_is_named_in_the_unmet_floor_reason(tmp_path: Pa
     fs.add(f"{CI}/old", 1 * GIB, 5 * DAY)
     _, _, plan = _plan(tmp_path, fs, _job("a", f"{CI}/old", 5 * DAY), floor_step_days=[])
     assert _paths(plan, Category.CI_JOB) == []
-    assert "step-down is disabled (floor_step_days is empty)" in plan.floor_unmet_reason
+    assert "step-down is disabled (no floor_step_days entry" in plan.floor_unmet_reason
 
 
 def test_the_released_defaults_keep_the_three_and_one_day_steps() -> None:
@@ -216,7 +216,9 @@ def test_walk_finds_git_work_and_lock_files_outside_dependency_directories(tmp_p
     git_only, lock_only, nested = tmp_path / "git", tmp_path / "lock", tmp_path / "nested"
     _touch(git_only / "src" / ".git" / "HEAD")
     _touch(lock_only / "client" / "pubspec.lock")
+    _touch(lock_only / "client" / "pubspec.yaml")
     _touch(nested / "a" / "b" / "uv.lock")
+    _touch(nested / "a" / "b" / "pyproject.toml")
     probe = WalkTreeProvenance()
     assert probe.inspect(str(git_only)) == TreeProvenance(has_repository=True, has_lockfile=False)
     assert probe.inspect(str(lock_only)) == LOCK
@@ -243,3 +245,73 @@ def test_walk_detects_a_bare_repository(tmp_path: Path) -> None:
 def test_walk_failure_is_unknown_custody(tmp_path: Path) -> None:
     with pytest.raises(SourceCustodyUnknownError):
         WalkTreeProvenance().inspect(str(tmp_path / "missing"))
+
+
+def test_walk_does_not_trust_a_bare_empty_vendored_or_dangling_lock_file(tmp_path: Path) -> None:
+    tree = tmp_path / "r020"
+    _touch(tree / "app" / "uv.lock")  # no manifest beside it
+    _touch(tree / "svc" / "go.mod")
+    (tree / "svc" / "go.sum").write_text("")  # empty
+    _touch(tree / "vendor" / "lib" / "Gemfile")
+    _touch(tree / "vendor" / "lib" / "Gemfile.lock")  # vendored
+    _touch(tree / "pkg" / "mod" / "x" / "go.mod")
+    _touch(tree / "pkg" / "mod" / "x" / "go.sum")  # module cache
+    link = tree / "web" / "package-lock.json"
+    _touch(tree / "web" / "package.json")
+    try:
+        link.symlink_to(tree / "missing")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    assert WalkTreeProvenance().inspect(str(tree)) == NONE
+
+
+def test_walk_does_not_count_a_git_symlink(tmp_path: Path) -> None:
+    tree = tmp_path / "r021"
+    (tree / "src").mkdir(parents=True)
+    try:
+        (tree / "src" / ".git").symlink_to(tmp_path, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    assert not WalkTreeProvenance().inspect(str(tree)).has_repository
+
+
+def test_the_one_day_revisit_keeps_the_custody_reason(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=int(1 * GIB))
+    fs.add(f"{CI}/dirty", 1 * GIB, 5 * DAY)
+    custody = FakeCustody(work={f"{CI}/dirty": "Git work tree has uncommitted or untracked changes"})
+    _, _, plan = _plan(tmp_path, fs, _job("a", f"{CI}/dirty", 5 * DAY), custody=custody)
+    assert "uncommitted" in {s.path: s.reason for s in plan.skipped}[f"{CI}/dirty"]
+    assert custody.asked.count(f"{CI}/dirty") == 1  # not walked again by the 1-day step
+
+
+def test_apply_keeps_a_dir_a_job_started_on_during_the_checks(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=int(1 * GIB))
+    fs.add(f"{CI}/busy", 1 * GIB, 5 * DAY)
+    ledger = FakeLedger(list(_job("a", f"{CI}/busy", 5 * DAY)))
+
+    class Starter(FakeProvenance):
+        def inspect(self, path: str) -> TreeProvenance:
+            if getattr(self, "armed", False):
+                ledger.job_rows.append(
+                    {"ts": "2033-05-18T03:33:20Z", "event": "start", "id": "late", "who": "w", "pid": 4242,
+                     "what": "x", "where": path}
+                )  # fmt: skip
+            return super().inspect(path)
+
+    provenance = Starter()
+    settings = make_settings(tmp_path, ci_job_roots=[Path(CI)])
+    ports = Ports(
+        fs=fs,
+        procs=FakeProcs(alive={4242}),
+        docker=FakeDocker(),
+        clock=FakeClock(),
+        jobs=FakeJobs(ledger),
+        prs=FakePrs(set()),
+        custody=FakeCustody(),
+        provenance=provenance,
+    )
+    plan = Planner(settings, ports).build()
+    assert _paths(plan, Category.CI_JOB) == [f"{CI}/busy"]
+    provenance.armed = True  # type: ignore[attr-defined]
+    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1)
+    assert manifest.entries[0].outcome is Outcome.SKIPPED_RUNNING_JOB and fs.removed == []

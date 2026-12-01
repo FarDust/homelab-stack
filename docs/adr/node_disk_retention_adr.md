@@ -314,12 +314,12 @@ custody check at all; only tmpfs trees did ("Tmpfs collection apart from the roo
    - `TreeProvenanceProbe.inspect` (`WalkTreeProvenance`, read-only, no git, no link followed) reports whether the dir
      holds a Git work tree or bare repository, and whether it holds a dependency lock file (`package-lock.json`,
      `yarn.lock`, `pnpm-lock.yaml`, `uv.lock`, `poetry.lock`, `Cargo.lock`, `pubspec.lock`, `go.sum` and the other names
-     in `LOCKFILES`), both searched outside dependency and build directories (`node_modules`, `.venv`, `site-packages`,
+     in `LOCKFILES`), a lock file counts only as a non-empty regular file beside its manifest (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `pubspec.yaml` and the others in `MANIFESTS`), a `.git` only as a real directory or gitfile, and both are searched outside dependency, vendor and cache directories (`node_modules`, `.venv`, `site-packages`,
      `target`, `.gradle` and the others in `DEPENDENCY_DIRS`), because a lock file inside a dependency proves nothing
      about the job's own source. Unobservable means kept.
    - A dir with neither is not provably reproducible: it is never pruned, stays in the skipped set, and becomes an
      `OwnerNotice` (path, size, `who` of its newest ledger row, up to five job ids, reason) in the plan, in the manifest,
-     in the `end` ledger row (`owner_notices`, `owner_notice_bytes`) and in the gauges
+     in the `end` ledger row (`owner_notice_paths`, `owner_notice_bytes`) and in the gauges
      `node_retention_owner_notice_paths` and `node_retention_owner_notice_bytes`. A notice is a report to the owner, not a
      deletion proposal.
    - The planner re-reads the dir after the checks, keeps it when it was written meanwhile and records
@@ -363,6 +363,14 @@ notice names them. The walk reads every checkout it considers (dependency direct
 but `GitCustody` still walks them), so a plan under the floor takes longer on a loaded disk; candidates are checked only
 after the cheaper gates and the step stops at the shortfall. Embedders that build `Ports` themselves must wire
 `provenance`, as they had to wire `custody` for tmpfs in 0.10.0.
+
+Accepted residual: the proof is per directory, not per byte. A job dir that holds a clean repository or a lock-paired
+project is reproducible as a whole; sibling output or Git-ignored files next to it are not examined, and an unborn
+repository passes custody. The notice list and the 3 and 1 day idle gates bound the exposure, and a stricter rule
+(every top-level entry inside a verified work tree) is a follow-up. The notice gauges report the dirs seen by the last
+step-down, which looks only at ledger-ended dirs it reaches before the shortfall is covered and only while `/` is under
+the floor; a failed run publishes no notice gauges. Apply hashes each candidate again right after the plan did, and
+re-reads the job ledger after the checks (a job that started on the path meanwhile keeps it).
 
 **Verification.** `tests/test_ci_job_custody.py` (decision-inbox as a job root, trees without custody reported once and
 never candidates, unpreserved or unknown custody kept, no adapter takes nothing, write during the check, apply
