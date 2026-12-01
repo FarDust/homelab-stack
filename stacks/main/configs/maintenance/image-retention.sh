@@ -8,65 +8,84 @@
 # survive with `retained-<digest prefix>`, so every prune path on the node (this job, node-retention,
 # docker-safe-prune) keeps them; as decided in docs/adr/deploy_source_binding_and_image_retention_adr.md
 #
-# Retained: every image a service spec references (managers only; workers cannot read specs) and the
-# newest RETAIN_PER_REPO digest-bearing images of each repository (all nodes). Stale retained tags are
-# released so old versions become prunable again. Untagged leftovers without a registry digest are pruned
-# as before.
+# Retained: on managers every image of a service spec and of its previous spec (rollback); on all nodes
+# the newest RETAIN_PER_REPO digest-bearing images of each repository. In full mode, retained tags that
+# are no longer wanted are released once the image is older than RELEASE_AFTER_HOURS. Every failure to
+# establish the keep set stops the run before anything is released or pruned.
 #
-# Usage: image-retention.sh [retain|full]   retain = tags only (hourly); full = tags, then prunes (daily).
+# Usage: image-retention.sh [retain|full]   retain = tag only (hourly); full = tag, release, prune (daily).
 set -eu
 
 MODE="${1:-full}"
 RETAIN_PER_REPO="${RETAIN_PER_REPO:-3}"
-PRUNE_UNTIL="${PRUNE_UNTIL:-72h}"
+RELEASE_AFTER_HOURS="${RELEASE_AFTER_HOURS:-72}"
 TAG_PREFIX="retained-"
 
 case "$MODE" in retain|full) ;; *) echo "usage: $0 [retain|full]" >&2; exit 2 ;; esac
-case "$RETAIN_PER_REPO" in ''|*[!0-9]*) echo "RETAIN_PER_REPO must be a non-negative integer" >&2; exit 2 ;; esac
+for n in "$RETAIN_PER_REPO" "$RELEASE_AFTER_HOURS"; do
+  case "$n" in ''|*[!0-9]*) echo "RETAIN_PER_REPO and RELEASE_AFTER_HOURS must be non-negative integers" >&2; exit 2 ;; esac
+done
 
 log() { echo "[$(date -Iseconds)] $*"; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-
-# 1. Service-spec references as "repo sha256:..." (tag dropped); only managers can list services.
 : > "$work/wanted"
-if docker node ls >/dev/null 2>&1; then
-  # A manager that cannot list its services must not prune: the spec references would be missing.
-  ids=$(docker service ls -q) || { log "docker service ls failed on a manager; nothing pruned"; exit 1; }
+
+# Keep "repo sha256:..." from an image reference "repo[:tag]@sha256:..." (registry ports survive).
+spec_refs() {
+  sed -n 's/^\([^@]*\)@\(sha256:[0-9a-f]\{64\}\)$/\1 \2/p' | sed 's/^\(.*\):[^:/]*\( sha256:\)/\1\2/'
+}
+
+# 1. Role from the engine itself; a manager must be able to read every spec, or nothing happens.
+role=$(docker info --format '{{.Swarm.ControlAvailable}}') || { log "docker info failed; nothing changed"; exit 1; }
+if [ "$role" = "true" ]; then
+  ids=$(docker service ls -q) || { log "docker service ls failed on a manager; nothing changed"; exit 1; }
   for id in $ids; do
-    docker service inspect "$id" --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'
-  done | sed -n 's/^\([^@]*\)@\(sha256:[0-9a-f]\{64\}\)$/\1 \2/p' \
-       | sed 's/^\(.*\):[^:/]*\( sha256:\)/\1\2/' >> "$work/wanted"
+    refs=$(docker service inspect "$id" \
+      --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}{{if .PreviousSpec}} {{.PreviousSpec.TaskTemplate.ContainerSpec.Image}}{{end}}') \
+      || { log "docker service inspect $id failed; nothing changed"; exit 1; }
+    for ref in $refs; do echo "$ref"; done | spec_refs >> "$work/wanted"
+  done
   log "service spec references: $(wc -l < "$work/wanted")"
 else
-  log "not a manager: service specs unavailable, retaining the newest ${RETAIN_PER_REPO} per repository"
+  log "not a manager: retaining the newest ${RETAIN_PER_REPO} digests per repository"
 fi
 
 # 2. Newest digest-bearing images of each repository (image ls lists newest first).
-docker image ls --digests --format '{{.Repository}} {{.Digest}}' \
-  | awk -v keep="$RETAIN_PER_REPO" '$1 != "<none>" && $2 ~ /^sha256:/ && !seen[$1 " " $2]++ { if (++n[$1] <= keep) print $1, $2 }' \
-  >> "$work/wanted"
+docker image ls --digests --format '{{.Repository}} {{.Digest}}' > "$work/images"
+awk -v keep="$RETAIN_PER_REPO" '$1 != "<none>" && $2 ~ /^sha256:/ && !seen[$1 " " $2]++ { if (++n[$1] <= keep) print $1, $2 }' \
+  "$work/images" >> "$work/wanted"
 
-# 3. Tag every wanted image that is present on this node.
-sort -u "$work/wanted" | while read -r repo digest; do
+# 3. Tag every wanted image present on this node; a failed tag stops the run (no pipeline hides it).
+sort -u "$work/wanted" > "$work/wanted.sorted"
+: > "$work/keep.raw"
+while read -r repo digest; do
   [ -n "$repo" ] || continue
-  if docker image inspect "$repo@$digest" >/dev/null 2>&1; then
-    tag="$TAG_PREFIX$(echo "$digest" | cut -c8-19)"
-    docker tag "$repo@$digest" "$repo:$tag"
-    echo "$repo:$tag"
-  fi
-done | sort -u > "$work/keep"
+  docker image inspect "$repo@$digest" >/dev/null 2>&1 || continue  # not pulled on this node
+  tag="$TAG_PREFIX$(echo "$digest" | cut -c8-19)"
+  docker tag "$repo@$digest" "$repo:$tag"
+  echo "$repo:$tag" >> "$work/keep.raw"
+done < "$work/wanted.sorted"
+sort -u "$work/keep.raw" > "$work/keep"
 log "retained tags: $(wc -l < "$work/keep")"
-
-# 4. Release retained tags that are no longer wanted; an image still in use stays until its next run.
-docker image ls --format '{{.Repository}}:{{.Tag}}' | grep ":$TAG_PREFIX" | sort -u > "$work/present" || true
-comm -23 "$work/present" "$work/keep" | while read -r stale; do
-  if docker image rm "$stale" >/dev/null 2>&1; then log "released $stale"; else log "kept $stale (in use)"; fi
-done
 
 [ "$MODE" = full ] || exit 0
 
-# 5. Docker's own prunes; tagged images are never dangling.
-docker system prune -f --filter "until=$PRUNE_UNTIL" 2>&1
-docker builder prune -af 2>&1
+# 4. Release stale retained tags of images older than RELEASE_AFTER_HOURS (same age rule as the prune).
+now=$(date -u +%s)
+docker image ls --format '{{.Repository}}:{{.Tag}}' > "$work/all_tags"
+grep ":$TAG_PREFIX" "$work/all_tags" | sort -u > "$work/present" || true
+comm -23 "$work/present" "$work/keep" > "$work/stale"
+while read -r stale; do
+  created=$(docker image inspect "$stale" --format '{{.Created}}' | cut -c1-19 | tr 'T' ' ')
+  epoch=$(date -u -d "$created" +%s 2>/dev/null) || { log "kept $stale (unreadable creation time)"; continue; }
+  if [ $((now - epoch)) -lt $((RELEASE_AFTER_HOURS * 3600)) ]; then log "kept $stale (younger than ${RELEASE_AFTER_HOURS}h)"; continue; fi
+  if docker image rm "$stale" >/dev/null 2>&1; then log "released $stale"; else log "kept $stale (in use)"; fi
+done < "$work/stale"
+
+# 5. Docker's own prunes; tagged images are never dangling. Both run even if one fails.
+rc=0
+docker system prune -f --filter "until=${RELEASE_AFTER_HOURS}h" 2>&1 || { rc=$?; log "system prune failed"; }
+docker builder prune -af 2>&1 || { rc=$?; log "builder prune failed"; }
+exit "$rc"
