@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- Add a correlated pressure-window CLI for admission, with explicit unknown and refusal outcomes; the result is not an aggregate reservation.
+
 ## 0.8.0
 
 - Refuse incomplete candidate-tree measurements instead of silently skipping vanished or inaccessible entries. Planning fails explicitly; apply records a failed entry and does not delete that candidate.

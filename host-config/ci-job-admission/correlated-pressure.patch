@@ -1,0 +1,73 @@
+diff --git a/gate-lib.sh b/gate-lib.sh
+index 8ac93d7b..01826b48 100644
+--- a/gate-lib.sh
++++ b/gate-lib.sh
+@@ -19,7 +19,7 @@ LANES_ABORT_PSI=${LANES_ABORT_PSI:-60}         # stop the youngest job at or abo
+ # scratch on tmpfs the node swapped out at 40-75 MB/s, memory PSI some avg10 = 42 and io PSI 92 from swap, while MemAvailable still
+ # read 10-12 GB; MemAvailable overcounted 5.3 GB of reclaimable slab).
+ LANES_MAX_SWAPOUT_PAGES=${LANES_MAX_SWAPOUT_PAGES:-1280} # admit while pswpout grows by fewer pages than this in 5 s (1 MB/s)
+-LANES_HARD_MIN_SWAP_FREE_KB=${LANES_HARD_MIN_SWAP_FREE_KB:-32768} # absolute floor (32 MB) even with cold swap
++LANES_MAX_SWAPIN_PAGES=${LANES_MAX_SWAPIN_PAGES:-1280} # reviewed swap-in threshold per five seconds
+ LANES_COLD_SWAP_HEADROOM_KB=${LANES_COLD_SWAP_HEADROOM_KB:-3145728} # below the SwapFree floor, admit only if headroom after the job is at least this (3 GB) and swap-out is 0 (checked above): swap holds cold pages, RAM is free
+ LANES_MIN_SWAP_FREE_KB=${LANES_MIN_SWAP_FREE_KB:-3145728} # and SwapFree is at least this (3 GB; was 0 until 2026-11-13, swap exhaustion took the node down at 13:02Z)
+ LANES_START_MEM_PSI=${LANES_START_MEM_PSI:-10} # admit while memory PSI some avg10 is below this
+@@ -284,14 +284,56 @@ lanes_admit() {
+       [ -z "$why" ] && [ "$m_ioh" -ge "$LANES_IO_HEAVY_AWAIT_MS" ] && why="io-heavy: await of ($LANES_IO_HEAVY_DEVS) $m_ioh ms >= $LANES_IO_HEAVY_AWAIT_MS ms"
+     fi
+     [ -z "$why" ] && [ $(( m_head - job_kb )) -lt "$LANES_MIN_MEM_AVAIL_KB" ] && why="headroom $(( m_head / 1024 )) MB < job $(( job_kb / 1024 )) MB + $(( LANES_MIN_MEM_AVAIL_KB / 1024 )) MB"
+-    [ -z "$why" ] && [ "$m_swf" -lt "$LANES_MIN_SWAP_FREE_KB" ] && { [ "$m_swf" -lt "$LANES_HARD_MIN_SWAP_FREE_KB" ] || [ $(( m_head - job_kb )) -lt "$LANES_COLD_SWAP_HEADROOM_KB" ]; } && why="SwapFree $(( m_swf / 1024 )) MB < $(( LANES_MIN_SWAP_FREE_KB / 1024 )) MB"
++    [ -z "$why" ] && [ "$m_swf" -lt "$LANES_MIN_SWAP_FREE_KB" ] && { [ $(( m_head - job_kb )) -lt "$LANES_COLD_SWAP_HEADROOM_KB" ]; } && why="SwapFree $(( m_swf / 1024 )) MB < $(( LANES_MIN_SWAP_FREE_KB / 1024 )) MB"
+     [ -z "$why" ] && [ "$class" != light ] && [ $(( m_shm + LANES_SHM_NEW_KB )) -gt "$LANES_SHM_BUDGET_KB" ] && why="/dev/shm used $(( m_shm / 1024 )) MB + new tree $(( LANES_SHM_NEW_KB / 1024 )) MB > budget $(( LANES_SHM_BUDGET_KB / 1024 )) MB"
+     [ -z "$why" ] && [ "$(shm_avail_kb)" -lt "$LANES_JOB_MEM_KB" ] && why="/dev/shm free $(( $(shm_avail_kb) / 1024 )) MB < job $(( LANES_JOB_MEM_KB / 1024 )) MB"
+     [ -z "$why" ] && ! _lanes_room "$class" && why="host budget: $(lanes_running | grep -c .) running ($(lanes_running | grep -c ' browser ') browser) of $LANES_MAX_TOTAL ($LANES_MAX_BROWSER browser)"
+     if [ -z "$why" ]; then
+-      local where_fs
++      # One reviewed observation, bounded to the same five-second swap/disk window.
++      local pressure_bin="$HOME/node-retention-pressure/.venv/bin/node-retention-pressure"
++      local pressure_python="$HOME/node-retention-pressure/.venv/bin/python"
++      local pressure_swap="${LANES_SWAP_DEV:-}" pressure_dev pressure_json pressure_policy pressure_rc=0 pressure_age
++      local -a pressure_args=() pressure_heavy=()
++      local -A pressure_seen=()
++      [[ "$pressure_swap" =~ ^[A-Za-z0-9._-]+$ ]] || { echo 'lanes_admit: swap device unknown' >&2; return 3; }
++      pressure_args+=(--device "$pressure_swap"); pressure_seen[$pressure_swap]=1
++      if [ "$class" = io-heavy ]; then
++        for pressure_dev in $LANES_IO_HEAVY_DEVS; do
++          pressure_dev=$(basename "$(readlink -f "/dev/mapper/$pressure_dev")") || return 3
++          [[ "$pressure_dev" =~ ^[A-Za-z0-9._-]+$ ]] || return 3
++          pressure_heavy+=("$pressure_dev")
++          if [ -z "${pressure_seen[$pressure_dev]+present}" ]; then pressure_args+=(--device "$pressure_dev"); pressure_seen[$pressure_dev]=1; fi
++        done
++        [ "${#pressure_heavy[@]}" -gt 0 ] || return 3
++      fi
++      local pressure_io_limit=$io_max
++      [ "$class" != io-heavy ] || [ "$LANES_IO_HEAVY_FULL" -ge "$io_max" ] || pressure_io_limit=$LANES_IO_HEAVY_FULL
++      pressure_policy=$(printf '%s\n' "${pressure_heavy[@]}" | jq -Rsc --arg swap "$pressure_swap" \
++        --argjson swaplim "$awt_max" --argjson iolim "$LANES_IO_HEAVY_AWAIT_MS" \
++        --argjson mem "$mem_start" --argjson cpu "$psi_start" --argjson io "$pressure_io_limit" \
++        --argjson out "$swp_max" --argjson incoming "$LANES_MAX_SWAPIN_PAGES" --argjson cold "$LANES_MIN_SWAP_FREE_KB" \
++        --argjson head "$LANES_MIN_MEM_AVAIL_KB" --argjson coldhead "$LANES_COLD_SWAP_HEADROOM_KB" \
++        --argjson job "$job_kb" --argjson reserve "$LANES_SHM_NEW_KB" --argjson budget "$LANES_SHM_BUDGET_KB" --argjson shm_min "$LANES_JOB_MEM_KB" \
++        'split("\n") | map(select(length > 0)) as $heavy | {memory_psi:$mem,cpu_psi:$cpu,io_full_psi:$io,swapout_pages:$out,swapin_pages:$incoming,swap_free_cold_kb:$cold,min_headroom_kb:$head,cold_headroom_kb:$coldhead,job_kb:$job,shm_reserve_kb:$reserve,shm_budget_kb:$budget,shm_min_free_kb:$shm_min,await_limits_ms:(reduce $heavy[] as $d ({($swap):$swaplim}; .[$d]=([(.[$d] // $iolim),$iolim]|min)))}') || return 3
++      pressure_json=$(timeout 8s "$pressure_bin" "${pressure_args[@]}" --policy-json "$pressure_policy") || pressure_rc=$?
++      if [ "$pressure_rc" -eq 75 ]; then
++        jq -e '.assessment == "refused"' <<< "$pressure_json" >/dev/null || return 3
++        sig="$sig,\"correlated_pressure\":$(jq -c . <<< "$pressure_json")"
++        why="final correlated pressure check refused"
++      elif [ "$pressure_rc" -ne 0 ] || ! jq -e '.assessment == "pressure-pass-only"' <<< "$pressure_json" >/dev/null; then
++        echo 'lanes_admit: final correlated pressure is unknown' >&2; return 3
++      fi
++      if [ -z "$why" ]; then
++        pressure_age=$(jq -er '.observed_monotonic | numbers' <<< "$pressure_json") || return 3
++        sig="$sig,\"correlated_pressure\":$(jq -c . <<< "$pressure_json")"
++      fi
++    fi
++    if [ -z "$why" ]; then
++      local where_fs where_dev
+       where_fs=$(_lanes_where_fs "$where") && [ -n "$where_fs" ] || { echo "lanes_admit: cannot determine filesystem for $where" >&2; return 3; }
+-      lanes_ledger start "$class" "$what" "$where" "\"expected_s\":$expected,\"expected_min\":$(( (expected + 59) / 60 )),\"waited_s\":$(( $(date +%s) - t0 )),\"where_fs\":\"$(_lanes_json "$where_fs")\",\"where_dev\":\"$(lanes_where_dev "$where")\",\"job_mb\":$(( job_kb / 1024 )),\"cpu_weight\":$LANES_CPU_W,\"cpu_quota_pct\":$LANES_CPU_Q,$sig" || { echo "lanes_admit: cannot write $LANES_LEDGER" >&2; return 3; }
++      where_dev=$(lanes_where_dev "$where") || return 3
++      "$pressure_python" -c 'import sys,time; age=time.monotonic()-float(sys.argv[1]); sys.exit(0 if 0<=age<=1 else 1)' "$pressure_age" || { echo 'lanes_admit: final pressure observation stale' >&2; return 3; }
++      lanes_ledger start "$class" "$what" "$where" "\"expected_s\":$expected,\"expected_min\":$(( (expected + 59) / 60 )),\"waited_s\":$(( $(date +%s) - t0 )),\"where_fs\":\"$(_lanes_json "$where_fs")\",\"where_dev\":\"$where_dev\",\"job_mb\":$(( job_kb / 1024 )),\"cpu_weight\":$LANES_CPU_W,\"cpu_quota_pct\":$LANES_CPU_Q,$sig" || { echo "lanes_admit: cannot write $LANES_LEDGER" >&2; return 3; }
+       _lanes_room "$class" "$LANES_ID" && break
+       why="host budget: another job took the last place in the same instant"
+     fi
