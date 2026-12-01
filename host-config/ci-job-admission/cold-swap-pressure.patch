@@ -1,0 +1,29 @@
+--- a/gate-lib.sh
++++ b/gate-lib.sh
+@@ -22,3 +22,3 @@
+-LANES_HARD_MIN_SWAP_FREE_KB=${LANES_HARD_MIN_SWAP_FREE_KB:-32768} # absolute floor (32 MB) even with cold swap
+-LANES_COLD_SWAP_HEADROOM_KB=${LANES_COLD_SWAP_HEADROOM_KB:-3145728} # below the SwapFree floor, admit only if headroom after the job is at least this (3 GB) and swap-out is 0 (checked above): swap holds cold pages, RAM is free
+-LANES_MIN_SWAP_FREE_KB=${LANES_MIN_SWAP_FREE_KB:-3145728} # and SwapFree is at least this (3 GB; was 0 until 2026-11-13, swap exhaustion took the node down at 13:02Z)
++LANES_MAX_SWAPIN_PAGES=${LANES_MAX_SWAPIN_PAGES:-1280}     # with swap full, admit while pswpin grows by fewer pages than this in 5 s (1 MB/s); replaces the 32 MB hard SwapFree floor (owner saturation lane, 2026-12-01, review 2026-12-08)
++LANES_COLD_SWAP_HEADROOM_KB=${LANES_COLD_SWAP_HEADROOM_KB:-3145728} # below LANES_MIN_SWAP_FREE_KB, admit only if headroom after the job is at least this (3 GB), swap-in is below LANES_MAX_SWAPIN_PAGES and the memory PSI and swap-out checks pass: full swap alone refuses nothing
++LANES_MIN_SWAP_FREE_KB=${LANES_MIN_SWAP_FREE_KB:-3145728} # SwapFree under this (3 GB) selects the stricter cold-swap checks (was a hard floor until 2026-12-01)
+@@ -83,0 +84 @@
++GATE_DESC="$GATE_DESC. Since 2026-12-01 the SwapFree figure refuses nothing by itself: below it, admit while swap-in < $LANES_MAX_SWAPIN_PAGES pages in 5 s and headroom >= job + $((LANES_COLD_SWAP_HEADROOM_KB/1024)) MB"
+@@ -90,0 +92,6 @@
++# swapin_pages_5s: pages swapped in during 5 s; fails when pswpin cannot be read (never reads as zero traffic).
++swapin_pages_5s() { local a b; a=$(awk '/^pswpin /{print $2}' /proc/vmstat) && [[ $a =~ ^[0-9]+$ ]] || return 1; sleep 5; b=$(awk '/^pswpin /{print $2}' /proc/vmstat) && [[ $b =~ ^[0-9]+$ ]] || return 1; echo $(( b - a )); }
++# Out-of-memory victim order (2026-12-01): with swap full an allocation spike ends in an OOM kill, and the largest idle service (the game server) must not be the choice.
++LANES_OOM_SCORE_ADJ=${LANES_OOM_SCORE_ADJ:-500}
++# _lanes_oom_victim: raises the calling shell's oom_score_adj (inherited by every job child); never lowers it.
++_lanes_oom_victim() { local pid=$BASHPID cur; read -r cur < "/proc/$pid/oom_score_adj" || return 1; [ "$cur" -ge "$LANES_OOM_SCORE_ADJ" ] || echo "$LANES_OOM_SCORE_ADJ" > "/proc/$pid/oom_score_adj"; }
+@@ -261,0 +269 @@
++  _lanes_oom_victim || { echo 'lanes_admit: cannot raise oom_score_adj of the job' >&2; return 3; }
+@@ -287 +295,7 @@
+-    [ -z "$why" ] && [ "$m_swf" -lt "$LANES_MIN_SWAP_FREE_KB" ] && { [ "$m_swf" -lt "$LANES_HARD_MIN_SWAP_FREE_KB" ] || [ $(( m_head - job_kb )) -lt "$LANES_COLD_SWAP_HEADROOM_KB" ]; } && why="SwapFree $(( m_swf / 1024 )) MB < $(( LANES_MIN_SWAP_FREE_KB / 1024 )) MB"
++    if [ -z "$why" ] && [ "$m_swf" -lt "$LANES_MIN_SWAP_FREE_KB" ]; then   # full swap is occupancy, not pressure (homelab-stack docs/adr/ci_admission_swap_pressure_adr.md)
++      local m_swi; m_swi=$(swapin_pages_5s) || { echo 'lanes_admit: cannot read the swap-in counter' >&2; return 3; }
++      sig="$sig,\"swapin_pages_5s\":$m_swi"
++      if [ "$m_swi" -ge "$LANES_MAX_SWAPIN_PAGES" ]; then why="swap full ($(( m_swf / 1024 )) MB free) and swap-in $m_swi pages in 5 s >= $LANES_MAX_SWAPIN_PAGES"
++      elif [ $(( m_head - job_kb )) -lt "$LANES_COLD_SWAP_HEADROOM_KB" ]; then why="swap full ($(( m_swf / 1024 )) MB free) and headroom $(( m_head / 1024 )) MB < job $(( job_kb / 1024 )) MB + $(( LANES_COLD_SWAP_HEADROOM_KB / 1024 )) MB"
++      fi
++    fi

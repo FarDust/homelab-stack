@@ -1,0 +1,5 @@
+--- a/docker
++++ b/docker
+@@ -23 +23 @@
+-      args=("${args[@]:0:$((at + 1))}" --label "jra-who=$(clean "$LANES_WHO")" --label "jra-job=$(clean "${LANES_ID:-${LANE_JOB_ID:-unknown}}")" --label "jra-head=$(clean "${LANES_HEAD:-unknown}")" "${args[@]:$((at + 1))}")
++      args=("${args[@]:0:$((at + 1))}" --label "jra-who=$(clean "$LANES_WHO")" --label "jra-job=$(clean "${LANES_ID:-${LANE_JOB_ID:-unknown}}")" --label "jra-head=$(clean "${LANES_HEAD:-unknown}")" --oom-score-adj "${LANES_OOM_SCORE_ADJ:-500}" "${args[@]:$((at + 1))}")
