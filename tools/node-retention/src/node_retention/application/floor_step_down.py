@@ -61,6 +61,7 @@ class JobDirHistory:
         self.last: dict[str, dict[str, object]] = {}
         self.ids_of: dict[str, set[str]] = {}
         self.texts_of: dict[str, list[str]] = {}
+        self.paths_of: dict[str, set[str]] = {}  # every path a row names at or below each child
         # Children that a row names at the child itself or one level below it: the other children are only named
         # through deeper paths, so they group several job checkouts rather than being one.
         self._direct: set[str] = set()
@@ -77,6 +78,7 @@ class JobDirHistory:
                 if child is None:
                     continue
                 self.ids_of.setdefault(child, set()).add(job_id)
+                self.paths_of.setdefault(child, set()).add(posixpath.normpath(value))
                 if posixpath.normpath(value).count("/") <= child.count("/") + 1:
                     self._direct.add(child)
                 what = row.get("what")
@@ -231,8 +233,9 @@ class FloorStepDown:
         """Keep the dir unless it holds Git work preserved elsewhere or a dependency lock file, and no Git work is
         unpreserved. Unobservable custody keeps it; no provenance at all reports it to its owner."""
         p = self._p
+        job_paths = tuple(sorted(history.paths_of.get(child, ())))
         try:
-            found = p.provenance.inspect(child)
+            found = p.provenance.inspect(child, job_paths)
             unpreserved = p.custody.unpreserved_work(child)
         except SourceCustodyUnknownError as exc:
             self._skipped.append(
@@ -245,9 +248,11 @@ class FloorStepDown:
         if not found.reproducible:
             reason = "no Git work tree and no lock file outside dependency directories: not provably reproducible, kept"
             if found.unproven_entries:
+                more = len(found.unproven_entries) - 5
                 reason = (
-                    "groups checkouts and these hold no Git work tree or lock file of their own: "
-                    f"{', '.join(found.unproven_entries[:5])}: not provably reproducible, kept"
+                    "these paths beneath it hold no Git work tree or lock file of their own: "
+                    f"{', '.join(found.unproven_entries[:5])}{f' (+{more} more)' if more > 0 else ''}: "
+                    "not provably reproducible, kept"
                 )
             self._keep(child, cand, reason)
             if all(n.path != child for n in self._notices):
@@ -267,7 +272,7 @@ class FloorStepDown:
         if after.newest_mtime > self._now - cand.age_seconds + 1.0:
             self._keep(child, cand, "written during the source custody check")
             return None
-        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
+        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts, "job_paths": job_paths})
 
     def _group_notice(self, child: str, history: JobDirHistory) -> None:
         """A dir whose ledger rows all point below it groups checkouts: it is never taken whole, its owner is told."""

@@ -387,6 +387,29 @@ is normal, so ordinary checkouts would never be pruned). Residual: a job whose o
 `grouping dirs` tests in `tests/test_ci_job_custody.py` (one custody-bearing checkout beside none, missing root config,
 rows below the dir, an active job, a row naming the dir, apply re-check, and the real walk on a container).
 
+**Amendment 0.11.2 (2026-12-01): one recursive custody rule.** Review 3 of 0.11.1 showed that rule (b) checked only the
+direct sub-dirs of a container, with the old "custody anywhere below" test on each, so a nested container
+(`inbox/batch/{r019 locked, r020 output only}`, a row naming `inbox/batch`), a stray lock pair at the inbox top beside an
+output-only `r020` that a row names, and a loose `r020.tgz` beside a locked checkout each left the inbox a candidate
+with no notice; the real fallback root holds loose `.tgz`, `.apk` and `.log` files beside checkout dirs. Decision,
+superseding rule (b): a dir is a candidate only when every entry beneath it is covered, judged by one recursive rule.
+A directory whose own top holds a Git work tree or bare repository is covered whole (`SourceCustody` checks the work
+tree). A directory whose own top holds a lock pair is covered whole, except a path a ledger row names below it: loose
+files never confer custody to a sibling dir that the ledger names as a job checkout, so that path is judged on its own by
+the same rule. Any other directory is a container, covered only when each entry is; loose files, links and dependency
+dirs at a container top are unproven, which keeps every ancestor of them and reports the paths to the owner. Empty
+dirs hold nothing; chains of containers deeper than 64 levels are unknown and kept. The step-down records the ledger
+paths on the candidate, and apply re-judges with them. Alternatives: count only loose files at the candidate's own top
+(rejected: another special case, still blind one level down); treat every ledger path as a boundary, also below a Git
+work tree (rejected: rows commonly name a sub-dir of a checkout, and Git custody already covers the work tree);
+require custody for every entry even inside a locked project (rejected: a project's own build output and logs sit
+beside its lock file, so ordinary checkouts would never be pruned). Residual: a lock-file project without Git whose
+ledger rows name a sub-dir without a lock file of its own is kept and reported; that is the fail-closed price.
+Verification: the `one recursive rule` tests in `tests/test_ci_job_custody.py` (the three review-3 shapes through the
+real walk and the planner, a fully covered control that stays a candidate, depth, ledger boundaries below a lock file
+and not below Git, links and dependency dirs at a container top, the depth bound, and apply re-judging with the planned
+boundaries), plus the 0.11.1 grouping tests unchanged.
+
 **Verification.** `tests/test_ci_job_custody.py` (decision-inbox as a job root, trees without custody reported once and
 never candidates, unpreserved or unknown custody kept, no adapter takes nothing, write during the check, apply
 re-checks, notices in the manifest, ledger row and metrics, the empty step list, the 3 and 1 day defaults, and

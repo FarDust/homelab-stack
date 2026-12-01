@@ -214,14 +214,16 @@ class Applier:
     def _unreproducible(self, entry: ManifestEntry, c: Candidate) -> bool:
         """Re-check just before removal that a ci-job dir still holds Git work or a lock file; unknown keeps it."""
         try:
-            found = self._p.provenance.inspect(c.path)
+            found = self._p.provenance.inspect(c.path, c.job_paths)
         except SourceCustodyUnknownError as exc:
             entry.outcome, entry.detail = Outcome.SKIPPED_UNPRESERVED_SOURCE, f"source custody unknown: {exc}"
             return True
         if found.reproducible:
             return False
         entry.outcome = Outcome.SKIPPED_UNREPRODUCIBLE_SOURCE
-        entry.detail = "no Git work tree and no lock file outside dependency directories (or an unproven top-level entry)"
+        entry.detail = "no Git work tree or lock file covers it" + (
+            f"; unproven: {', '.join(found.unproven_entries[:5])}" if found.unproven_entries else ""
+        )
         return True
 
     def _unpreserved(self, entry: ManifestEntry, c: Candidate) -> bool:

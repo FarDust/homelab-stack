@@ -64,6 +64,9 @@ class Candidate(BaseModel):
     # Newest read or write observed after the plan's own reads (the custody check reads `.git`, which can refresh
     # atimes). When set, apply skips the path only on activity newer than this, not on the idle window.
     activity_baseline_ts: float | None = None
+    # ci-job dirs: the paths job ledger rows name at or below `path`, so apply re-judges custody with the same
+    # checkout boundaries the plan used.
+    job_paths: tuple[str, ...] = ()
 
 
 class Skipped(BaseModel):
@@ -81,8 +84,8 @@ class TreeProvenance(BaseModel):
 
     has_repository: bool
     has_lockfile: bool
-    # Top-level entries of a container (a dir whose own top level holds no repository or lock file, so its checkouts
-    # live in sub-dirs) that hold no custody themselves: one custody-bearing entry never vouches for its siblings.
+    # Paths (relative to the judged dir) beneath it that no Git work, lock file or explicit rule covers, at any depth:
+    # one custody-bearing entry never vouches for a sibling, and any such path keeps every ancestor of it.
     unproven_entries: tuple[str, ...] = ()
 
     @property

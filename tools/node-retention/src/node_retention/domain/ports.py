@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Protocol
 
 from node_retention.domain.models import StaleFiles, TreeProvenance, TreeStats
@@ -76,8 +76,11 @@ class SourceCustody(Protocol):
 
 
 class TreeProvenanceProbe(Protocol):
-    def inspect(self, path: str) -> TreeProvenance:
-        """Whether `path` holds Git work and dependency lock files outside dependency directories.
+    def inspect(self, path: str, job_paths: Collection[str] = ()) -> TreeProvenance:
+        """Whether every entry beneath `path` is covered by Git work or a dependency lock file of its own.
+
+        `job_paths` are the paths job ledger rows name; one strictly below `path` is a separate checkout that a lock
+        file above it does not cover. Entries without custody are listed in `TreeProvenance.unproven_entries`.
 
         Raises `SourceCustodyUnknownError` when the tree cannot be walked completely, so the caller keeps it.
         """

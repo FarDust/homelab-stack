@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.2
+
+- Fix (review 3 of 0.11.1): the per-entry custody check reached only the direct sub-dirs of a container, so the same
+  bypass worked one level deeper (`inbox/batch/{r019 locked, r020 output only}`), and a stray lock pair at the
+  container top or a loose `.tgz` beside a locked checkout still made the whole inbox a `ci-job-ended` candidate with
+  no owner notice. `WalkTreeProvenance` now applies one recursive rule to every entry beneath the dir: a directory with
+  a Git work tree or bare repository at its own top is covered whole; one with a lock pair at its top is covered whole
+  except a path a ledger row names below it, which is judged on its own; any other directory is a container, covered
+  only when each entry in it is. Loose files, links and dependency dirs at a container top are unproven, so every
+  ancestor of them is kept and reported to its owner (`TreeProvenance.unproven_entries` now holds paths at any depth).
+  Empty dirs hold nothing and do not block; containers nested deeper than 64 levels are unknown custody and kept.
+- `TreeProvenanceProbe.inspect` takes the ledger paths (`job_paths`); the step-down records them on the candidate
+  (`Candidate.job_paths`) and apply re-judges with the same boundaries.
+
 ## 0.11.1
 
 - Fix (review of 0.11.0): a directory that groups job checkouts, such as `decision-inbox` missing from `ci_job_roots`,

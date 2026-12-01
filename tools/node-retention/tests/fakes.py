@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from node_retention.config import GIB, Settings
@@ -204,9 +204,12 @@ class FakeProvenance:
         self.by_path = by_path or {}
         self.unknown = unknown or set()
         self.default = TreeProvenance(has_repository=True, has_lockfile=False)
+        self.job_paths: dict[str, tuple[str, ...]] = {}  # the boundaries each inspect was given
 
-    def inspect(self, path: str) -> TreeProvenance:
+    def inspect(self, path: str, job_paths: Collection[str] = ()) -> TreeProvenance:
         from node_retention.domain.errors import SourceCustodyUnknownError
+
+        self.job_paths[path] = tuple(job_paths)
 
         if path in self.unknown:
             raise SourceCustodyUnknownError(f"cannot walk {path}")
