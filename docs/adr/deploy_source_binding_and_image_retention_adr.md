@@ -26,7 +26,7 @@ Two defects turned the 2026-12-01 recovery of four 0/1 services into a longer ou
 
 ## Decision
 
-### Reviewed-source binding for deploys (`cluster-utils` 0.2.0)
+### Reviewed-source binding for deploys (`cluster-utils` 0.3.0)
 
 `cluster-utils` is a nested repository with no remote (`cluster-utils/docs/repository-boundary.md`). The gate
 therefore lands there as a signed local commit, reviewed independently and tested on the manager. This repository
