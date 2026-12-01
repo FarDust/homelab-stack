@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from node_retention.adapters.local import LocalFileSystem
+from node_retention.adapters.local import LocalFileSystem, ProcProcesses
+from node_retention.domain.errors import IncompleteProcessScanError, IncompleteTreeError
+from node_retention.domain.rules import in_use
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -67,7 +69,9 @@ def test_stats_count_hardlinks_once_and_ignore_symlink_and_directory_reads(tmp_p
     assert time.time() - stats.newest_atime > 29 * 86400  # listing and symlink reads did not refresh it
 
 
-def test_stats_skip_an_entry_that_cannot_be_searched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@linux_only
+@pytest.mark.parametrize("error", [PermissionError, FileNotFoundError])
+def test_stats_refuses_incomplete_lstat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError]) -> None:
     root = tmp_path / "run"
     (root / "locked").mkdir(parents=True)
     (root / "ok.bin").write_bytes(b"x" * 4096)
@@ -75,8 +79,66 @@ def test_stats_skip_an_entry_that_cannot_be_searched(tmp_path: Path, monkeypatch
 
     def lstat(path: str, *args: object, **kw: object) -> os.stat_result:
         if str(path).endswith("locked"):
-            raise PermissionError(13, "Permission denied", str(path))
+            raise error(13, "unavailable", str(path))
         return real(path, *args, **kw)
 
     monkeypatch.setattr(os, "lstat", lstat)
-    assert LocalFileSystem().stats(str(root)).size_bytes >= 4096
+    with pytest.raises(IncompleteTreeError, match="cannot stat candidate tree entry") as failure:
+        LocalFileSystem().stats(str(root))
+    assert isinstance(failure.value.__cause__, error)
+
+
+@linux_only
+@pytest.mark.parametrize("error", [PermissionError, FileNotFoundError])
+def test_stats_refuses_incomplete_scandir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError]) -> None:
+    root = tmp_path / "run"
+    (root / "locked").mkdir(parents=True)
+    real = os.scandir
+
+    def scandir(path: str, *args: object, **kw: object) -> os.ScandirIterator[str]:
+        if str(path).endswith("locked"):
+            raise error(13, "unavailable", str(path))
+        return real(path, *args, **kw)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    with pytest.raises(IncompleteTreeError, match="cannot list candidate tree directory") as failure:
+        LocalFileSystem().stats(str(root))
+    assert isinstance(failure.value.__cause__, error)
+
+
+def test_process_scan_refuses_inaccessible_descriptors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def listdir(path: str) -> list[str]:
+        if path == "/proc":
+            return ["42"]
+        raise PermissionError("descriptor namespace denied")
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    monkeypatch.setattr(os, "readlink", lambda path: "/safe")
+    with pytest.raises(IncompleteProcessScanError, match="cannot inspect process descriptors") as failure:
+        ProcProcesses().open_paths()
+    assert isinstance(failure.value.__cause__, PermissionError)
+
+
+def test_process_scan_refuses_inaccessible_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
+    def inaccessible(*args: object, **kwargs: object) -> None:
+        raise PermissionError("mapping namespace denied")
+
+    monkeypatch.setattr("builtins.open", inaccessible)
+    with pytest.raises(IncompleteProcessScanError, match="cannot inspect process mappings") as failure:
+        ProcProcesses._mapped_files("/proc/42/maps")
+    assert isinstance(failure.value.__cause__, PermissionError)
+
+
+def test_vanished_descriptor_does_not_hide_later_open_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "listdir", lambda path: ["42"] if path == "/proc" else ["1", "2"])
+
+    def readlink(path: str) -> str:
+        if path.endswith("/fd/1"):
+            raise FileNotFoundError(path)
+        if path.endswith("/fd/2"):
+            return "/candidate/in-use"
+        return "/elsewhere"
+
+    monkeypatch.setattr(os, "readlink", readlink)
+    monkeypatch.setattr(ProcProcesses, "_mapped_files", staticmethod(lambda path: set()))
+    assert in_use("/candidate", ProcProcesses().open_paths())

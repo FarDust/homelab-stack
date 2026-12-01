@@ -24,6 +24,12 @@ Two measurement pitfalls found while building the tool: following a symlink or l
 
 Retention is a typed tool, `tools/node-retention` (uv, Python 3.13, pydantic-settings, Typer, Rich), with `plan` (dry run), `apply` and `guard` commands.
 
+Candidate-tree size and idle observations must be complete: if a discovered entry disappears or cannot be inspected or listed, return a typed `IncompleteTreeError` instead of silently reporting a partial size or older access time. Planning fails without producing a plan; an apply-time failure marks that candidate failed and does not delete it. This is conservative under concurrent churn, and a later retry can succeed after the tree stabilizes. A complete traversal is still a point-in-time observation, not an exclusive lease against later changes. Version 0.8.0 implements this rule; it does not by itself establish source provenance or authorize restarting a held retention timer.
+
+An inaccessible process cwd, executable, descriptor set or mapping is unknown, not an empty reference set; the process scanner raises a typed error and retention fails closed. This does not prove that the observer has visibility into every process namespace. A host-scoped authorized observation and namespace coverage remain necessary before production adoption. Short-lived process disappearance can be skipped; later opens and namespace changes remain outside the point-in-time scan.
+
+The read-only `inspect-handles` diagnostic interprets lsof exit 1 with no output as unknown whenever stderr contains any warning or namespace completeness is not independently established. It reports observed references as in use, and returns a nonzero status for both in-use and unknown. The current CLI has no trusted namespace-coverage authority and therefore cannot return a clear result for an empty scan; the injectable application port exists for a future authorized verifier. It is not a deletion authorization and is not a replacement for complete process, mount and provenance checks.
+
 Thresholds (all `NODE_RETENTION_*` settings):
 
 - `/` free space floor: 8 GiB. Tool caches (`~/.cache`, `~/.npm`, `/tmp` caches, CI uv/npm caches) stay under 6 GiB.

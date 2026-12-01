@@ -11,6 +11,14 @@ class LedgerUnreadableError(RetentionError):
     """The node's job ledger could not be read or parsed, so running jobs are unknown: delete nothing."""
 
 
+class IncompleteTreeError(RetentionError):
+    """A candidate tree could not be completely observed; its age and size are unknown."""
+
+
+class IncompleteProcessScanError(RetentionError):
+    """A process reference could not be inspected; consumers are unknown."""
+
+
 class ProtectedImageError(RetentionError):
     """A protected image is missing or resolves to another id, so no image prune may run."""
 

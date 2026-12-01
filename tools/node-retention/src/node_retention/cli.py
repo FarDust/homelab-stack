@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -18,9 +20,11 @@ from node_retention.adapters.local import (
     ProcProcesses,
     SystemClock,
 )
+from node_retention.adapters.lsof_scan import LsofCommand, UnverifiedNamespace
 from node_retention.adapters.open_prs import OpenPrsFile
 from node_retention.adapters.textfile import TextfilePublisher
 from node_retention.application.applying import Applier
+from node_retention.application.handle_scan import HandleScanner, HandleStatus
 from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.safety import protected_image_violations
@@ -31,6 +35,15 @@ from node_retention.domain.ports import JobLedger
 app = typer.Typer(help="Standing disk retention policy for CI/build worker nodes.", no_args_is_help=True)
 err = Console(stderr=True)
 JsonFlag = Annotated[bool, typer.Option("--json", help="Print the machine-readable result on stdout.")]
+
+
+@app.command("inspect-handles")
+def inspect_handles(path: Path) -> None:
+    """Report observed handles or unknown; never authorize deletion by itself."""
+    result = HandleScanner(LsofCommand(), UnverifiedNamespace()).inspect(path)
+    sys.stdout.write(json.dumps({"status": result.status.value, "reason": result.reason}) + "\n")
+    if result.status is not HandleStatus.CLEAR:
+        raise typer.Exit(code=1 if result.status is HandleStatus.IN_USE else 2)
 
 
 def _job_ledger(settings: Settings) -> JsonlLedger:

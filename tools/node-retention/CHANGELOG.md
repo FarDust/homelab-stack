@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- Refuse incomplete candidate-tree measurements instead of silently skipping vanished or inaccessible entries. Planning fails explicitly; apply records a failed entry and does not delete that candidate.
+- Refuse process scans when a cwd, executable, descriptor or memory map is inaccessible, instead of treating unreadable references as absent. This may defer retention until a complete authorized observation is available.
+- Add read-only `inspect-handles` diagnostics: lsof warnings, contradictory output and unverified namespace coverage return unknown, never permission to delete.
+
 ## 0.7.1
 
 - Deploy units set `UV_LINK_MODE=copy`; the documented upgrade rebuilds existing environments with `UV_LINK_MODE=copy uv sync --frozen --reinstall`. A 0.7.0 environment held symlinks into the shared uv archive; after its archive entry disappeared, imports and scheduled retention runs failed. The caller that created the symlinks is unproven.

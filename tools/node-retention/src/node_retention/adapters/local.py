@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from node_retention.domain.errors import LedgerUnreadableError
+from node_retention.domain.errors import IncompleteProcessScanError, IncompleteTreeError, LedgerUnreadableError
 from node_retention.domain.models import StaleFiles, TreeStats
 
 _OCTAL = re.compile(r"\\([0-7]{3})")
@@ -85,8 +85,8 @@ class LocalFileSystem:
             current = stack.pop()
             try:
                 st = os.lstat(current)
-            except (FileNotFoundError, PermissionError):
-                continue
+            except (FileNotFoundError, PermissionError) as exc:
+                raise IncompleteTreeError(f"cannot stat candidate tree entry: {current}") from exc
             is_dir = stat.S_ISDIR(st.st_mode)
             newest_m = max(newest_m, st.st_mtime)
             has_socket = has_socket or stat.S_ISSOCK(st.st_mode)
@@ -101,8 +101,8 @@ class LocalFileSystem:
                 try:
                     with os.scandir(current) as it:
                         stack.extend(entry.path for entry in it)
-                except (PermissionError, FileNotFoundError):
-                    continue
+                except (PermissionError, FileNotFoundError) as exc:
+                    raise IncompleteTreeError(f"cannot list candidate tree directory: {current}") from exc
         return TreeStats(size_bytes=size, newest_mtime=newest_m, newest_atime=newest_a, has_socket=has_socket)
 
     def _stale_paths(self, path: str, cutoff_ts: float, open_paths: set[str]) -> Iterator[tuple[str, os.stat_result]]:
@@ -169,23 +169,43 @@ class LocalFileSystem:
 
 
 class ProcProcesses:
+    @staticmethod
+    def _require_gone(base: str, exc: OSError) -> None:
+        try:
+            os.stat(base)
+        except (FileNotFoundError, ProcessLookupError):
+            return
+        except OSError as check_error:
+            raise IncompleteProcessScanError(f"cannot verify process state: {base}") from check_error
+        raise IncompleteProcessScanError(f"process reference vanished while process remains: {base}") from exc
+
     def open_paths(self) -> set[str]:
         paths: set[str] = set()
         for pid in os.listdir("/proc"):
             if not pid.isdigit():
                 continue
             base = f"/proc/{pid}"
-            # Processes of other users (root, containers) are not readable; container mounts cover those.
             for link in ("cwd", "exe"):
                 try:
                     paths.add(os.readlink(f"{base}/{link}"))
-                except (PermissionError, FileNotFoundError, ProcessLookupError):
-                    pass
+                except PermissionError as exc:
+                    raise IncompleteProcessScanError(f"cannot inspect process reference: {base}/{link}") from exc
+                except (FileNotFoundError, ProcessLookupError) as exc:
+                    self._require_gone(base, exc)
             try:
-                for fd in os.listdir(f"{base}/fd"):
+                descriptors = os.listdir(f"{base}/fd")
+            except PermissionError as exc:
+                raise IncompleteProcessScanError(f"cannot inspect process descriptors: {base}/fd") from exc
+            except (FileNotFoundError, ProcessLookupError) as exc:
+                self._require_gone(base, exc)
+                continue
+            for fd in descriptors:
+                try:
                     paths.add(os.readlink(f"{base}/fd/{fd}"))
-            except (PermissionError, FileNotFoundError, ProcessLookupError):
-                pass
+                except PermissionError as exc:
+                    raise IncompleteProcessScanError(f"cannot inspect process descriptor: {base}/fd/{fd}") from exc
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
             paths |= self._mapped_files(f"{base}/maps")
         return {p.removesuffix(" (deleted)") for p in paths if p.startswith("/")}
 
@@ -199,8 +219,10 @@ class ProcProcesses:
                     parts = line.split(maxsplit=5)
                     if len(parts) == 6 and parts[5].startswith("/"):
                         found.add(parts[5].rstrip("\n"))
-        except (PermissionError, FileNotFoundError, ProcessLookupError):
-            pass
+        except PermissionError as exc:
+            raise IncompleteProcessScanError(f"cannot inspect process mappings: {maps}") from exc
+        except (FileNotFoundError, ProcessLookupError) as exc:
+            ProcProcesses._require_gone(str(Path(maps).parent), exc)
         return found
 
     def is_alive(self, pid: int) -> bool:

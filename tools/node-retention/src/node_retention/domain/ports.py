@@ -39,7 +39,7 @@ class FileSystem(Protocol):
 
 class Processes(Protocol):
     def open_paths(self) -> set[str]:
-        """Paths held by processes visible to this user: file descriptors, cwd, executable and mapped files."""
+        """Observed process paths; raise if a reference cannot be inspected due to permissions."""
         ...
 
     def is_alive(self, pid: int) -> bool: ...

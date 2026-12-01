@@ -15,7 +15,7 @@ from node_retention import cli
 from node_retention.adapters.local import JsonlLedger, LocalFileSystem
 from node_retention.application.applying import Applier
 from node_retention.application.planning import Planner, Ports
-from node_retention.domain.errors import LedgerUnreadableError
+from node_retention.domain.errors import IncompleteTreeError, LedgerUnreadableError
 from node_retention.domain.models import Outcome
 from node_retention.domain.rules import running_job_paths
 from tests.fakes import (
@@ -54,6 +54,38 @@ def test_unreadable_ledger_fails_closed_before_any_candidate(tmp_path: Path) -> 
     with pytest.raises(LedgerUnreadableError):
         Planner(settings, ports).build()
     assert fs.removed == []
+
+
+def test_incomplete_tree_aborts_planning_without_deletion(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    fs.add("/tmp/old-scratch", 10, 9 * DAY)
+    settings, ports, _ = _setup(tmp_path, fs)
+
+    def fail_stats(path: str) -> None:
+        raise IncompleteTreeError(f"cannot observe {path}")
+
+    fs.on_stats = fail_stats
+    with pytest.raises(IncompleteTreeError, match="cannot observe"):
+        Planner(settings, ports).build()
+    assert fs.removed == []
+
+
+def test_incomplete_tree_at_apply_records_failure_without_deletion(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    fs.add("/tmp/old-scratch", 10, 9 * DAY)
+    settings, ports, _ = _setup(tmp_path, fs)
+    plan = Planner(settings, ports).build()
+
+    def fail_stats(path: str) -> None:
+        raise IncompleteTreeError(f"cannot observe {path}")
+
+    fs.on_stats = fail_stats
+    publisher = FakePublisher()
+    manifest = Applier(settings, ports, FakeLedger(), publisher).apply(plan, "incomplete", pid=1)
+    assert manifest.entries[0].outcome is Outcome.FAILED
+    assert "IncompleteTreeError" in manifest.entries[0].detail
+    assert fs.removed == []
+    assert 'node_retention_last_run_success{host="node-a"} 0' in publisher.files["node_retention_run.prom"]
 
 
 def test_ledger_that_turns_unreadable_mid_run_deletes_nothing_and_fails_the_run(tmp_path: Path) -> None:
