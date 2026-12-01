@@ -7,6 +7,7 @@ docs/adr/node_disk_retention_adr.md, "Tmpfs collection apart from the root hold"
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -194,6 +195,10 @@ def _git(cwd: Path, *args: str) -> None:
         cwd=cwd,
         check=True,
         capture_output=True,
+        # inherited GIT_DIR, GIT_INDEX_FILE or GIT_WORK_TREE would redirect the fixture into another repository, and a
+        # host setting such as core.autocrlf would rewrite the fixture content
+        env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
     )
 
 
@@ -267,7 +272,7 @@ def test_git_runs_behind_the_capability_drop_prefix(monkeypatch: pytest.MonkeyPa
 
     def run(argv, **kwargs):
         seen.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
 
     monkeypatch.setattr("node_retention.adapters.git_custody.subprocess.run", run)
     drop = ["setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--"]
@@ -323,3 +328,126 @@ def test_unreadable_directory_is_unknown(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr("node_retention.adapters.git_custody.os.walk", walk)
     with pytest.raises(SourceCustodyUnknownError):
         GitCustody().unpreserved_work(str(tmp_path))
+
+
+def test_a_write_during_the_apply_time_custody_check_keeps_the_tree(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    fs.add(f"{ROOT}/lane-g1", 100, 3 * HOUR)
+    custody = FakeCustody()
+    rows = [_row("start", "a", "lane"), _row("end", "a", "lane")]
+    settings = make_settings(tmp_path)
+    ports = Ports(
+        fs=fs,
+        procs=FakeProcs(),
+        docker=FakeDocker(),
+        clock=FakeClock(),
+        jobs=FakeJobs(FakeLedger(rows)),
+        custody=custody,
+    )
+    plan = Planner(settings, ports).build_shm()
+
+    def write_during_check(path: str) -> str | None:
+        size, _, atime, owned = fs.nodes[path]
+        fs.nodes[path] = (size, NOW, atime, owned)
+        return None
+
+    custody.unpreserved_work = write_during_check
+    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1, what="t")
+    assert [e.outcome for e in manifest.entries] == [Outcome.SKIPPED_RECENT]
+    assert fs.removed == []
+
+
+# -- repository content never runs a command and never hides a change ------------------------------------------
+
+
+@needs_git
+@pytest.mark.parametrize("driver", ["clean", "process"])
+@pytest.mark.parametrize("content", [b"a\n", b"z\n"], ids=["only-touched", "edited-same-size"])
+def test_repository_filter_drivers_never_run(pushed_clone: Path, tmp_path: Path, driver: str, content: bytes) -> None:
+    src = pushed_clone / "src"
+    (src / "a.txt").write_bytes(b"a\n")
+    marker = tmp_path / "filter-ran"
+    _git(src, "config", f"filter.x.{driver}", f"touch '{marker.as_posix()}'; cat")
+    (src / ".git" / "info").mkdir(exist_ok=True)
+    (src / ".git" / "info" / "attributes").write_text("a.txt filter=x\n")
+    (src / "a.txt").write_bytes(content)
+    os.utime(src / "a.txt", (1, 1))  # stat-dirty: a content comparison by git would run the driver
+    result = GitCustody().unpreserved_work(str(pushed_clone))
+    assert not marker.exists()
+    if content == b"a\n":
+        assert result is None
+    else:
+        assert "differs from the index" in str(result)
+
+
+@needs_git
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_an_edit_hidden_by_an_index_flag_is_unpreserved(pushed_clone: Path, flag: str) -> None:
+    src = pushed_clone / "src"
+    _git(src, "update-index", flag, "a.txt")
+    (src / "a.txt").write_bytes(b"hidden edit\n")
+    assert "differs from the index" in str(GitCustody().unpreserved_work(str(pushed_clone)))
+
+
+@needs_git
+def test_a_sparse_file_left_out_of_the_work_tree_is_not_a_change(pushed_clone: Path) -> None:
+    src = pushed_clone / "src"
+    _git(src, "update-index", "--skip-worktree", "a.txt")
+    (src / "a.txt").unlink()
+    assert GitCustody().unpreserved_work(str(pushed_clone)) is None
+
+
+@needs_git
+def test_staged_and_deleted_files_are_unpreserved(pushed_clone: Path) -> None:
+    src = pushed_clone / "src"
+    (src / "a.txt").unlink()
+    assert "differs from the index" in str(GitCustody().unpreserved_work(str(pushed_clone)))
+    _git(src, "rm", "-q", "--cached", "a.txt")
+    assert "index differs from HEAD" in str(GitCustody().unpreserved_work(str(pushed_clone)))
+
+
+@needs_git
+def test_staged_file_on_an_unborn_branch_is_unpreserved_and_an_empty_repository_is_not(tmp_path: Path) -> None:
+    repo = tmp_path / "job" / "src"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q")
+    assert GitCustody().unpreserved_work(str(tmp_path / "job")) is None
+    (repo / "x.txt").write_bytes(b"x\n")
+    _git(repo, "add", "x.txt")
+    assert "index differs from HEAD" in str(GitCustody().unpreserved_work(str(tmp_path / "job")))
+
+
+@needs_git
+def test_repository_inside_a_dependency_directory_is_checked(pushed_clone: Path) -> None:
+    src = pushed_clone / "src"
+    (src / ".gitignore").write_bytes(b"node_modules/\n")
+    _git(src, "add", ".gitignore")
+    _git(src, "commit", "-q", "-m", "ignore")
+    _git(src, "push", "-q", "origin", "HEAD:main")
+    nested = src / "node_modules" / "local-package"
+    nested.mkdir(parents=True)
+    _git(nested, "init", "-q")
+    (nested / "x.txt").write_bytes(b"x\n")
+    _git(nested, "add", "x.txt")
+    _git(nested, "commit", "-q", "-m", "local only")
+    assert "no remote-tracking branch" in str(GitCustody().unpreserved_work(str(pushed_clone)))
+
+
+@needs_git
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_a_tracked_file_replaced_by_a_fifo_does_not_block(pushed_clone: Path) -> None:
+    (pushed_clone / "src" / "a.txt").unlink()
+    os.mkfifo(pushed_clone / "src" / "a.txt")
+    assert "differs from the index" in str(GitCustody().unpreserved_work(str(pushed_clone)))
+
+
+def test_an_incomplete_untracked_listing_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "job" / "src" / ".git").mkdir(parents=True)
+
+    def run(argv, **kwargs):
+        stderr = b"warning: could not open directory 'x/': Permission denied" if "--others" in argv else b""
+        return subprocess.CompletedProcess(argv, 0, b"", stderr)
+
+    monkeypatch.setattr("node_retention.adapters.git_custody.subprocess.run", run)
+    with pytest.raises(SourceCustodyUnknownError, match="incomplete"):
+        GitCustody(drop_prefix=[]).unpreserved_work(str(tmp_path / "job"))

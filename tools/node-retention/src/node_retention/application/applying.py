@@ -174,8 +174,15 @@ class Applier:
         if recent:
             entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "used since the plan was made"
             return
-        if c.category is Category.SHM and self._unpreserved(entry, c):
-            return
+        if c.category is Category.SHM:
+            if self._unpreserved(entry, c):
+                return
+            # The custody check takes time and reads the tree (atimes move); a write during it keeps the tree.
+            after = p.fs.stats(c.path)
+            if after.newest_mtime > st.newest_mtime:
+                entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "written during the source custody check"
+                return
+            st = after
         if st.has_socket:
             entry.outcome, entry.detail = Outcome.SKIPPED_OPEN, "holds a Unix socket"
             return

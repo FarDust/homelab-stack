@@ -2,6 +2,10 @@
 
 ## 0.10.0
 
+- Source custody runs no git command that converts work-tree content, so repository-named clean and process filters
+  never execute: git lists the index, HEAD tree, untracked names and commits, and the collector hashes the bytes.
+  Dependency directories are searched for repositories, index flags do not hide edits, and apply keeps a tree
+  written during its custody check. Content that autocrlf or LFS would rewrite now keeps the tree.
 - tmpfs job trees: a tree holding Git work kept nowhere else (uncommitted or untracked changes, commits, tags or stashes on no remote-tracking branch) is never collected, under any rule including the cap; unknown custody keeps the tree. Bare repositories and repositories nested under ignored directories count; apply re-checks custody before removal (`skipped-unpreserved-source`). Git runs with repository-configured commands disabled and, on Linux, without inherited capabilities (`setpriv`). Breaking for embedders: `Ports` without a `custody` adapter now collects no tmpfs tree.
 - New system units `node-retention-shm-gc@<user>.service`/`.timer`: tmpfs collection every 10 minutes, independent of the user guard/apply timers, with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` for complete process and tree observation.
 

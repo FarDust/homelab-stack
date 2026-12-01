@@ -238,36 +238,51 @@ checkout with uncommitted changes.
 **Decision.**
 
 1. Source custody under every tmpfs rule: before a tree becomes a candidate (rules 1-4, the cap included), the
-   `SourceCustody` port reports Git work kept nowhere else. `GitCustody` walks the whole tree (skipping only `.git`
-   and dependency or build directories, so a repository nested under an ignored directory is still found) and keeps
-   it when `git status` shows uncommitted or untracked changes, when any ref, stash or detached HEAD reaches a commit
-   that no remote-tracking ref reaches, or when it holds a bare repository. A walk or git failure is
-   `SourceCustodyUnknownError`: the tree is kept and the reason reported. Without a wired adapter the planner's
-   default answers unknown, so a composition that forgets it collects nothing. Apply checks custody again just
-   before removal (`skipped-unpreserved-source`).
-   The trees are untrusted: git runs with `core.fsmonitor`, hooks and protocols disabled and, on Linux, behind
-   `setpriv --inh-caps=-all --ambient-caps=-all`, so no command a repository names inherits the collector's
-   capabilities (a missing `setpriv` is unknown custody). Reading `.git` can refresh atimes under `relatime`; the
-   planner re-reads the tree after the check, keeps it when it was written meanwhile, and records the observed
-   newest read as the candidate's `activity_baseline_ts`, which apply compares instead of the idle window.
+   `SourceCustody` port reports Git work kept nowhere else. `GitCustody` walks the whole tree (dependency and build
+   directories included, so a repository nested under an ignored directory is still found) and keeps it on unmerged or
+   staged changes, a tracked file whose bytes differ from the indexed blob or that is missing without
+   `skip-worktree`, an untracked file, any ref, stash or detached HEAD that reaches a commit no remote-tracking ref
+   reaches, or a bare repository. A walk, read or git failure, an incomplete untracked listing, or hashing past the
+   timeout is `SourceCustodyUnknownError`: the tree is kept and the reason reported. Without a wired adapter the
+   planner's default answers unknown, so a composition that forgets it collects nothing. Apply checks custody again
+   just before removal (`skipped-unpreserved-source`) and keeps a tree written during that check.
+   The trees are untrusted and their repository configuration can name commands. `git status`, `git diff` and a
+   racy-clean index comparison run `filter.<name>.clean` or `.process`, so no git command that converts work-tree
+   content is used: git lists the index (`ls-files --stage`), the HEAD tree (`ls-tree`), untracked names
+   (`ls-files --others`) and commits (`rev-list`), and the collector hashes the work-tree bytes itself (no-follow,
+   non-blocking opens). `assume-unchanged` is not trusted. As further defence git runs with `core.fsmonitor`, hooks and
+   every transport disabled (`GIT_ALLOW_PROTOCOL` empty), system and global configuration ignored and, on Linux, behind
+   `setpriv --inh-caps=-all --ambient-caps=-all` (a missing `setpriv` is unknown custody). Reading the tree can refresh
+   atimes under `relatime`; the planner re-reads the tree after the check, keeps it when it was written meanwhile, and
+   records the observed newest read as the candidate's `activity_baseline_ts`, which apply compares instead of the idle
+   window.
 2. `node-retention-shm-gc@<user>.timer` (system units, every 10 minutes) runs `shm-gc` alone, from a built release
    environment (`~/node-retention-shm/.venv`), so a hold on root-disk retention no longer stops tmpfs collection.
    It runs as the user with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` only (ambient, bounded, `NoNewPrivileges`):
    since 0.8.0 the process scan fails closed when another user's `/proc/PID/{cwd,exe,fd,maps}` is unreadable, and
    tree measurement fails closed on container-owned directories. Removal still goes through the existing paths.
 
-**Alternatives.** Restarting the guard would also run root `apply` under the open provenance hold. Restoring the
+**Alternatives.** `git status` with filters switched off by configuration was rejected: driver names are chosen by the
+repository, includes can add them, and every new git knob would need another override. Listing the repository's
+configuration first and refusing repositories that define a driver has the same enumeration weakness. libgit2
+(`pygit2`) runs no external driver, but it adds a C parser of untrusted data inside the process that holds the read
+capabilities and does not expose the index flags. Restarting the guard would also run root `apply` under the open
+provenance hold. Restoring the
 gate's admission sweep would bring back an unmanifested `rm -rf`. Running `shm-gc` as root grants write power the
 scan does not need. A user unit cannot hold capabilities.
 
 **Consequences.** `shm-gc` also collects dead pytest runs on `pytest_scratch_roots` (named `run-<pid>-<random>`,
 pid dead), which the root hold did not concern; they keep the 0.7.0 rules. The collector user is already
 root-equivalent through the Docker socket, so the two read capabilities do not move the host's trust boundary, but
-the release directory must stay writable only by that user. Trees with unpushed work stay in RAM until their owner pushes or removes them; they are listed in
+the release directory must stay writable only by that user. Content that a conversion would rewrite (autocrlf, LFS,
+`ident`) reads as changed, so such a tree is kept. git runs without `CAP_DAC_READ_SEARCH`, so a work tree holding files the collector user cannot read has
+unknown custody and is never collected even when its work is pushed: that is the fail-closed cost, not a leak. Trees
+with unpushed work stay in RAM until their owner pushes or removes them; they are listed in
 the plan's skipped entries with the reason. Trees outside `/dev/shm/agent-jobs` remain outside this policy. Bytes not
 in a Git work tree (an extracted archive edited in place) are not detected; that residual is accepted.
 
 **Verification.** `tests/test_shm_custody.py` (custody under the idle rules, the 24 h ceiling and the cap; unknown
 custody; the production wiring; real repositories: clean clone, untracked file, stash, local commit, deep nested
-repository, no index write, broken repository) and `tests/test_deploy_units.py` (unit capabilities and command).
+repository, no index write, broken repository, planted clean and process filters, index flags) and
+`tests/test_deploy_units.py` (unit capabilities and command).
 Live before and after numbers are in the agent memory vault.

@@ -3,30 +3,46 @@
 Decision record: docs/adr/node_disk_retention_adr.md, section "Tmpfs collection apart from the root hold".
 Read-only. Any failure to observe raises `SourceCustodyUnknownError`; the caller then keeps the tree.
 
-The trees are untrusted (job checkouts, container output), and their repository configuration can name commands
-(`core.fsmonitor`, hooks, filters). Git therefore runs with those commands disabled and, on Linux, through `setpriv`
-with every ambient and inheritable capability cleared, so nothing it starts inherits the collector's read
-capabilities. `GIT_OPTIONAL_LOCKS=0` keeps `git status` from rewriting the index.
+The trees are untrusted (job checkouts, container output), and their repository configuration can name commands. A
+git command that converts work-tree content (`status`, `diff`, even a racy-clean index check) runs the repository's
+clean or process filter, so none is used: git only lists the index, the HEAD tree, untracked names and commits, and
+the work-tree bytes are hashed here. Content that a conversion would rewrite (autocrlf, LFS, ident) therefore reads as
+changed, which keeps the tree. As further defence git runs with `core.fsmonitor`, hooks and every transport disabled
+and, on Linux, through `setpriv` with every ambient and inheritable capability cleared.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
+import stat
 import subprocess
 import sys
+import time
+from typing import NamedTuple
 
 from node_retention.domain.errors import SourceCustodyUnknownError
 
-# Dependency and build trees never hold the job's own source; skipping them bounds the walk.
-_SKIP_DIRS = frozenset({"node_modules", ".venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache"})
+_GITLINK = "160000"
+_SYMLINK = "120000"
+_EXECUTABLE = "100755"
+_CHUNK = 1 << 20
 _SAFE_CONFIG = (
     "-c", "safe.directory=*",
     "-c", "core.fsmonitor=false",
     "-c", f"core.hooksPath={os.devnull}",
+    "-c", f"core.excludesFile={os.devnull}",
     "-c", "core.untrackedCache=false",
     "-c", "protocol.allow=never",
 )  # fmt: skip
+
+
+class _IndexEntry(NamedTuple):
+    mode: str
+    oid: str
+    stage: str
+    skip_worktree: bool
 
 
 def _default_drop_prefix() -> list[str]:
@@ -41,6 +57,19 @@ def _default_drop_prefix() -> list[str]:
 
 def _is_bare_repository(dirpath: str, dirnames: list[str], filenames: list[str]) -> bool:
     return "HEAD" in filenames and "objects" in dirnames and "refs" in dirnames and os.path.basename(dirpath) != ".git"
+
+
+def _records(output: bytes) -> list[tuple[list[str], str]]:
+    """Parse NUL-terminated `<fields>\\t<path>` records."""
+    parsed = []
+    for record in output.split(b"\0"):
+        if not record:
+            continue
+        head, tab, path = record.partition(b"\t")
+        if not tab:
+            raise SourceCustodyUnknownError(f"unexpected git listing record {record[:80]!r}")
+        parsed.append((head.decode("ascii", "replace").split(), os.fsdecode(path)))
+    return parsed
 
 
 class GitCustody:
@@ -69,46 +98,136 @@ class GitCustody:
                 continue
             if ".git" in dirnames or ".git" in filenames:
                 found.append(("work", dirpath))
-            # Keep walking inside a work tree: a repository nested under an ignored directory is not visible to the
-            # outer `git status`.
-            dirnames[:] = [d for d in dirnames if d != ".git" and d not in _SKIP_DIRS]
+            # Walk everything else, dependency directories included: a repository nested under an ignored directory
+            # is not visible to the outer repository.
+            dirnames[:] = [d for d in dirnames if d != ".git"]
         return found
 
-    def _git(self, repo: str, *args: str) -> str:
+    def _git(self, repo: str, *args: str, ok: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess[bytes]:
         # Inherited GIT_* variables could point git at another repository; the ceiling stops discovery above `repo`.
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(
-            GIT_OPTIONAL_LOCKS="0",
+            GIT_ALLOW_PROTOCOL="",  # outranks any `protocol.<name>.allow` the repository sets
             GIT_CEILING_DIRECTORIES=os.path.dirname(repo),
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
             GIT_NO_LAZY_FETCH="1",
+            GIT_NO_REPLACE_OBJECTS="1",
+            GIT_OPTIONAL_LOCKS="0",
             GIT_TERMINAL_PROMPT="0",
             LC_ALL="C",
         )
         prefix = _default_drop_prefix() if self._drop_prefix is None else self._drop_prefix
         try:
             proc = subprocess.run(
-                [*prefix, "git", *_SAFE_CONFIG, "-C", repo, *args],
+                [*prefix, "git", *_SAFE_CONFIG, "-C", repo, f"--work-tree={repo}", *args],
                 capture_output=True,
-                text=True,
-                errors="replace",
                 timeout=self._timeout_s,
                 env=env,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SourceCustodyUnknownError(f"git {args[0]} in {repo!a} failed: {exc}") from exc
-        if proc.returncode != 0:
-            raise SourceCustodyUnknownError(
-                f"git {args[0]} in {repo!a} exited {proc.returncode}: {proc.stderr.strip()[:200]!a}"
-            )
-        return proc.stdout
+        if proc.returncode not in ok:
+            stderr = proc.stderr.decode("utf-8", "replace").strip()[:200]
+            raise SourceCustodyUnknownError(f"git {args[0]} in {repo!a} exited {proc.returncode}: {stderr!a}")
+        return proc
 
     def _work_tree_reason(self, repo: str) -> str | None:
-        status = self._git(repo, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none")
-        if status.strip():
-            return f"Git work tree {repo!a} has uncommitted or untracked changes"
+        changed = f"Git work tree {repo!a} has uncommitted or untracked changes"
+        index = self._index(repo)
+        if any(entry.stage != "0" for entry in index.values()):
+            return f"{changed}: unmerged paths"
+        if {path: (entry.mode, entry.oid) for path, entry in index.items()} != self._head_tree(repo):
+            return f"{changed}: the index differs from HEAD"
+        deadline = time.monotonic() + self._timeout_s
+        for path, entry in index.items():
+            if not self._matches_work_tree(os.path.join(repo, path), entry, deadline):
+                return f"{changed}: {path!a} differs from the index"
+        untracked = self._git(
+            repo, "ls-files", "-z", "--others", "--exclude-standard", "--directory", "--no-empty-directory"
+        )
+        if untracked.stderr.strip():
+            # git exits 0 after "could not open directory": the listing is incomplete.
+            stderr = untracked.stderr.decode("utf-8", "replace").strip()[:200]
+            raise SourceCustodyUnknownError(f"untracked listing of {repo!a} is incomplete: {stderr!a}")
+        if untracked.stdout:
+            return f"{changed}: untracked files"
         # Every commit any ref or HEAD reaches (branches, tags, stash, detached HEAD) must also be reachable from a
         # remote-tracking ref; an empty repository has none and passes.
-        if self._git(repo, "rev-list", "--max-count=1", "--all", "--not", "--remotes").strip():
+        if self._git(repo, "rev-list", "--max-count=1", "--all", "--not", "--remotes").stdout.strip():
             return f"Git work tree {repo!a} has commits, tags or stashes on no remote-tracking branch"
         return None
+
+    def _index(self, repo: str) -> dict[str, _IndexEntry]:
+        entries: dict[str, _IndexEntry] = {}
+        for fields, path in _records(self._git(repo, "ls-files", "-z", "--stage", "-t").stdout):
+            if len(fields) != 4:
+                raise SourceCustodyUnknownError(f"unexpected index record for {path!a} in {repo!a}")
+            tag, mode, oid, stage_no = fields
+            entries[path] = _IndexEntry(mode, oid, stage_no, tag.upper() == "S")
+        return entries
+
+    def _head_tree(self, repo: str) -> dict[str, tuple[str, str]]:
+        if self._git(repo, "rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1)).returncode == 1:
+            return {}  # unborn branch: any index entry is uncommitted
+        tree: dict[str, tuple[str, str]] = {}
+        for fields, path in _records(self._git(repo, "ls-tree", "-r", "-z", "--full-tree", "HEAD").stdout):
+            if len(fields) != 3:
+                raise SourceCustodyUnknownError(f"unexpected tree record for {path!a} in {repo!a}")
+            tree[path] = (fields[0], fields[2])
+        return tree
+
+    def _matches_work_tree(self, path: str, entry: _IndexEntry, deadline: float) -> bool:
+        """True when the bytes on disk are exactly the indexed blob. No index flag is trusted for a present file."""
+        self._check_deadline(deadline, path)
+        try:
+            if entry.mode == _GITLINK:
+                # A checked-out submodule is found by the walk; other content in its place belongs to no repository.
+                return not os.path.isdir(path) or not os.listdir(path) or os.path.lexists(os.path.join(path, ".git"))
+            try:
+                st = os.lstat(path)
+            except (FileNotFoundError, NotADirectoryError):
+                return entry.skip_worktree  # left out by sparse checkout; otherwise deleted
+            if entry.mode == _SYMLINK and stat.S_ISLNK(st.st_mode):
+                target = os.fsencode(os.readlink(path))
+                digest = _blob_hash(entry.oid, len(target))
+                digest.update(target)
+                return digest.hexdigest() == entry.oid
+            if not stat.S_ISREG(st.st_mode):
+                return False
+            if os.name == "posix" and entry.mode != _SYMLINK:
+                if bool(st.st_mode & stat.S_IXUSR) != (entry.mode == _EXECUTABLE):
+                    return False
+            return self._file_hash(path, entry.oid, deadline) == entry.oid
+        except OSError as exc:
+            raise SourceCustodyUnknownError(f"cannot read {path!a}: {exc.strerror}") from exc
+
+    def _file_hash(self, path: str, oid: str, deadline: float) -> str | None:
+        """Blob id of a regular file; None when it stopped being one or shrank while it was read."""
+        # Non-blocking and no-follow: the path may have been swapped for a FIFO or a link since the lstat.
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as handle:
+            st = os.fstat(handle.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            digest, left = _blob_hash(oid, st.st_size), st.st_size
+            while left > 0:
+                self._check_deadline(deadline, path)
+                chunk = handle.read(min(_CHUNK, left))
+                if not chunk:
+                    return None
+                digest.update(chunk)
+                left -= len(chunk)
+        return digest.hexdigest()
+
+    def _check_deadline(self, deadline: float, path: str) -> None:
+        if time.monotonic() > deadline:
+            raise SourceCustodyUnknownError(f"hashing the work tree exceeded {self._timeout_s:g} s at {path!a}")
+
+
+def _blob_hash(oid: str, size: int):
+    """A Git blob hash primed for `size` bytes, in the repository's object format (SHA-1 or SHA-256, by id length)."""
+    digest = hashlib.sha256() if len(oid) == 64 else hashlib.sha1(usedforsecurity=False)
+    digest.update(b"blob %d\0" % size)
+    return digest

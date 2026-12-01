@@ -24,7 +24,9 @@ sudo install -m 644 deploy/node-retention-shm-gc@.service deploy/node-retention-
 sudo systemctl daemon-reload && sudo systemctl enable --now "node-retention-shm-gc@$USER.timer"
 ```
 
-Rollback: `sudo systemctl disable --now "node-retention-shm-gc@$USER.timer"`, then remove both unit files.
+Rollback: `sudo systemctl disable --now "node-retention-shm-gc@$USER.timer"`, then
+`sudo systemctl stop "node-retention-shm-gc@$USER.service"` (disabling a timer leaves a running collection), then
+remove both unit files and run `sudo systemctl daemon-reload`.
 
 ## Deploy and upgrade
 
