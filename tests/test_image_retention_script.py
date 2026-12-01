@@ -181,8 +181,12 @@ def test_no_image_or_system_prune_uses_all() -> None:
 BUSYBOX_FAKE = """#!/bin/sh
 case "$1 $2" in
   "info --format") echo false ;;
-  "image ls") case "$*" in *--digests*) echo "reg.example:5000/tool sha256:$(printf '%064d' 0)" ;; *) : ;; esac ;;
-  "image inspect") exit 0 ;;
+  "image ls") case "$*" in
+      *--digests*) echo "reg.example:5000/tool sha256:$(printf '%064d' 0)" ;;
+      *) echo "reg.example:5000/tool:retained-feedfeedfeed" ;;
+    esac ;;
+  "image inspect") case "$*" in *--format*) echo "2020-01-01T00:00:00.5Z" ;; *) exit 0 ;; esac ;;
+  "image rm") echo "rm $3" >&2 ;;
   *) : ;;
 esac
 """
@@ -195,8 +199,9 @@ def test_runs_under_busybox_like_the_docker_cli_image(tmp_path: Path) -> None:
     shutil.copy(SCRIPT, tmp_path / "image-retention.sh")
     proc = subprocess.run(
         ["docker", "run", "--rm", "--network", "none", "-v", f"{tmp_path}:/w:ro", "-e", "PATH=/w:/bin:/usr/bin",
-         "busybox:1.37", "sh", "/w/image-retention.sh", "full"],
+         "-e", "RELEASE_AFTER_HOURS=08", "busybox:1.37", "sh", "/w/image-retention.sh", "full"],
         capture_output=True, text=True, check=False, timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "retained tags: 1" in proc.stdout
+    assert "released reg.example:5000/tool:retained-feedfeedfeed" in proc.stdout  # date -d age path under busybox

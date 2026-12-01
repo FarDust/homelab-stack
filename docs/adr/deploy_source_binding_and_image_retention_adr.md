@@ -96,6 +96,10 @@ without changing those tools.
 
 ## Consequences
 
+- **What the gate does not bind:** values interpolated from the untracked `.env` or the environment (image
+  references, `CONFIG_VERSION`, domains) are not reviewed source. The gate covers files only, and `.env` stays
+  operator state.
+- **Remote URLs** are printed without userinfo, so a token in `origin` never reaches deploy output or ledgers.
 - **Deploys need network access to GitHub.** When it fails, the deploy stops; the break-glass with a reason is the
   documented exit.
 - **The first dry scan** of all 58 stacks in the canonical checkout (2026-12-01) bound 54 and refused 4:
@@ -118,7 +122,8 @@ without changing those tools.
 
 ## Verification
 
-- **cluster-utils** (`tests/test_deploy_source_binding.py` in the nested repository; 45 deploy tests pass). The cases
+- **cluster-utils** (`tests/test_deploy_source_binding.py` in the nested `cluster-utils` repository, which is not
+  part of this repository; the deploy test run on the manager is recorded in the PR). The cases
   use real git origins in tmp:
   - bind: the compose file and its tracked config; `env_file` and `extends`; files in submodules, pinned to the
     gitlink.

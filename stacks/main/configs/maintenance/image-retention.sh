@@ -26,6 +26,10 @@ for n in "$RETAIN_PER_REPO" "$RELEASE_AFTER_HOURS"; do
   case "$n" in ''|*[!0-9]*) echo "RETAIN_PER_REPO and RELEASE_AFTER_HOURS must be non-negative integers" >&2; exit 2 ;; esac
 done
 
+# Decimal normalisation: busybox arithmetic reads a leading zero as octal.
+RETAIN_PER_REPO=$(expr "$RETAIN_PER_REPO" + 0)
+RELEASE_AFTER_HOURS=$(expr "$RELEASE_AFTER_HOURS" + 0)
+
 log() { echo "[$(date -Iseconds)] $*"; }
 
 work=$(mktemp -d)
