@@ -29,6 +29,7 @@
 
 ## Capacity and scheduling decisions
 
+- [CI admission tmpfs budget](adr/ci_admission_tmpfs_budget_adr.md): account for growth after pre-staging and fail explicitly when tmpfs usage cannot be read.
 - [Bounded CI job reporting](adr/ci_job_report_budget_adr.md): one indexed process snapshot, original-job report deadline, explicit partial/unknown outcomes, canonical publisher boundary and immutable host-config adoption.
 - [Rsyslog retention schedule](adr/rsyslog_retention_schedule_adr.md): restore daily/weekly rotation alongside the 5 GiB size limit, native debug regression checks, diagnostic preservation and activation/rollback requirements; source candidate only.
 - [Memory and swap budgeting](adr/2026-10-11-memory-swap-budgeting.md): every memory budget states its swap budget.
