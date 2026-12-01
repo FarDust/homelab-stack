@@ -399,7 +399,9 @@ def test_apply_keeps_a_container_that_gained_an_unproven_entry(tmp_path: Path) -
     rows = [*_job("a", INBOX, 5 * DAY)]
     settings, ports, plan = _grouped_inbox_plan(tmp_path, rows)
     assert _paths(plan, Category.CI_JOB) == [INBOX]
-    ports.provenance.by_path[INBOX] = TreeProvenance(has_repository=False, has_lockfile=True, unproven_entries=("r020",))
+    ports.provenance.by_path[INBOX] = TreeProvenance(
+        has_repository=False, has_lockfile=True, unproven_entries=("r020",)
+    )
     manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1)
     assert manifest.entries[0].outcome is Outcome.SKIPPED_UNREPRODUCIBLE_SOURCE
 
