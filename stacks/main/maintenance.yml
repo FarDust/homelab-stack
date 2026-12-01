@@ -455,17 +455,24 @@ services:
     image: docker:cli
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    # Hourly: tag images to retain (service-spec digests, newest per repository) so no prune on the node
+    # deletes them; daily: Docker's own prunes. docs/adr/deploy_source_binding_and_image_retention_adr.md
+    configs:
+      - source: image-retention-script
+        target: /image-retention.sh
+        mode: 0555
     entrypoint: /bin/sh
     command:
       - -c
       - |
+        i=0
         while true; do
-          echo "[$$(date -Iseconds)] Docker cleanup starting"
-          docker system prune -f --filter "until=72h" 2>&1
-          docker builder prune -af 2>&1
-          echo "[$$(date -Iseconds)] Done"
+          if [ $$((i % 24)) -eq 0 ]; then mode=full; else mode=retain; fi
+          echo "[$$(date -Iseconds)] Docker cleanup starting ($$mode)"
+          /image-retention.sh "$$mode" || echo "[$$(date -Iseconds)] image retention FAILED (exit $$?)"
           df -h / | tail -1
-          sleep 86400
+          i=$$((i + 1))
+          sleep 3600
         done
     deploy:
       mode: global
@@ -591,6 +598,9 @@ secrets:
     name: vault_sync_litellm_api_key-${CONFIG_VERSION:-0}
     file: ../../secrets/vault-sync/litellm_api_key
 configs:
+  image-retention-script:
+    name: image-retention-script-${CONFIG_VERSION:-0}
+    file: ./configs/maintenance/image-retention.sh
   postgres-backup-script:
     name: postgres-backup-script-${CONFIG_VERSION:-0}
     file: ./configs/maintenance/postgres-backup.sh
