@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: restore four services left at 0/1. MinIO moves to the digest-pinned Chainguard build of the community source (`cgr.dev/chainguard/minio`, run as root for the existing volume) because the upstream images were withdrawn; Firecrawl Playwright (live shape persisted, digest pinned) and the Firefly upload backup use `restart_policy.condition: any` with a 300 s window so a node loss or exit 0 refills the slot. See `docs/adr/zero_replica_service_recovery_adr.md`.
 - `tools/node-retention` 0.7.1: reinstall the tool environment with copies to remove its dependency on shared uv-cache entries. See `docs/adr/node_disk_retention_adr.md`.
 - Lower the `llms-governance_open-webui` memory limit from 8G to 3G and add a 768M reservation (7-day peak 644 MB resident, 1,245 MB with swap). No swap setting is added; the benefit is small because the swapped pages are cold. See `docs/adr/open_webui_memory_limit_adr.md`.
 - Fix: `vault-sync` stops its cycle at the first HTTP 401/402/403/429 from the model backend instead of repeating the failing call for every vault file. With `DRY_RUN=true` the manifest never advances, so every file was re-extracted each cycle: about 8,000 `gpt-5-mini` calls a day answered 429 "no credits remaining" through LiteLLM since 2026-11-10. Extraction resumes by itself when credits return.

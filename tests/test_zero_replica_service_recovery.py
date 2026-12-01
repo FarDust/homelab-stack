@@ -1,0 +1,59 @@
+"""Contract tests for services that must refill their slot instead of staying at 0/1.
+
+Decision record: docs/adr/zero_replica_service_recovery_adr.md.
+"""
+
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).parents[1]
+
+
+def _service(stack: str, name: str) -> dict:
+    return yaml.safe_load((ROOT / stack).read_text())["services"][name]
+
+
+def test_minio_uses_digest_pinned_chainguard_build_as_root() -> None:
+    minio = _service("stacks/main/storage.yml", "minio")
+    assert minio["image"].startswith("cgr.dev/chainguard/minio:")
+    assert "@sha256:" in minio["image"]
+    assert "quay.io/minio" not in minio["image"]
+    assert minio["user"] == "0:0"
+
+
+def test_minio_stays_with_its_node_local_volume() -> None:
+    constraints = _service("stacks/main/storage.yml", "minio")["deploy"]["placement"]["constraints"]
+    assert "node.labels.swarm.leader == true" in constraints
+
+
+def test_playwright_refills_its_slot_and_keeps_live_shape() -> None:
+    svc = _service("stacks/compute/execution.yml", "playwright")
+    assert "@sha256:" in svc["image"]
+    deploy = svc["deploy"]
+    assert deploy["replicas"] == 1
+    assert deploy["placement"]["max_replicas_per_node"] == 1
+    assert deploy["placement"]["constraints"] == ["node.labels.load.tier != light"]
+    policy = deploy["restart_policy"]
+    assert policy == {"condition": "any", "delay": "5s", "max_attempts": 10, "window": "300s"}
+
+
+def test_firefly_upload_backup_refills_its_slot_next_to_firefly() -> None:
+    backup = _service("stacks/productivity/finance.yml", "firefly-upload-backup")
+    firefly = _service("stacks/productivity/finance.yml", "fireflyiii")
+    policy = backup["deploy"]["restart_policy"]
+    assert policy == {"condition": "any", "delay": "10s", "max_attempts": 10, "window": "300s"}
+    # condition any is only safe while the script stays long-running; BACKUP_ONCE=true would loop backups.
+    assert not any("BACKUP_ONCE" in str(e) for e in backup.get("environment", []))
+    assert backup["deploy"]["placement"] == firefly["deploy"]["placement"]
+    assert "node.labels.storage.manager == true" in backup["deploy"]["placement"]["constraints"]
+
+
+def test_no_hostname_pins() -> None:
+    for stack, name in [
+        ("stacks/main/storage.yml", "minio"),
+        ("stacks/compute/execution.yml", "playwright"),
+        ("stacks/productivity/finance.yml", "firefly-upload-backup"),
+    ]:
+        constraints = _service(stack, name)["deploy"]["placement"].get("constraints", [])
+        assert not any("node.hostname" in c for c in constraints)
