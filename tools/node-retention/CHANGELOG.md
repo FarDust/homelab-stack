@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.3
+
+- Fix (review 4 of 0.11.2): a stray lock pair at the inbox top still covered any output-only sibling unless a ledger row
+  named that exact existing dir, so a row naming a vanished sub-dir or a file inside it, a row in another case, or no
+  row at all left the whole inbox a candidate with no owner notice. Three rounds of inferring custody upward had the
+  wrong shape, so the step-down now uses an allow-list. The only `ci-job-ended` candidates are existing dirs that a
+  ledger row names exactly (normalized, case-sensitive, reached through no link, below a configured root and not a
+  configured root itself) and that hold custody of their own: a Git work tree or bare repository at that path, or a
+  lock file beside its manifest at that path's top. A named dir with a named path below it that does not qualify is
+  not a candidate either. Everything else under the child dir (the dir itself when no row names it, siblings, loose
+  files, vanished, file or differently cased paths) is kept and reported in one owner notice that lists the reasons.
+- `WalkTreeProvenance` judges only the path itself: a repository or lock file in a sub-dir is that sub-dir's custody.
+  A missing path, a file or a link has none. The 0.11.1 grouping heuristic, the 0.11.2 recursive walk,
+  `TreeProvenance.unproven_entries` and `Candidate.job_paths` are removed; apply re-checks the candidate's own custody.
+
 ## 0.11.2
 
 - Fix (review 3 of 0.11.1): the per-entry custody check reached only the direct sub-dirs of a container, so the same

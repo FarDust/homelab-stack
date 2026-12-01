@@ -3,8 +3,9 @@
 Decision record: docs/adr/node_disk_retention_adr.md, section "Root floor on its own device". Read-only: it proposes
 candidates and the planner's gate decides whether a path is protected, in use or held by a running ledger job.
 
-While `/` stays under its floor after every normal rule, a direct child directory of a CI job root
-(`ci_job_roots`, `ci_scratch_roots`) becomes a candidate at the first step gate (3 days, then 1 day) when
+While `/` stays under its floor after every normal rule, the step-down groups ledger rows by the direct child
+directory of a CI job root (`ci_job_roots`, `ci_scratch_roots`) and looks at that child at the first step gate (3 days,
+then 1 day) when
 
 - it lies on the floor's filesystem;
 - the job ledger names it (a `where`, `where_fs` or `workdir` at or below it), every job id that names it has
@@ -13,12 +14,17 @@ While `/` stays under its floor after every normal rule, a direct child director
 - it is not tied to an open PR: a PR number in its name or in the `what` of a job naming it is kept while that
   PR is open, and every PR-tied dir is kept while open PRs are unknown.
 
-Dirs the ledger never names (owner unknown) are never candidates here. Oldest dirs go first, and the step stops as
-soon as the shortfall is covered.
+Within such a child only the allow-listed dirs below are candidates. Dirs the ledger never names (owner unknown) are
+never candidates here. Oldest dirs go first, and the step stops as soon as the shortfall is covered.
 
-Source custody (docs/adr/node_disk_retention_adr.md, "Source custody for CI job dirs"): a candidate must be
-reproducible. Git work kept nowhere else, or custody that cannot be observed, keeps the dir; a dir with no Git work and
-no dependency lock file cannot be proven reproducible, so it is never pruned and becomes an owner notice.
+Source custody is an allow-list (docs/adr/node_disk_retention_adr.md, "Source custody for CI job dirs", amendment
+0.11.3). The only candidates are existing directories that a ledger row names exactly (normalized, case-sensitive,
+reached through no link, below a configured root and not a configured root) and that hold custody of their own: a Git
+work tree or bare repository at that path, or a lock file beside its manifest at that path's top. A named dir that has
+a named path below it which does not qualify is not a candidate either. Custody is never inferred upward: everything
+else under the root (the child dir itself when no row names it, siblings, loose files, vanished, differently cased or
+file paths) is kept and reported as an owner notice. Git work kept nowhere else, or custody that cannot be observed,
+keeps the dir without a notice.
 """
 
 from __future__ import annotations
@@ -61,10 +67,7 @@ class JobDirHistory:
         self.last: dict[str, dict[str, object]] = {}
         self.ids_of: dict[str, set[str]] = {}
         self.texts_of: dict[str, list[str]] = {}
-        self.paths_of: dict[str, set[str]] = {}  # every path a row names at or below each child
-        # Children that a row names at the child itself or one level below it: the other children are only named
-        # through deeper paths, so they group several job checkouts rather than being one.
-        self._direct: set[str] = set()
+        self.paths_of: dict[str, set[str]] = {}  # every path a row names at or below each child, normalized
         for row in rows:
             job_id = row.get("id")
             if not isinstance(job_id, str) or not job_id or row.get("event") == "note":
@@ -79,15 +82,9 @@ class JobDirHistory:
                     continue
                 self.ids_of.setdefault(child, set()).add(job_id)
                 self.paths_of.setdefault(child, set()).add(posixpath.normpath(value))
-                if posixpath.normpath(value).count("/") <= child.count("/") + 1:
-                    self._direct.add(child)
                 what = row.get("what")
                 if isinstance(what, str):
                     self.texts_of.setdefault(child, []).append(what)
-
-    def groups_checkouts(self, child: str) -> bool:
-        """True when every ledger row names a path two or more levels below `child`: a grouping dir, not a job dir."""
-        return child in self.ids_of and child not in self._direct
 
     def owner_of(self, child: str) -> str:
         """`who` of the newest ledger row naming `child`, or `unknown`."""
@@ -114,6 +111,10 @@ class JobDirHistory:
                 return None
             newest = max(newest, ts)
         return newest
+
+
+def _below(path: str, base: str) -> bool:
+    return path != base and path.startswith(base.rstrip("/") + "/")
 
 
 def _child_of(path: str, roots: list[str]) -> str | None:
@@ -144,6 +145,7 @@ class FloorStepDown:
         # Verdict of the custody checks per dir: the 1-day step revisits dirs the 3-day step kept, and must neither
         # walk them again nor replace the real reason with an idle-window one.
         self._kept: dict[str, Skipped] = {}
+        self._picks: dict[str, list[str]] = {}  # allow-listed paths per child, judged once
         self._p = ports
         self._gate = gate
         self._now = now
@@ -195,9 +197,6 @@ class FloorStepDown:
                     continue
                 if already(child) or any(c.path == child for c in chosen):
                     continue
-                if child in self._kept:
-                    self._skipped.append(self._kept[child])
-                    continue
                 if not p.fs.exists(child) or p.fs.device(child) != root_dev:
                     continue
                 ended = history.ended_at(child)
@@ -207,20 +206,19 @@ class FloorStepDown:
                     why = "tied to an open PR" if open_prs is not None else "tied to a PR and open PRs are unknown"
                     self._skipped.append(Skipped(path=child, size_bytes=0, reason=f"root floor step-down: {why}"))
                     continue
-                if history.groups_checkouts(child):
-                    self._group_notice(child, history)
-                    continue
-                pool.append((p.fs.stats(child).newest_ts, child))
-            for _, child in sorted(pool):
+                for pick in self._allowed(child, history, reserved):
+                    if not already(pick) and all(c.path != pick for c in chosen) and pick not in self._kept:
+                        pool.append((p.fs.stats(pick).newest_ts, pick))
+            for _, pick in sorted(pool):
                 if gained >= shortfall:
                     break
                 reason = (
                     f"root floor step-down: ledger jobs ended {days:g}+ days ago, untouched {days:g} days, "
                     f"no open PR; {shortfall / 1024**3:.2f} GiB short on {s.root_mount.as_posix()}"
                 )
-                cand = self._gate(child, Category.CI_JOB, gate_s, reason, max(gate_s, s.idle_hours * 3600.0))
+                cand = self._gate(pick, Category.CI_JOB, gate_s, reason, max(gate_s, s.idle_hours * 3600.0))
                 if cand is not None:
-                    cand = self._with_custody(child, cand, history)
+                    cand = self._with_custody(pick, cand)
                 if cand is not None:
                     chosen.append(cand)
                     gained += cand.size_bytes
@@ -229,63 +227,83 @@ class FloorStepDown:
                 break
         return chosen, used_step
 
-    def _with_custody(self, child: str, cand: Candidate, history: JobDirHistory) -> Candidate | None:
-        """Keep the dir unless it holds Git work preserved elsewhere or a dependency lock file, and no Git work is
-        unpreserved. Unobservable custody keeps it; no provenance at all reports it to its owner."""
+    def _with_custody(self, path: str, cand: Candidate) -> Candidate | None:
+        """Keep an allow-listed path that holds Git work kept nowhere else; unobservable custody keeps it too."""
         p = self._p
-        job_paths = tuple(sorted(history.paths_of.get(child, ())))
         try:
-            found = p.provenance.inspect(child, job_paths)
-            unpreserved = p.custody.unpreserved_work(child)
+            unpreserved = p.custody.unpreserved_work(path)
         except SourceCustodyUnknownError as exc:
-            self._skipped.append(
-                Skipped(path=child, size_bytes=cand.size_bytes, reason=f"source custody unknown: {exc}")
-            )
+            self._keep(path, cand, f"source custody unknown: {exc}")
             return None
         if unpreserved is not None:
-            self._keep(child, cand, unpreserved)
-            return None
-        if not found.reproducible:
-            reason = "no Git work tree and no lock file outside dependency directories: not provably reproducible, kept"
-            if found.unproven_entries:
-                more = len(found.unproven_entries) - 5
-                reason = (
-                    "these paths beneath it hold no Git work tree or lock file of their own: "
-                    f"{', '.join(found.unproven_entries[:5])}{f' (+{more} more)' if more > 0 else ''}: "
-                    "not provably reproducible, kept"
-                )
-            self._keep(child, cand, reason)
-            if all(n.path != child for n in self._notices):
-                self._notices.append(
-                    OwnerNotice(
-                        path=child,
-                        size_bytes=cand.size_bytes,
-                        owner=history.owner_of(child),
-                        jobs=sorted(history.ids_of.get(child, ()))[:5],
-                        reason=reason,
-                    )
-                )
+            self._keep(path, cand, unpreserved)
             return None
         # The checks read the tree and may refresh atimes; a write during them keeps the dir, and apply then compares
         # against what was seen after them instead of the idle window.
-        after = p.fs.stats(child)
+        after = p.fs.stats(path)
         if after.newest_mtime > self._now - cand.age_seconds + 1.0:
-            self._keep(child, cand, "written during the source custody check")
+            self._keep(path, cand, "written during the source custody check")
             return None
-        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts, "job_paths": job_paths})
+        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
 
-    def _group_notice(self, child: str, history: JobDirHistory) -> None:
-        """A dir whose ledger rows all point below it groups checkouts: it is never taken whole, its owner is told."""
-        if child in self._kept:
-            self._skipped.append(self._kept[child])
+    def _allowed(self, child: str, history: JobDirHistory, reserved: set[str]) -> list[str]:
+        """The allow-listed paths in `child`, judged once. Whatever they do not cover is reported to its owner."""
+        if child in self._picks:
+            return self._picks[child]
+        root = posixpath.dirname(child)
+        named = sorted(history.paths_of.get(child, ()))
+        why: dict[str, str] = {}
+        try:
+            for path in named:
+                fault = self._fault(path, root, reserved)
+                if fault is not None:
+                    why[path] = fault
+        except SourceCustodyUnknownError as exc:
+            self._picks[child] = []
+            kept = Skipped(path=child, size_bytes=0, reason=f"source custody unknown: {exc}")
+            self._kept[child] = kept
+            self._skipped.append(kept)
+            return []
+        for path in named:
+            if path not in why and any(_below(bad, path) for bad in list(why)):
+                why[path] = "holds a named path below it that does not qualify"
+        ok = [path for path in named if path not in why]
+        picks = [path for path in ok if not any(_below(path, other) for other in ok)]
+        self._picks[child] = picks
+        if child not in picks:
+            self._notice(child, history, why)
+        return picks
+
+    def _fault(self, path: str, root: str, reserved: set[str]) -> str | None:
+        """Why a ledger-named path is not a candidate, or None when it is one. Raises when custody is unobservable."""
+        p, s = self._p, self._s
+        if path in reserved:
+            return "a configured root"
+        if PurePosixPath(path).name in s.ci_job_keep_names:
+            return "kept by name"
+        if not p.fs.exists(path):
+            return "no longer exists"
+        if p.fs.resolve(path) != posixpath.join(p.fs.resolve(root), posixpath.relpath(path, root)):
+            return "reached through a link"
+        if not p.provenance.inspect(path).reproducible:
+            return "no Git work tree or lock file of its own (not a directory, or not provably reproducible)"
+        return None
+
+    def _notice(self, child: str, history: JobDirHistory, why: dict[str, str]) -> None:
+        """`child` is not taken whole: keep it and tell its owner which named paths did not qualify."""
+        if any(n.path == child for n in self._notices):
             return
         size = self._p.fs.stats(child).size_bytes
+        faults = "; ".join(f"{posixpath.relpath(k, child)}: {v}" for k, v in sorted(why.items())[:5])
+        more = len(why) - 5
         reason = (
-            "groups job checkouts (every ledger row names a path below it): kept whole; list it in ci_job_roots "
-            "so each checkout is judged on its own custody"
+            "only dirs a ledger row names exactly and that hold their own Git work tree or lock file are removed; "
+            "not provably reproducible, kept"
+            + (f" ({faults}{f'; +{more} more' if more > 0 else ''})" if faults else " (no row names this dir itself)")
         )
-        self._kept[child] = Skipped(path=child, size_bytes=size, reason=reason)
-        self._skipped.append(self._kept[child])
+        if child not in self._kept:
+            self._kept[child] = Skipped(path=child, size_bytes=size, reason=reason)
+            self._skipped.append(self._kept[child])
         self._notices.append(
             OwnerNotice(
                 path=child,

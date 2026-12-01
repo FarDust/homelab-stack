@@ -410,6 +410,33 @@ real walk and the planner, a fully covered control that stays a candidate, depth
 and not below Git, links and dependency dirs at a container top, the depth bound, and apply re-judging with the planned
 boundaries), plus the 0.11.1 grouping tests unchanged.
 
+**Amendment 0.11.3 (2026-12-01): an allow-list, no custody inferred upward.** Review 4 of 0.11.2 showed that a stray
+lock pair at the inbox top still covered an output-only sibling `r020` unless a ledger row named that exact existing
+dir: a row naming a vanished sub-dir of `r020` (the shape the 0.11.2 alternatives call common), a row naming a file
+inside it, a row naming `R020`, or no row at all each left the inbox a candidate with no notice, and a 0.11.2 test
+asserted the vanished-path case. Three rounds (0.11.1 grouping, 0.11.2 recursion with ledger anchors) each inferred a
+parent's custody from what lies below it, and each left a sibling that the inference missed. Decision, superseding
+amendments 0.11.1 (b) and 0.11.2: the step-down takes only allow-listed dirs. A dir is a candidate when (1) a ledger
+row names it exactly, after normalization, case-sensitive; (2) it exists, is a real directory, and resolves to the same
+path below the configured root (no link on the way); (3) it is not a configured root, a reserved path or a kept name;
+(4) it holds custody of its own: a Git work tree or bare repository at that path, or a lock file beside its manifest at
+that path's top; and (5) no ledger-named path below it fails (1)-(4). Of nested candidates the outermost is taken.
+Everything else in the child dir of the root is never a candidate: when the child itself is not taken, it is kept and
+reported to its owner in one notice that lists each named path that failed and why. `SourceCustody` still keeps Git
+work kept nowhere else, unobservable custody still keeps the dir without a notice, and apply re-checks the
+candidate's own custody. Alternatives: treat a lock dir with any ledger path below it as a container (review 4 option
+1, rejected: still infers custody from content, so the next unnamed sibling shape reopens it); resolve anchors to their
+deepest existing prefix and judge every sub-dir of a lock dir with an anchor below it (option 2, rejected: two more
+special cases on the same inference). Consequences: a job whose rows name only a sub-dir of its checkout (`job/client`)
+is pruned only when that sub-dir holds its own custody, and the checkout dir is otherwise kept and reported; a dir
+copied into the root that no row names is never pruned by this rule. Residual: a named dir with its own lock pair
+still covers unnamed content inside it (its own build output, or anything copied into it), and a Git work tree covers
+ignored content (`git_custody.py`). Verification: the `allow-list` tests in `tests/test_ci_job_custody.py` (review-4 Q1
+to Q4 and the named-inbox variant, review-3 P2 to P4, review-2 P1 and rows only below the checkouts, an active job,
+nested named dirs, a link and a configured root, and apply re-checking own custody) and the walker tests on real
+directories (custody only at the path itself). The 0.11.2 test that encoded the gap (a missing path is no boundary) is
+deleted with the recursive walker.
+
 **Verification.** `tests/test_ci_job_custody.py` (decision-inbox as a job root, trees without custody reported once and
 never candidates, unpreserved or unknown custody kept, no adapter takes nothing, write during the check, apply
 re-checks, notices in the manifest, ledger row and metrics, the empty step list, the 3 and 1 day defaults, and

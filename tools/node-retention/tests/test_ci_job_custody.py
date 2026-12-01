@@ -3,12 +3,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+import os
 from pathlib import Path
 
 import pytest
 
-from node_retention.adapters.tree_provenance import MAX_CONTAINER_DEPTH, WalkTreeProvenance
+from node_retention.adapters.tree_provenance import WalkTreeProvenance
 from node_retention.application.applying import Applier
 from node_retention.application.planning import Planner, Ports
 from node_retention.domain.errors import SourceCustodyUnknownError
@@ -61,7 +61,7 @@ def test_decision_inbox_checkouts_are_judged_one_by_one_once_it_is_a_job_root(tm
     fs.add(INBOX, 3 * GIB, 5 * DAY)
     fs.add(f"{INBOX}/r019", 1 * GIB, 5 * DAY)
     fs.add(f"{INBOX}/r022", 1 * GIB, 3 * HOUR)
-    rows = [*_job("a", f"{INBOX}/r019/client", 5 * DAY), *_job("b", f"{INBOX}/r022", 3 * HOUR)]
+    rows = [*_job("a", f"{INBOX}/r019", 5 * DAY), *_job("b", f"{INBOX}/r022", 3 * HOUR)]
     _, _, plan = _plan(tmp_path, fs, rows)
     assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/r019"]
     assert INBOX not in _paths(plan)  # the root itself is reserved, never a job dir
@@ -205,7 +205,7 @@ def test_the_released_defaults_keep_the_three_and_one_day_steps() -> None:
     assert make_settings(Path("/x")).floor_step_days == [3.0, 1.0]
 
 
-# -- WalkTreeProvenance on a real directory ----------------------------------------------------------------
+# -- WalkTreeProvenance on a real directory: custody at the path itself only (0.11.3) --------------------------
 
 
 def _touch(path: Path) -> None:
@@ -213,17 +213,18 @@ def _touch(path: Path) -> None:
     path.write_text("x")
 
 
-def test_walk_finds_git_work_and_lock_files_outside_dependency_directories(tmp_path: Path) -> None:
-    git_only, lock_only, nested = tmp_path / "git", tmp_path / "lock", tmp_path / "nested"
-    _touch(git_only / "src" / ".git" / "HEAD")
-    _touch(lock_only / "client" / "pubspec.lock")
-    _touch(lock_only / "client" / "pubspec.yaml")
+def test_walk_counts_git_work_or_a_lock_pair_only_at_the_path_itself(tmp_path: Path) -> None:
+    git_below, lock, nested = tmp_path / "git", tmp_path / "lock", tmp_path / "nested"
+    _touch(git_below / "src" / ".git" / "HEAD")
+    _touch(lock / "pubspec.lock")
+    _touch(lock / "pubspec.yaml")
     _touch(nested / "a" / "b" / "uv.lock")
     _touch(nested / "a" / "b" / "pyproject.toml")
     probe = WalkTreeProvenance()
-    assert probe.inspect(str(git_only)) == TreeProvenance(has_repository=True, has_lockfile=False)
-    assert probe.inspect(str(lock_only)) == LOCK
-    assert probe.inspect(str(nested)).has_lockfile
+    assert probe.inspect(str(git_below)) == NONE  # a repository below is the sub-dir's custody, not this dir's
+    assert probe.inspect(str(git_below / "src")) == TreeProvenance(has_repository=True, has_lockfile=False)
+    assert probe.inspect(str(lock)) == LOCK
+    assert probe.inspect(str(nested)) == NONE and probe.inspect(str(nested / "a" / "b")) == LOCK
 
 
 def test_walk_ignores_a_lock_file_or_repository_inside_dependencies(tmp_path: Path) -> None:
@@ -233,47 +234,71 @@ def test_walk_ignores_a_lock_file_or_repository_inside_dependencies(tmp_path: Pa
     _touch(tree / "client" / ".venv" / "lib" / "uv.lock")
     _touch(tree / "client" / "build" / "app.so")
     assert WalkTreeProvenance().inspect(str(tree)) == NONE
+    assert WalkTreeProvenance().inspect(str(tree / "client")) == NONE
 
 
-def test_walk_detects_a_bare_repository(tmp_path: Path) -> None:
+def test_walk_detects_a_bare_repository_at_the_path(tmp_path: Path) -> None:
     bare = tmp_path / "t" / "repo.git"
     _touch(bare / "HEAD")
     (bare / "objects").mkdir()
     (bare / "refs").mkdir()
-    assert WalkTreeProvenance().inspect(str(tmp_path / "t")).has_repository
+    assert WalkTreeProvenance().inspect(str(bare)).has_repository
+    assert not WalkTreeProvenance().inspect(str(tmp_path / "t")).has_repository
+
+
+def test_walk_a_missing_path_or_a_file_has_no_custody(tmp_path: Path) -> None:
+    _touch(tmp_path / "build.log")
+    assert WalkTreeProvenance().inspect(str(tmp_path / "missing")) == NONE
+    assert WalkTreeProvenance().inspect(str(tmp_path / "build.log")) == NONE
 
 
 def test_walk_failure_is_unknown_custody(tmp_path: Path) -> None:
-    with pytest.raises(SourceCustodyUnknownError):
-        WalkTreeProvenance().inspect(str(tmp_path / "missing"))
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("running with privileges that read any dir")
+        with pytest.raises(SourceCustodyUnknownError):
+            WalkTreeProvenance().inspect(str(locked))
+    finally:
+        locked.chmod(0o755)
 
 
-def test_walk_does_not_trust_a_bare_empty_vendored_or_dangling_lock_file(tmp_path: Path) -> None:
+def test_walk_does_not_trust_a_bare_empty_or_dangling_lock_file(tmp_path: Path) -> None:
     tree = tmp_path / "r020"
     _touch(tree / "app" / "uv.lock")  # no manifest beside it
     _touch(tree / "svc" / "go.mod")
     (tree / "svc" / "go.sum").write_text("")  # empty
-    _touch(tree / "vendor" / "lib" / "Gemfile")
-    _touch(tree / "vendor" / "lib" / "Gemfile.lock")  # vendored
-    _touch(tree / "pkg" / "mod" / "x" / "go.mod")
-    _touch(tree / "pkg" / "mod" / "x" / "go.sum")  # module cache
     link = tree / "web" / "package-lock.json"
     _touch(tree / "web" / "package.json")
     try:
         link.symlink_to(tree / "missing")
     except (OSError, NotImplementedError):
         pytest.skip("symlinks unavailable")
-    assert WalkTreeProvenance().inspect(str(tree)) == NONE
+    probe = WalkTreeProvenance()
+    assert [probe.inspect(str(tree / d)) for d in ("app", "svc", "web")] == [NONE, NONE, NONE]
 
 
-def test_walk_does_not_count_a_git_symlink(tmp_path: Path) -> None:
+def test_walk_does_not_count_a_git_symlink_or_a_linked_dir(tmp_path: Path) -> None:
     tree = tmp_path / "r021"
     (tree / "src").mkdir(parents=True)
+    _touch(tmp_path / "real" / ".git" / "HEAD")
     try:
-        (tree / "src" / ".git").symlink_to(tmp_path, target_is_directory=True)
+        (tree / "src" / ".git").symlink_to(tmp_path / "real" / ".git", target_is_directory=True)
+        (tree / "linked").symlink_to(tmp_path / "real", target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("symlinks unavailable")
-    assert not WalkTreeProvenance().inspect(str(tree)).has_repository
+    assert WalkTreeProvenance().inspect(str(tree / "src")) == NONE
+    assert WalkTreeProvenance().inspect(str(tree / "linked")) == NONE
+
+
+def test_walk_judges_a_checkout_with_custody_at_its_top_as_one_tree(tmp_path: Path) -> None:
+    tree = tmp_path / "r019"
+    _touch(tree / "package.json")
+    _touch(tree / "package-lock.json")
+    _touch(tree / "out" / "bundle.js")  # build output beside the lock file is normal
+    assert WalkTreeProvenance().inspect(str(tree)).reproducible
 
 
 def test_the_one_day_revisit_keeps_the_custody_reason(tmp_path: Path) -> None:
@@ -291,13 +316,13 @@ def test_apply_keeps_a_dir_a_job_started_on_during_the_checks(tmp_path: Path) ->
     ledger = FakeLedger(list(_job("a", f"{CI}/busy", 5 * DAY)))
 
     class Starter(FakeProvenance):
-        def inspect(self, path: str, job_paths: Collection[str] = ()) -> TreeProvenance:
+        def inspect(self, path: str) -> TreeProvenance:
             if getattr(self, "armed", False):
                 ledger.job_rows.append(
                     {"ts": "2033-05-18T03:33:20Z", "event": "start", "id": "late", "who": "w", "pid": 4242,
                      "what": "x", "where": path}
                 )  # fmt: skip
-            return super().inspect(path, job_paths)
+            return super().inspect(path)
 
     provenance = Starter()
     settings = make_settings(tmp_path, ci_job_roots=[Path(CI)])
@@ -318,28 +343,19 @@ def test_apply_keeps_a_dir_a_job_started_on_during_the_checks(tmp_path: Path) ->
     assert manifest.entries[0].outcome is Outcome.SKIPPED_RUNNING_JOB and fs.removed == []
 
 
-# -- grouping dirs: custody is per checkout (0.11.1) ---------------------------------------------------------
+# -- the allow-list (0.11.3): only exact ledger-named dirs with their own custody are candidates ----------------
 
 
-def _grouped_inbox_plan(tmp_path: Path, rows, provenance=None, **kw: object):
-    """The inbox is NOT a configured job root: only `CI` is, so the whole inbox is one child of it."""
+def _inbox_plan(tmp_path: Path, rows, provenance=None, extra: tuple[str, ...] = (), **kw: object):
+    """The inbox is NOT a configured job root: only `CI` is, so the whole inbox is one child of it. `extra` adds
+    fake-filesystem nodes (relative to the inbox) for named paths that exist."""
     fs = FakeFs(root_free=int(1 * GIB))
     fs.add(INBOX, 6 * GIB, 5 * DAY)
-    fs.add(f"{INBOX}/r019", 1 * GIB, 5 * DAY)
-    fs.add(f"{INBOX}/r020", 5 * GIB, 5 * DAY)
+    for name in ("r019", "r020", *extra):
+        fs.add(f"{INBOX}/{name}", 1 * GIB, 5 * DAY)
     settings = make_settings(tmp_path, ci_job_roots=[Path(CI)], **kw)
-    ports = _ports(fs, rows, FakeCustody(), provenance or FakeProvenance({INBOX: LOCK}))
+    ports = _ports(fs, rows, FakeCustody(), provenance or FakeProvenance())
     return settings, ports, Planner(settings, ports).build()
-
-
-def test_a_grouping_dir_with_one_custody_bearing_checkout_is_not_taken_whole(tmp_path: Path) -> None:
-    rows = [*_job("a", f"{INBOX}/r019/client", 5 * DAY), *_job("b", f"{INBOX}/r020/client", 5 * DAY)]
-    _, _, plan = _grouped_inbox_plan(tmp_path, rows)
-    assert _paths(plan, Category.CI_JOB) == []
-    assert [n.path for n in plan.owner_notices] == [INBOX]
-    assert len(plan.owner_notices) == 1  # once, although both steps judge it
-    assert "groups job checkouts" in {s.path: s.reason for s in plan.skipped}[INBOX]
-    assert plan.owner_notices[0].owner == "w" and plan.owner_notices[0].jobs == ["a", "b"]
 
 
 class _RealWalk:
@@ -348,218 +364,166 @@ class _RealWalk:
     def __init__(self, base: Path) -> None:
         self.base = str(base)
 
-    def inspect(self, path: str, job_paths: Collection[str] = ()) -> TreeProvenance:
-        moved = [j.replace(CI, self.base, 1) for j in job_paths]
-        return WalkTreeProvenance().inspect(path.replace(CI, self.base, 1), moved)
+    def inspect(self, path: str) -> TreeProvenance:
+        return WalkTreeProvenance().inspect(path.replace(CI, self.base, 1))
 
 
-def test_the_review_probe_a_lock_file_in_one_checkout_does_not_vouch_for_the_inbox(tmp_path: Path) -> None:
-    """Missing `decision-inbox` root, ledger rows naming each checkout, the real walk: r019 has a lock file, r020
-    holds output only. The whole inbox was one reproducible candidate before 0.11.1."""
-    inbox = tmp_path / "decision-inbox"
-    _touch(inbox / "r019" / "package.json")
-    _touch(inbox / "r019" / "package-lock.json")
-    _touch(inbox / "r020" / "out" / "bundle.js")
-    rows = [*_job("a", f"{INBOX}/r019", 5 * DAY), *_job("b", f"{INBOX}/r020", 5 * DAY)]
-    _, _, plan = _grouped_inbox_plan(tmp_path, rows, provenance=_RealWalk(tmp_path))  # type: ignore[arg-type]
-    assert _paths(plan, Category.CI_JOB) == []
+def _real_plan(tmp_path: Path, rows, extra: tuple[str, ...] = ()):
+    return _inbox_plan(tmp_path, rows, provenance=_RealWalk(tmp_path), extra=extra)  # type: ignore[arg-type]
+
+
+def _notice_on_inbox(plan, *named: str) -> str:
+    assert INBOX not in _paths(plan)
     assert [n.path for n in plan.owner_notices] == [INBOX]
-    assert "r020" in plan.owner_notices[0].reason
-
-
-def test_a_grouping_dir_is_never_taken_whatever_its_provenance_says(tmp_path: Path) -> None:
-    rows = [*_job("a", f"{INBOX}/r019/x", 5 * DAY), *_job("b", f"{INBOX}/r020/x", 5 * DAY)]
-    _, _, plan = _grouped_inbox_plan(tmp_path, rows, provenance=FakeProvenance({INBOX: TreeProvenance(
-        has_repository=True, has_lockfile=True)}))  # fmt: skip
-    assert _paths(plan, Category.CI_JOB) == [] and len(plan.owner_notices) == 1
-
-
-def test_a_grouping_dir_with_an_active_job_is_kept_without_a_notice(tmp_path: Path) -> None:
-    rows = [*_job("a", f"{INBOX}/r019/client", 5 * DAY), *_job("b", f"{INBOX}/r020/client", None)]
-    _, _, plan = _grouped_inbox_plan(tmp_path, rows)
-    assert _paths(plan, Category.CI_JOB) == [] and plan.owner_notices == []
-
-
-def test_a_row_naming_the_dir_itself_keeps_it_one_job_dir(tmp_path: Path) -> None:
-    rows = [*_job("a", INBOX, 5 * DAY), *_job("b", f"{INBOX}/r020/x", 5 * DAY)]
-    _, _, plan = _grouped_inbox_plan(tmp_path, rows)
-    assert _paths(plan, Category.CI_JOB) == [INBOX]
-
-
-def test_a_container_with_an_unproven_entry_is_kept_and_reported(tmp_path: Path) -> None:
-    rows = [*_job("a", INBOX, 5 * DAY)]
-    mixed = TreeProvenance(has_repository=False, has_lockfile=True, unproven_entries=("r020", "r021"))
-    _, _, plan = _grouped_inbox_plan(tmp_path, rows, provenance=FakeProvenance({INBOX: mixed}))
-    assert _paths(plan, Category.CI_JOB) == []
-    assert [n.path for n in plan.owner_notices] == [INBOX]
-    assert "r020, r021" in plan.owner_notices[0].reason
-
-
-def test_apply_keeps_a_container_that_gained_an_unproven_entry(tmp_path: Path) -> None:
-    rows = [*_job("a", INBOX, 5 * DAY)]
-    settings, ports, plan = _grouped_inbox_plan(tmp_path, rows)
-    assert _paths(plan, Category.CI_JOB) == [INBOX]
-    ports.provenance.by_path[INBOX] = TreeProvenance(
-        has_repository=False, has_lockfile=True, unproven_entries=("r020",)
-    )
-    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1)
-    assert manifest.entries[0].outcome is Outcome.SKIPPED_UNREPRODUCIBLE_SOURCE
-
-
-def test_walk_requires_custody_for_every_top_level_entry_of_a_container(tmp_path: Path) -> None:
-    inbox = tmp_path / "decision-inbox"
-    _touch(inbox / "r019" / "package.json")
-    _touch(inbox / "r019" / "package-lock.json")
-    _touch(inbox / "r020" / "out" / "bundle.js")
-    _touch(inbox / "r021" / "node_modules" / "x" / "index.js")
-    found = WalkTreeProvenance().inspect(str(inbox))
-    assert found.has_lockfile and found.unproven_entries == ("r020", "r021") and not found.reproducible
-
-
-def test_walk_accepts_a_container_whose_entries_all_bear_custody(tmp_path: Path) -> None:
-    inbox = tmp_path / "decision-inbox"
-    _touch(inbox / "r019" / "package.json")
-    _touch(inbox / "r019" / "package-lock.json")
-    _touch(inbox / "r020" / "app" / ".git" / "HEAD")
-    (inbox / "r021" / "empty").mkdir(parents=True)  # an empty dir holds nothing to lose
-    found = WalkTreeProvenance().inspect(str(inbox))
-    assert found.reproducible and found.unproven_entries == ()
-
-
-def test_walk_judges_a_checkout_with_custody_at_its_top_level_as_one_tree(tmp_path: Path) -> None:
-    tree = tmp_path / "r019"
-    _touch(tree / "package.json")
-    _touch(tree / "package-lock.json")
-    _touch(tree / "out" / "bundle.js")  # build output beside the lock file is normal
-    found = WalkTreeProvenance().inspect(str(tree))
-    assert found.reproducible and found.unproven_entries == ()
-
-
-# -- one recursive rule (0.11.2): no ancestor of uncovered data is a candidate ---------------------------------
-
-
-def _review3_plan(tmp_path: Path, rows):
-    return _grouped_inbox_plan(tmp_path, rows, provenance=_RealWalk(tmp_path))  # type: ignore[arg-type]
-
-
-def _assert_kept_with_notice(plan, *named: str) -> None:
-    assert _paths(plan, Category.CI_JOB) == []
-    assert [n.path for n in plan.owner_notices] == [INBOX]
+    reason = plan.owner_notices[0].reason
     for name in named:
-        assert name in plan.owner_notices[0].reason
+        assert name in reason
+    return reason
 
 
-def test_review3_p2_a_nested_container_does_not_vouch_for_an_output_only_checkout(tmp_path: Path) -> None:
-    """inbox/batch/{r019 locked, r020 output only}, one ended row naming inbox/batch: a candidate in 0.11.1."""
+def _review4_inbox(tmp_path: Path) -> Path:
+    """A stray lock pair at the inbox top, r019 with its own lock pair, r020 holding output only."""
+    inbox = tmp_path / "decision-inbox"
+    _touch(inbox / "package.json")
+    _touch(inbox / "package-lock.json")
+    _touch(inbox / "r019" / "package.json")
+    _touch(inbox / "r019" / "package-lock.json")
+    _touch(inbox / "r020" / "out" / "bundle.js")
+    _touch(inbox / "r020" / "build.log")
+    return inbox
+
+
+R019 = [*_job("a", f"{INBOX}/r019", 5 * DAY)]
+
+
+def test_review4_q1_a_row_naming_a_vanished_sub_dir_of_r020(tmp_path: Path) -> None:
+    _review4_inbox(tmp_path)
+    _, _, plan = _real_plan(tmp_path, [*R019, *_job("b", f"{INBOX}/r020/work", 5 * DAY)])
+    assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/r019"]
+    _notice_on_inbox(plan, "r020/work: no longer exists")
+
+
+def test_review4_q2_a_row_naming_a_file_inside_r020(tmp_path: Path) -> None:
+    _review4_inbox(tmp_path)
+    rows = [*R019, *_job("b", f"{INBOX}/r020/build.log", 5 * DAY)]
+    _, _, plan = _real_plan(tmp_path, rows, extra=("r020/build.log",))
+    assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/r019"]
+    _notice_on_inbox(plan, "r020/build.log: no Git work tree or lock file of its own")
+
+
+def test_review4_q3_a_row_naming_r020_in_another_case(tmp_path: Path) -> None:
+    _review4_inbox(tmp_path)
+    _, _, plan = _real_plan(tmp_path, [*R019, *_job("b", f"{INBOX}/R020", 5 * DAY)])
+    assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/r019"]
+    _notice_on_inbox(plan, "R020: no longer exists")
+
+
+def test_review4_q4_r020_has_no_row(tmp_path: Path) -> None:
+    _review4_inbox(tmp_path)
+    _, _, plan = _real_plan(tmp_path, R019)
+    assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/r019"]
+    _notice_on_inbox(plan, "no row names this dir itself")
+
+
+def test_a_named_dir_with_its_own_lock_pair_is_no_candidate_when_a_named_path_below_fails(tmp_path: Path) -> None:
+    """Even a row naming the inbox itself does not let its stray lock pair vouch for a named output-only r020."""
+    _review4_inbox(tmp_path)
+    _, _, plan = _real_plan(tmp_path, [*_job("a", INBOX, 5 * DAY), *_job("b", f"{INBOX}/r020", 5 * DAY)])
+    assert _paths(plan, Category.CI_JOB) == []
+    _notice_on_inbox(plan, ".: holds a named path below it that does not qualify", "r020: no Git work tree")
+
+
+def test_review3_p2_a_nested_container_is_never_a_candidate(tmp_path: Path) -> None:
     inbox = tmp_path / "decision-inbox"
     _touch(inbox / "batch" / "r019" / "package.json")
     _touch(inbox / "batch" / "r019" / "package-lock.json")
     _touch(inbox / "batch" / "r020" / "out" / "bundle.js")
-    _, _, plan = _review3_plan(tmp_path, _job("a", f"{INBOX}/batch", 5 * DAY))
-    _assert_kept_with_notice(plan, "batch/r020")
+    _, _, plan = _real_plan(tmp_path, _job("a", f"{INBOX}/batch", 5 * DAY), extra=("batch",))
+    assert _paths(plan, Category.CI_JOB) == []
+    _notice_on_inbox(plan, "batch: no Git work tree or lock file of its own")
 
 
 def test_review3_p3_a_stray_lock_pair_at_the_top_does_not_cover_a_job_checkout(tmp_path: Path) -> None:
-    """inbox/{package.json,package-lock.json} beside inbox/r020/out, a row naming inbox/r020: loose files at a root
-    never confer custody to the sibling dir the ledger names as a job checkout."""
     inbox = tmp_path / "decision-inbox"
     _touch(inbox / "package.json")
     _touch(inbox / "package-lock.json")
     _touch(inbox / "r020" / "out" / "bundle.js")
-    _, _, plan = _review3_plan(tmp_path, _job("a", f"{INBOX}/r020", 5 * DAY))
-    _assert_kept_with_notice(plan, "r020")
+    _, _, plan = _real_plan(tmp_path, _job("a", f"{INBOX}/r020", 5 * DAY))
+    assert _paths(plan, Category.CI_JOB) == []
+    _notice_on_inbox(plan, "r020: no Git work tree")
 
 
-def test_review3_p4_a_loose_artifact_beside_a_locked_checkout_keeps_the_dir(tmp_path: Path) -> None:
-    """inbox/r019 (lock pair) and loose r020.tgz, app.apk and run.log files, as the real fallback root holds them."""
+def test_review3_p4_a_loose_artifact_beside_a_locked_checkout_stays(tmp_path: Path) -> None:
     inbox = tmp_path / "decision-inbox"
     _touch(inbox / "r019" / "package.json")
     _touch(inbox / "r019" / "package-lock.json")
     for loose in ("r020.tgz", "app.apk", "run.log"):
         _touch(inbox / loose)
-    _, _, plan = _review3_plan(tmp_path, _job("a", f"{INBOX}/r019", 5 * DAY))
-    _assert_kept_with_notice(plan, "r020.tgz", "app.apk", "run.log")
+    _, _, plan = _real_plan(tmp_path, R019)
+    assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/r019"]  # only the named, locked checkout; the files stay
+    _notice_on_inbox(plan)
 
 
-def test_review3_control_a_fully_covered_inbox_is_still_a_candidate(tmp_path: Path) -> None:
-    """The rule does not over-reach: nested checkouts that all bear custody, and a lock-file project whose own build
-    output and logs sit beside the lock file, leave the dir a candidate."""
+def test_review2_p1_one_locked_checkout_beside_an_output_only_one(tmp_path: Path) -> None:
     inbox = tmp_path / "decision-inbox"
-    _touch(inbox / "batch" / "r019" / "package.json")
-    _touch(inbox / "batch" / "r019" / "package-lock.json")
-    _touch(inbox / "batch" / "r019" / "out" / "bundle.js")
-    _touch(inbox / "batch" / "r019" / "build.log")
-    _touch(inbox / "batch" / "r020" / "app" / ".git" / "HEAD")
-    _touch(inbox / "batch" / "r020" / "app" / "dist" / "x.tgz")
-    rows = [*_job("a", f"{INBOX}/batch", 5 * DAY), *_job("b", f"{INBOX}/batch/r019", 5 * DAY)]
-    _, _, plan = _review3_plan(tmp_path, rows)
-    assert _paths(plan, Category.CI_JOB) == [INBOX] and plan.owner_notices == []
-    cand = next(c for c in plan.candidates if c.path == INBOX)
-    assert cand.job_paths == (f"{INBOX}/batch", f"{INBOX}/batch/r019")
+    _touch(inbox / "r019" / "package.json")
+    _touch(inbox / "r019" / "package-lock.json")
+    _touch(inbox / "r020" / "out" / "bundle.js")
+    _, _, plan = _real_plan(tmp_path, [*R019, *_job("b", f"{INBOX}/r020", 5 * DAY)])
+    assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/r019"]
+    _notice_on_inbox(plan, "r020: no Git work tree")
 
 
-def test_walk_the_rule_recurses_to_any_depth(tmp_path: Path) -> None:
-    tree = tmp_path / "t"
-    _touch(tree / "a" / "b" / "c" / "ok" / "Cargo.toml")
-    _touch(tree / "a" / "b" / "c" / "ok" / "Cargo.lock")
-    _touch(tree / "a" / "b" / "c" / "bare" / "only.bin")
-    _touch(tree / "a" / "b" / "deps" / "node_modules" / "x" / "package.json")
-    _touch(tree / "a" / "b" / "c" / "venv-only" / ".venv" / "lib" / "x.py")
-    found = WalkTreeProvenance().inspect(str(tree))
-    assert found.has_lockfile and not found.reproducible
-    assert found.unproven_entries == ("a/b/c/bare", "a/b/c/venv-only", "a/b/deps")
+def test_review2_rows_only_below_the_checkouts_take_nothing(tmp_path: Path) -> None:
+    rows = [*_job("a", f"{INBOX}/r019/client", 5 * DAY), *_job("b", f"{INBOX}/r020/client", 5 * DAY)]
+    _, _, plan = _inbox_plan(tmp_path, rows, provenance=FakeProvenance({INBOX: LOCK}))
+    assert _paths(plan, Category.CI_JOB) == []
+    assert len(plan.owner_notices) == 1  # once, although both steps judge it
+    notice = plan.owner_notices[0]
+    assert notice.path == INBOX and notice.owner == "w" and notice.jobs == ["a", "b"]
+    assert "r019/client: no longer exists" in {s.path: s.reason for s in plan.skipped}[INBOX]
 
 
-def test_walk_a_ledger_boundary_is_judged_on_its_own_below_a_lock_file_but_not_below_git(tmp_path: Path) -> None:
-    locked, git = tmp_path / "locked", tmp_path / "git"
-    for top in (locked, git):
-        _touch(top / "job" / "out" / "bundle.js")
-    _touch(locked / "go.mod")
-    _touch(locked / "go.sum")
-    _touch(git / ".git" / "HEAD")
-    probe = WalkTreeProvenance()
-
-    def rows(top: Path) -> list[str]:
-        return [(top / "job").as_posix(), (top / "gone").as_posix(), top.as_posix()]  # a missing path is no boundary
-
-    assert probe.inspect(locked.as_posix(), rows(locked)).unproven_entries == ("job",)
-    assert probe.inspect(locked.as_posix()).reproducible  # no row: a project's own output is covered by its lock file
-    assert probe.inspect(git.as_posix(), rows(git)).reproducible  # SourceCustody checks the whole work tree
+def test_a_dir_with_an_active_job_is_kept_without_a_notice(tmp_path: Path) -> None:
+    rows = [*_job("a", f"{INBOX}/r019", 5 * DAY), *_job("b", f"{INBOX}/r020", None)]
+    _, _, plan = _inbox_plan(tmp_path, rows)
+    assert _paths(plan, Category.CI_JOB) == [] and plan.owner_notices == []
 
 
-def test_walk_a_link_or_dependency_dir_at_a_container_top_is_unproven(tmp_path: Path) -> None:
-    tree = tmp_path / "t"
-    _touch(tree / "ok" / ".git" / "HEAD")
-    _touch(tree / "node_modules" / "x" / "index.js")
-    try:
-        (tree / "elsewhere").symlink_to(tmp_path, target_is_directory=True)
-    except (OSError, NotImplementedError):
-        pytest.skip("symlinks unavailable")
-    assert WalkTreeProvenance().inspect(str(tree)).unproven_entries == ("elsewhere", "node_modules")
+def test_nested_named_dirs_that_all_qualify_yield_the_outermost(tmp_path: Path) -> None:
+    rows = [*_job("a", f"{INBOX}/r019", 5 * DAY), *_job("b", f"{INBOX}/r019/app", 5 * DAY)]
+    _, _, plan = _inbox_plan(tmp_path, rows, extra=("r019/app",))
+    assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/r019"]
 
 
-def test_walk_an_over_deep_container_chain_is_unknown_custody(tmp_path: Path) -> None:
-    deep = tmp_path / "t"
-    leaf = deep.joinpath(*["d"] * (MAX_CONTAINER_DEPTH + 2))
-    try:
-        _touch(leaf / "x")
-    except OSError:
-        pytest.skip("path too long on this platform")
-    with pytest.raises(SourceCustodyUnknownError):
-        WalkTreeProvenance().inspect(str(deep))
+def test_a_named_dir_reached_through_a_link_or_kept_by_name_is_not_a_candidate(tmp_path: Path) -> None:
+    rows = [*_job("a", f"{INBOX}/r019", 5 * DAY), *_job("b", f"{INBOX}/jra", 5 * DAY)]
+    fs_extra = ("jra",)
+    settings = make_settings(tmp_path, ci_job_roots=[Path(CI)])
+    fs = FakeFs(root_free=int(1 * GIB))
+    fs.add(INBOX, 6 * GIB, 5 * DAY)
+    for name in ("r019", *fs_extra):
+        fs.add(f"{INBOX}/{name}", 1 * GIB, 5 * DAY)
+    fs.symlinks[f"{INBOX}/r019"] = "/elsewhere/r019"
+    plan = Planner(settings, _ports(fs, rows, FakeCustody(), FakeProvenance())).build()
+    assert _paths(plan, Category.CI_JOB) == []
+    _notice_on_inbox(plan, "r019: reached through a link")
 
 
-def test_apply_rejudges_with_the_planned_ledger_boundaries(tmp_path: Path) -> None:
-    """Between plan and apply a stray lock pair appears at the inbox top and r020 loses its own lock file: the
-    boundary the plan recorded still keeps r020 judged on its own."""
+def test_a_configured_root_is_never_a_candidate(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=int(1 * GIB))
+    fs.add(INBOX, 3 * GIB, 5 * DAY)
+    rows = [*_job("a", INBOX, 5 * DAY), *_job("b", CI, 5 * DAY)]
+    _, _, plan = _plan(tmp_path, fs, rows)  # INBOX and CI are both job roots here
+    assert _paths(plan, Category.CI_JOB) == [] and plan.owner_notices == []
+
+
+def test_apply_rechecks_the_own_custody_of_an_allow_listed_dir(tmp_path: Path) -> None:
     inbox = tmp_path / "decision-inbox"
-    _touch(inbox / "r020" / "package.json")
-    _touch(inbox / "r020" / "package-lock.json")
-    settings, ports, plan = _review3_plan(tmp_path, _job("a", f"{INBOX}/r020", 5 * DAY))
-    assert _paths(plan, Category.CI_JOB) == [INBOX]
-    _touch(inbox / "package.json")
-    _touch(inbox / "package-lock.json")
-    (inbox / "r020" / "package-lock.json").unlink()
+    _touch(inbox / "r019" / "package.json")
+    _touch(inbox / "r019" / "package-lock.json")
+    settings, ports, plan = _real_plan(tmp_path, R019)
+    assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/r019"]
+    (inbox / "r019" / "package-lock.json").unlink()
     manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1)
-    assert manifest.entries[0].outcome is Outcome.SKIPPED_UNREPRODUCIBLE_SOURCE
-    assert "r020" in manifest.entries[0].detail and ports.fs.removed == []
+    assert manifest.entries[0].outcome is Outcome.SKIPPED_UNREPRODUCIBLE_SOURCE and ports.fs.removed == []

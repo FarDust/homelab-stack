@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -49,7 +48,7 @@ class UnobservedCustody:
 class UnobservedProvenance:
     """Default when no provenance adapter is wired: unknown, so the step-down never takes a ci-job dir."""
 
-    def inspect(self, path: str, job_paths: Collection[str] = ()) -> TreeProvenance:
+    def inspect(self, path: str) -> TreeProvenance:
         raise SourceCustodyUnknownError("no tree provenance adapter is configured")
 
 
