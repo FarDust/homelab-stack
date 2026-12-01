@@ -15,12 +15,14 @@ from tests.fakes import (
     HOUR,
     NOW,
     FakeClock,
+    FakeCustody,
     FakeDocker,
     FakeFs,
     FakeJobs,
     FakeLedger,
     FakeProcs,
     FakePrs,
+    FakeProvenance,
     make_settings,
 )
 
@@ -61,7 +63,9 @@ def _job(job_id: str, where: str, ended_age_s: float | None, what: str = "run.sh
     return rows
 
 
-def _plan(tmp_path: Path, fs: FakeFs, rows=(), procs=None, prs=None, docker=None, **kw: object):
+def _plan(
+    tmp_path: Path, fs: FakeFs, rows=(), procs=None, prs=None, docker=None, custody=None, provenance=None, **kw: object
+):
     settings = make_settings(tmp_path, ci_job_roots=[Path(CI), Path(JRA)], **kw)
     ports = Ports(
         fs=fs,
@@ -70,6 +74,8 @@ def _plan(tmp_path: Path, fs: FakeFs, rows=(), procs=None, prs=None, docker=None
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(list(rows))),
         prs=prs or FakePrs(set()),
+        custody=custody or FakeCustody(),
+        provenance=provenance or FakeProvenance(),
     )
     return Planner(settings, ports).build()
 

@@ -289,3 +289,83 @@ custody; the production wiring; real repositories: clean clone, untracked file, 
 repository, no index write, broken repository, planted clean and process filters, index flags) and
 `tests/test_deploy_units.py` (unit capabilities and command).
 Live before and after numbers are in the agent memory vault.
+
+## Source custody for CI job dirs (2026-12-01, owner lira, review 2026-12-15)
+
+**Context.** On 2026-12-01 frost-fang `/` fell 2.5 to 5 GiB within about 3 hours of each CI burst and recovered only
+through manual cleanup, while the user guard and apply timers stayed stopped (a hold set on 2026-11-30 because root
+retention lacked a source-provenance gate) and `NODE_RETENTION_FLOOR_STEP_DAYS` on the node was `[]`. `~/ci-fallback`
+held 28.5 GiB: `jra` 10.5 GiB and `decision-inbox` 8.4 GiB. `decision-inbox` was not in `ci_job_roots`, so the step-down
+saw it as one directory whose newest write was always recent, and its roughly 71 checkouts of about 1.2 GiB were judged
+by no rule. A manual prune of finished `jra` checkouts with clean Git custody freed 1.7 GiB; 5.3 GiB in 46 ledger-named
+checkouts (`decision-inbox/r020`, `r021`, `rel-417dc61`) had no Git work tree and no lock file next to their
+dependency directories, so nothing proved they could be rebuilt. The step-down of "Root floor on its own device" had no
+custody check at all; only tmpfs trees did ("Tmpfs collection apart from the root hold").
+
+**Decision.**
+
+1. Job roots: the node lists `decision-inbox` in `NODE_RETENTION_CI_JOB_ROOTS` next to `ci-fallback` and `ci-fallback/jra`
+   (the example environment shows it), so each checkout is a job dir judged by its own ledger rows. The root itself stays
+   reserved and is never a candidate.
+2. Custody gate on every `ci-job-ended` candidate, after the existing gate (protected globs, running jobs, open files,
+   mounts, sockets, age and idle windows, open PRs):
+   - `SourceCustody.unpreserved_work` (the 0.10.0 `GitCustody`) keeps the dir when any repository inside holds work kept
+     nowhere else; an unobservable tree is unknown custody and is kept.
+   - `TreeProvenanceProbe.inspect` (`WalkTreeProvenance`, read-only, no git, no link followed) reports whether the dir
+     holds a Git work tree or bare repository, and whether it holds a dependency lock file (`package-lock.json`,
+     `yarn.lock`, `pnpm-lock.yaml`, `uv.lock`, `poetry.lock`, `Cargo.lock`, `pubspec.lock`, `go.sum` and the other names
+     in `LOCKFILES`), both searched outside dependency and build directories (`node_modules`, `.venv`, `site-packages`,
+     `target`, `.gradle` and the others in `DEPENDENCY_DIRS`), because a lock file inside a dependency proves nothing
+     about the job's own source. Unobservable means kept.
+   - A dir with neither is not provably reproducible: it is never pruned, stays in the skipped set, and becomes an
+     `OwnerNotice` (path, size, `who` of its newest ledger row, up to five job ids, reason) in the plan, in the manifest,
+     in the `end` ledger row (`owner_notices`, `owner_notice_bytes`) and in the gauges
+     `node_retention_owner_notice_paths` and `node_retention_owner_notice_bytes`. A notice is a report to the owner, not a
+     deletion proposal.
+   - The planner re-reads the dir after the checks, keeps it when it was written meanwhile and records
+     `activity_baseline_ts`, as for tmpfs trees. Apply repeats both checks just before removal
+     (`skipped-unpreserved-source`, `skipped-unreproducible-source`).
+   - A composition without a provenance adapter answers unknown and takes no dir.
+3. Step days: the defaults stay `[3, 1]` and the node returns to them. Thresholds and owner: lira, review 2026-12-15;
+   the 3-day step runs first, the 1-day step only for the shortfall the 3-day step cannot cover, oldest dir first, and
+   only while `/` is under the 8 GiB floor. An empty list now shows in `floor_unmet_reason` ("the step-down is disabled")
+   so a disabled policy cannot pass as a policy with nothing to take.
+4. CI caches stay pruned by threshold without asking (standing rule); this change adds no cache rule.
+
+**Enable steps (not executed by this change; the guard and apply hold stays until the owner lifts it).**
+
+1. On the node, install the release into the deployed copy (`~/node-retention`), `uv sync --frozen`, and check
+   `uv run node-retention --help` and `uv run python --version` (3.12 or newer).
+2. Edit `~/.config/node-retention.env`: add the node's `decision-inbox` path to `NODE_RETENTION_CI_JOB_ROOTS` and set
+   `NODE_RETENTION_FLOOR_STEP_DAYS='[3,1]'`; keep a copy of the old file.
+3. Dry run: `uv run node-retention plan --json` under the admission ledger; confirm that every `ci-job-ended`
+   candidate holds a repository or lock file, that `owner_notices` names the trees without custody (`r020`, `r021`,
+   `rel-417dc61`, ...), and that no candidate is tied to an open PR.
+4. The owner lifts the hold: `systemctl --user start node-retention-guard.timer node-retention-apply.timer` (the units
+   exist; nothing in this change installs or enables them). The first `apply` writes its manifest before deleting.
+5. Verify over 24 hours: root free stays at or above the floor after CI bursts, `node_retention_last_run_success` is 1,
+   and `node_retention_owner_notice_paths` equals the number of trees reported to their owners.
+
+**Rollback.** `systemctl --user stop node-retention-guard.timer node-retention-apply.timer` (back to the hold),
+restore the saved environment file (`FLOOR_STEP_DAYS='[]'`, old roots) and reinstall 0.10.0. Removed checkouts are
+re-cloned by the next job; their Git work was preserved or their lock file proved a rebuild.
+
+**Alternatives.** Prune the trees without Git or lock files after the age gate: rejected, nothing proves them
+reproducible and their owners may hold the only copy. Treat any lock file anywhere as proof: rejected, vendored lock
+files inside dependencies would pass a tree that has no source of its own. Run `git status` in each checkout: rejected
+for the reasons recorded under "Tmpfs collection apart from the root hold" (repository-chosen filters). Raise the floor
+or the step days: rejected, it hides the unowned trees. A separate owner-notice ledger event per run: rejected, the
+6-hour apply timer and the 10-minute guard would repeat the same rows; the manifest, the `end` row fields and the
+gauges carry the state once per run.
+
+**Consequences.** The 5.3 GiB without custody stays on `/` until its owners push, add a lock file or remove it, and the
+notice names them. The walk reads every checkout it considers (dependency directories are pruned from the lock search,
+but `GitCustody` still walks them), so a plan under the floor takes longer on a loaded disk; candidates are checked only
+after the cheaper gates and the step stops at the shortfall. Embedders that build `Ports` themselves must wire
+`provenance`, as they had to wire `custody` for tmpfs in 0.10.0.
+
+**Verification.** `tests/test_ci_job_custody.py` (decision-inbox as a job root, trees without custody reported once and
+never candidates, unpreserved or unknown custody kept, no adapter takes nothing, write during the check, apply
+re-checks, notices in the manifest, ledger row and metrics, the empty step list, the 3 and 1 day defaults, and
+`WalkTreeProvenance` on real directories) and `tests/test_root_floor.py` (the step-down itself). Live before and after
+numbers: a plan run on frost-fang under the admission ledger, recorded in the agent memory vault.

@@ -74,6 +74,31 @@ class Skipped(BaseModel):
     reason: str
 
 
+class TreeProvenance(BaseModel):
+    """What lets a job tree be rebuilt: Git work (outside dependency directories) and dependency lock files."""
+
+    model_config = ConfigDict(frozen=True)
+
+    has_repository: bool
+    has_lockfile: bool
+
+    @property
+    def reproducible(self) -> bool:
+        return self.has_repository or self.has_lockfile
+
+
+class OwnerNotice(BaseModel):
+    """A ci-job candidate that is reported to its owner and never pruned, because nothing proves it reproducible."""
+
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    size_bytes: int = Field(ge=0)
+    owner: str
+    jobs: list[str]
+    reason: str
+
+
 class Plan(BaseModel):
     host: str
     generated_at: float
@@ -91,6 +116,9 @@ class Plan(BaseModel):
     floor_unmet_reason: str = ""
     candidates: list[Candidate]
     skipped: list[Skipped]
+    # Ledger-ended CI job dirs the step-down kept because they hold no Git work and no lock file; their owners
+    # must act (docs/adr/node_disk_retention_adr.md, "Source custody for CI job dirs").
+    owner_notices: list[OwnerNotice] = []
     protected_image_violations: list[str] = []
 
     @property
@@ -107,6 +135,7 @@ class Outcome(StrEnum):
     SKIPPED_RUNNING_JOB = "skipped-running-job"
     SKIPPED_UNSAFE = "skipped-unsafe-path"
     SKIPPED_UNPRESERVED_SOURCE = "skipped-unpreserved-source"
+    SKIPPED_UNREPRODUCIBLE_SOURCE = "skipped-unreproducible-source"
     FAILED = "failed"
 
 
@@ -126,6 +155,7 @@ class Manifest(BaseModel):
     root_free_before: int
     root_free_after: int | None = None
     entries: list[ManifestEntry]
+    owner_notices: list[OwnerNotice] = []
     protected_image_violations: list[str] = []
 
     @property

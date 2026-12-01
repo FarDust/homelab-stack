@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
-from node_retention.domain.models import StaleFiles, TreeStats
+from node_retention.domain.models import StaleFiles, TreeProvenance, TreeStats
 
 
 class FileSystem(Protocol):
@@ -71,6 +71,15 @@ class SourceCustody(Protocol):
         """Why `path` holds source work kept nowhere else (uncommitted changes, stashes, commits on no remote), or None.
 
         Raises `SourceCustodyUnknownError` when that cannot be determined, so the caller keeps the tree.
+        """
+        ...
+
+
+class TreeProvenanceProbe(Protocol):
+    def inspect(self, path: str) -> TreeProvenance:
+        """Whether `path` holds Git work and dependency lock files outside dependency directories.
+
+        Raises `SourceCustodyUnknownError` when the tree cannot be walked completely, so the caller keeps it.
         """
         ...
 

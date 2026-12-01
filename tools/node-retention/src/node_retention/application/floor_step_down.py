@@ -15,6 +15,10 @@ While `/` stays under its floor after every normal rule, a direct child director
 
 Dirs the ledger never names (owner unknown) are never candidates here. Oldest dirs go first, and the step stops as
 soon as the shortfall is covered.
+
+Source custody (docs/adr/node_disk_retention_adr.md, "Source custody for CI job dirs"): a candidate must be
+reproducible. Git work kept nowhere else, or custody that cannot be observed, keeps the dir; a dir with no Git work and
+no dependency lock file cannot be proven reproducible, so it is never pruned and becomes an owner notice.
 """
 
 from __future__ import annotations
@@ -26,7 +30,8 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from node_retention.config import Settings
-from node_retention.domain.models import Candidate, Category, Skipped
+from node_retention.domain.errors import SourceCustodyUnknownError
+from node_retention.domain.models import Candidate, Category, OwnerNotice, Skipped
 from node_retention.domain.rules import is_within, pr_numbers
 
 if TYPE_CHECKING:
@@ -73,6 +78,16 @@ class JobDirHistory:
                 if isinstance(what, str):
                     self.texts_of.setdefault(child, []).append(what)
 
+    def owner_of(self, child: str) -> str:
+        """`who` of the newest ledger row naming `child`, or `unknown`."""
+        newest, who = -1.0, "unknown"
+        for job_id in self.ids_of.get(child, ()):
+            row = self.last[job_id]
+            ts = _ts(row.get("ts")) or 0.0
+            if isinstance(row.get("who"), str) and row["who"] and ts >= newest:
+                newest, who = ts, row["who"]
+        return who
+
     def ended_at(self, child: str) -> float | None:
         """Newest end time of the jobs naming `child`, or None when one of them has not ended (or none names it)."""
         ids = self.ids_of.get(child)
@@ -103,9 +118,18 @@ def _child_of(path: str, roots: list[str]) -> str | None:
 
 
 class FloorStepDown:
-    def __init__(self, settings: Settings, ports: Ports, gate: Gate, now: float, skipped: list[Skipped]) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        ports: Ports,
+        gate: Gate,
+        now: float,
+        skipped: list[Skipped],
+        notices: list[OwnerNotice],
+    ) -> None:
         self._s = settings
         self._skipped = skipped
+        self._notices = notices
         self._p = ports
         self._gate = gate
         self._now = now
@@ -176,12 +200,52 @@ class FloorStepDown:
                 )
                 cand = self._gate(child, Category.CI_JOB, gate_s, reason, max(gate_s, s.idle_hours * 3600.0))
                 if cand is not None:
+                    cand = self._with_custody(child, cand, history)
+                if cand is not None:
                     chosen.append(cand)
                     gained += cand.size_bytes
                     used_step = days
             if gained >= shortfall:
                 break
         return chosen, used_step
+
+    def _with_custody(self, child: str, cand: Candidate, history: JobDirHistory) -> Candidate | None:
+        """Keep the dir unless it holds Git work preserved elsewhere or a dependency lock file, and no Git work is
+        unpreserved. Unobservable custody keeps it; no provenance at all reports it to its owner."""
+        p = self._p
+        try:
+            found = p.provenance.inspect(child)
+            unpreserved = p.custody.unpreserved_work(child)
+        except SourceCustodyUnknownError as exc:
+            self._skipped.append(
+                Skipped(path=child, size_bytes=cand.size_bytes, reason=f"source custody unknown: {exc}")
+            )
+            return None
+        if unpreserved is not None:
+            self._skipped.append(Skipped(path=child, size_bytes=cand.size_bytes, reason=unpreserved))
+            return None
+        if not found.reproducible:
+            reason = "no Git work tree and no lock file outside dependency directories: not provably reproducible, kept"
+            self._skipped.append(Skipped(path=child, size_bytes=cand.size_bytes, reason=reason))
+            if all(n.path != child for n in self._notices):
+                self._notices.append(
+                    OwnerNotice(
+                        path=child,
+                        size_bytes=cand.size_bytes,
+                        owner=history.owner_of(child),
+                        jobs=sorted(history.ids_of.get(child, ()))[:5],
+                        reason=reason,
+                    )
+                )
+            return None
+        # The checks read the tree and may refresh atimes; a write during them keeps the dir, and apply then compares
+        # against what was seen after them instead of the idle window.
+        after = p.fs.stats(child)
+        if after.newest_mtime > self._now - cand.age_seconds + 1.0:
+            reason = "written during the source custody check"
+            self._skipped.append(Skipped(path=child, size_bytes=cand.size_bytes, reason=reason))
+            return None
+        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
 
     @staticmethod
     def _pr_tied(child: str, history: JobDirHistory, open_prs: set[int] | None) -> bool:

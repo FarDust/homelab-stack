@@ -29,7 +29,16 @@ def render_metrics(settings: Settings, *, free_bytes: int, now: float) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_run_metrics(settings: Settings, *, now: float, freed_bytes: int, success: bool, planned_bytes: int) -> str:
+def render_run_metrics(
+    settings: Settings,
+    *,
+    now: float,
+    freed_bytes: int,
+    success: bool,
+    planned_bytes: int,
+    owner_notice_bytes: int = 0,
+    owner_notice_paths: int = 0,
+) -> str:
     """Result of the last prune run, including one that failed before deleting anything."""
     host = settings.host
     lines = [
@@ -45,5 +54,11 @@ def render_run_metrics(settings: Settings, *, now: float, freed_bytes: int, succ
         "# HELP node_retention_last_planned_bytes Bytes the last plan proposed to free.",
         "# TYPE node_retention_last_planned_bytes gauge",
         f'node_retention_last_planned_bytes{{host="{host}"}} {planned_bytes}',
+        "# HELP node_retention_owner_notice_paths CI job dirs kept for their owners: no Git work and no lock file.",
+        "# TYPE node_retention_owner_notice_paths gauge",
+        f'node_retention_owner_notice_paths{{host="{host}"}} {owner_notice_paths}',
+        "# HELP node_retention_owner_notice_bytes Bytes in the CI job dirs counted by node_retention_owner_notice_paths.",
+        "# TYPE node_retention_owner_notice_bytes gauge",
+        f'node_retention_owner_notice_bytes{{host="{host}"}} {owner_notice_bytes}',
     ]
     return "\n".join(lines) + "\n"

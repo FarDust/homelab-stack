@@ -162,5 +162,5 @@ def test_scratch_roots_are_reserved_from_the_root_floor_step_down(tmp_path: Path
     from node_retention.application.floor_step_down import FloorStepDown
 
     settings = make_settings(tmp_path, pytest_scratch_roots=[Path(ROOT)], ci_job_roots=[Path("/h"), Path(ROOT)])
-    step = FloorStepDown(settings, None, None, 0.0, [])  # type: ignore[arg-type]
+    step = FloorStepDown(settings, None, None, 0.0, [], [])  # type: ignore[arg-type]
     assert ROOT in step._reserved()
