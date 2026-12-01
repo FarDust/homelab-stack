@@ -142,3 +142,56 @@ def test_vanished_descriptor_does_not_hide_later_open_path(monkeypatch: pytest.M
     monkeypatch.setattr(os, "readlink", readlink)
     monkeypatch.setattr(ProcProcesses, "_mapped_files", staticmethod(lambda path: set()))
     assert in_use("/candidate", ProcProcesses().open_paths())
+
+@pytest.mark.parametrize("state,flags", [("S", 0x00200000), ("Z", 0)])
+def test_process_scan_accepts_proven_linkless_process_and_checks_descriptors(
+    monkeypatch: pytest.MonkeyPatch, state: str, flags: int
+) -> None:
+    monkeypatch.setattr(os, "listdir", lambda path: ["42"] if path == "/proc" else ["1"])
+    monkeypatch.setattr(os, "stat", lambda path: object())
+
+    def readlink(path: str) -> str:
+        if path.endswith(("/cwd", "/exe")):
+            raise FileNotFoundError(path)
+        return "/candidate/in-use"
+
+    monkeypatch.setattr(os, "readlink", readlink)
+    monkeypatch.setattr(ProcProcesses, "_linkless_identity", staticmethod(lambda base: (state, 123)))
+    monkeypatch.setattr(ProcProcesses, "_mapped_files", staticmethod(lambda path: set()))
+    assert in_use("/candidate", ProcProcesses().open_paths())
+
+
+def test_process_scan_refuses_missing_link_for_unidentified_live_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "listdir", lambda path: ["42"])
+    monkeypatch.setattr(os, "stat", lambda path: object())
+    monkeypatch.setattr(os, "readlink", lambda path: (_ for _ in ()).throw(FileNotFoundError(path)))
+    monkeypatch.setattr(ProcProcesses, "_linkless_identity", staticmethod(lambda base: None))
+    with pytest.raises(IncompleteProcessScanError, match="process reference vanished"):
+        ProcProcesses().open_paths()
+
+
+def test_process_scan_refuses_changed_linkless_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    identities = iter([("S", 123), ("S", 123), ("S", 124)])
+    monkeypatch.setattr(os, "listdir", lambda path: ["42"] if path == "/proc" else [])
+    monkeypatch.setattr(os, "stat", lambda path: object())
+    monkeypatch.setattr(os, "readlink", lambda path: (_ for _ in ()).throw(FileNotFoundError(path)))
+    monkeypatch.setattr(ProcProcesses, "_linkless_identity", staticmethod(lambda base: next(identities)))
+    monkeypatch.setattr(ProcProcesses, "_mapped_files", staticmethod(lambda path: set()))
+    with pytest.raises(IncompleteProcessScanError, match="identity changed"):
+        ProcProcesses().open_paths()
+
+@pytest.mark.parametrize("state,flags,expected", [("S", 0x00200000, ("S", 123)), ("Z", 0, ("Z", 123)), ("S", 0, None)])
+def test_linkless_identity_parses_proc_stat(
+    monkeypatch: pytest.MonkeyPatch, state: str, flags: int, expected: tuple[str, int] | None
+) -> None:
+    fields = [state] + ["0"] * 19
+    fields[6] = str(flags)
+    fields[19] = "123"
+    monkeypatch.setattr(Path, "read_text", lambda self, **kwargs: "42 (name with ) parens) " + " ".join(fields))
+    assert ProcProcesses._linkless_identity("/proc/42") == expected
+
+
+def test_linkless_identity_refuses_malformed_stat(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "read_text", lambda self, **kwargs: "not a proc stat")
+    with pytest.raises(IncompleteProcessScanError, match="cannot verify process state"):
+        ProcProcesses._linkless_identity("/proc/42")

@@ -179,19 +179,43 @@ class ProcProcesses:
             raise IncompleteProcessScanError(f"cannot verify process state: {base}") from check_error
         raise IncompleteProcessScanError(f"process reference vanished while process remains: {base}") from exc
 
+    @staticmethod
+    def _linkless_identity(base: str) -> tuple[str, int] | None:
+        """Identify a kernel thread or zombie and its start time; unknown state fails closed."""
+        try:
+            stat = Path(base, "stat").read_text(encoding="ascii")
+            end = stat.rfind(")")
+            if end < 0:
+                raise ValueError("missing command terminator")
+            fields = stat[end + 2 :].split()
+            state, flags, start = fields[0], int(fields[6]), int(fields[19])
+            if len(state) != 1 or start < 0:
+                raise ValueError("invalid process identity")
+            return (state, start) if state == "Z" or flags & 0x00200000 else None
+        except (OSError, UnicodeError, ValueError, IndexError) as exc:
+            raise IncompleteProcessScanError(f"cannot verify process state: {base}") from exc
     def open_paths(self) -> set[str]:
         paths: set[str] = set()
         for pid in os.listdir("/proc"):
             if not pid.isdigit():
                 continue
             base = f"/proc/{pid}"
+            linkless_identity: tuple[str, int] | None = None
             for link in ("cwd", "exe"):
                 try:
                     paths.add(os.readlink(f"{base}/{link}"))
                 except PermissionError as exc:
                     raise IncompleteProcessScanError(f"cannot inspect process reference: {base}/{link}") from exc
                 except (FileNotFoundError, ProcessLookupError) as exc:
-                    self._require_gone(base, exc)
+                    try:
+                        self._require_gone(base, exc)
+                    except IncompleteProcessScanError as state_error:
+                        if state_error.__cause__ is not exc:
+                            raise
+                        identity = self._linkless_identity(base)
+                        if identity is None or (linkless_identity is not None and identity != linkless_identity):
+                            raise
+                        linkless_identity = identity
             try:
                 descriptors = os.listdir(f"{base}/fd")
             except PermissionError as exc:
@@ -207,6 +231,8 @@ class ProcProcesses:
                 except (FileNotFoundError, ProcessLookupError):
                     continue
             paths |= self._mapped_files(f"{base}/maps")
+            if linkless_identity is not None and self._linkless_identity(base) != linkless_identity:
+                raise IncompleteProcessScanError(f"process identity changed during scan: {base}")
         return {p.removesuffix(" (deleted)") for p in paths if p.startswith("/")}
 
     @staticmethod
