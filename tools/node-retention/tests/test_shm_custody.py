@@ -272,7 +272,8 @@ def test_git_runs_behind_the_capability_drop_prefix(monkeypatch: pytest.MonkeyPa
 
     def run(argv, **kwargs):
         seen.append(argv)
-        return subprocess.CompletedProcess(argv, 0, b"", b"")
+        stdout = str(tmp_path / "no-git-dir").encode() if "--absolute-git-dir" in argv else b""
+        return subprocess.CompletedProcess(argv, 0, stdout, b"")
 
     monkeypatch.setattr("node_retention.adapters.git_custody.subprocess.run", run)
     drop = ["setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--"]
@@ -451,3 +452,83 @@ def test_an_incomplete_untracked_listing_is_unknown(tmp_path: Path, monkeypatch:
     monkeypatch.setattr("node_retention.adapters.git_custody.subprocess.run", run)
     with pytest.raises(SourceCustodyUnknownError, match="incomplete"):
         GitCustody(drop_prefix=[]).unpreserved_work(str(tmp_path / "job"))
+
+
+def _pushed(src: Path, message: str) -> None:
+    _git(src, "commit", "-q", "-m", message)
+    _git(src, "push", "-q", "origin", "HEAD:main")
+
+
+@needs_git
+@pytest.mark.parametrize("replacement", ["file", "missing", "empty-directory"])
+def test_a_submodule_path_is_clean_only_when_nothing_replaced_it(pushed_clone: Path, replacement: str) -> None:
+    src = pushed_clone / "src"
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=src, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    _git(src, "update-index", "--add", "--cacheinfo", f"160000,{head},sub")
+    _pushed(src, "gitlink")
+    if replacement == "file":
+        (src / "sub").write_bytes(b"only copy\n")
+        assert "differs from the index" in str(GitCustody().unpreserved_work(str(pushed_clone)))
+        return
+    if replacement == "empty-directory":
+        (src / "sub").mkdir()
+    assert GitCustody().unpreserved_work(str(pushed_clone)) is None
+
+
+@needs_git
+def test_an_index_path_leaving_the_repository_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "job" / "src" / ".git").mkdir(parents=True)
+    record = b"H 100644 " + b"0" * 40 + b" 0\t../outside\0"
+
+    def run(argv, **kwargs):
+        stdout = b""
+        if "--stage" in argv:
+            stdout = record
+        elif "ls-tree" in argv:
+            stdout = b"100644 blob " + b"0" * 40 + b"\t../outside\0"
+        return subprocess.CompletedProcess(argv, 0, stdout, b"")
+
+    monkeypatch.setattr("node_retention.adapters.git_custody.subprocess.run", run)
+    with pytest.raises(SourceCustodyUnknownError, match="leaves the repository"):
+        GitCustody(drop_prefix=[]).unpreserved_work(str(tmp_path / "job"))
+
+
+@needs_git
+def test_a_parent_directory_swapped_for_a_link_is_a_change(pushed_clone: Path, tmp_path: Path) -> None:
+    src = pushed_clone / "src"
+    (src / "d").mkdir()
+    (src / "d" / "f.txt").write_bytes(b"f\n")
+    _git(src, "add", "d/f.txt")
+    _pushed(src, "dir")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "f.txt").write_bytes(b"f\n")
+    shutil.rmtree(src / "d")
+    try:
+        (src / "d").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this host")
+    assert GitCustody().unpreserved_work(str(pushed_clone)) is not None
+
+
+@needs_git
+@pytest.mark.parametrize("marker", ["rebase-merge", "rebase-apply", "MERGE_AUTOSTASH"])
+def test_an_operation_in_progress_is_unpreserved(pushed_clone: Path, marker: str) -> None:
+    (pushed_clone / "src" / ".git" / marker).mkdir()
+    assert "operation in progress" in str(GitCustody().unpreserved_work(str(pushed_clone)))
+
+
+@needs_git
+def test_local_commits_left_only_under_git_modules_are_unpreserved(pushed_clone: Path) -> None:
+    module = pushed_clone / "src" / ".git" / "modules" / "lib"
+    scratch = pushed_clone.parent / "module-work"
+    scratch.mkdir()
+    module.parent.mkdir()
+    _git(scratch, "init", "-q", f"--separate-git-dir={module}", "work")
+    (scratch / "work" / "x.txt").write_bytes(b"x\n")
+    _git(scratch / "work", "add", "x.txt")
+    _git(scratch / "work", "commit", "-q", "-m", "local only")
+    shutil.rmtree(scratch / "work")  # what `submodule deinit` leaves: the repository without its work tree
+    assert "submodule repository" in str(GitCustody().unpreserved_work(str(pushed_clone)))

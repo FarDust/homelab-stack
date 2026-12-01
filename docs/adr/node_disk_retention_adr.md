@@ -242,7 +242,8 @@ checkout with uncommitted changes.
    directories included, so a repository nested under an ignored directory is still found) and keeps it on unmerged or
    staged changes, a tracked file whose bytes differ from the indexed blob or that is missing without
    `skip-worktree`, an untracked file, any ref, stash or detached HEAD that reaches a commit no remote-tracking ref
-   reaches, or a bare repository. A walk, read or git failure, an incomplete untracked listing, or hashing past the
+   reaches (including a submodule repository left under `modules`), an operation in progress (rebase or merge
+   autostash), or a bare repository. A walk, read or git failure, an incomplete untracked listing, or hashing past the
    timeout is `SourceCustodyUnknownError`: the tree is kept and the reason reported. Without a wired adapter the
    planner's default answers unknown, so a composition that forgets it collects nothing. Apply checks custody again
    just before removal (`skipped-unpreserved-source`) and keeps a tree written during that check.
@@ -250,7 +251,9 @@ checkout with uncommitted changes.
    racy-clean index comparison run `filter.<name>.clean` or `.process`, so no git command that converts work-tree
    content is used: git lists the index (`ls-files --stage`), the HEAD tree (`ls-tree`), untracked names
    (`ls-files --others`) and commits (`rev-list`), and the collector hashes the work-tree bytes itself (no-follow,
-   non-blocking opens). `assume-unchanged` is not trusted. As further defence git runs with `core.fsmonitor`, hooks and
+   non-blocking opens; an index path leaving the repository is unknown custody and a parent swapped for a link is a
+   change). `assume-unchanged` is not trusted. Listing a split index refreshes its `sharedindex.*` mtime, so such a
+   tree reads as written during the check and is kept. As further defence git runs with `core.fsmonitor`, hooks and
    every transport disabled (`GIT_ALLOW_PROTOCOL` empty), system and global configuration ignored and, on Linux, behind
    `setpriv --inh-caps=-all --ambient-caps=-all` (a missing `setpriv` is unknown custody). Reading the tree can refresh
    atimes under `relatime`; the planner re-reads the tree after the check, keeps it when it was written meanwhile, and

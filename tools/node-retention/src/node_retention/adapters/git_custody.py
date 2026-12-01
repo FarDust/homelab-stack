@@ -28,6 +28,8 @@ _GITLINK = "160000"
 _SYMLINK = "120000"
 _EXECUTABLE = "100755"
 _CHUNK = 1 << 20
+# Work parked in the git directory that no ref reaches (an autostash) lives under these while an operation is open.
+_OPEN_OPERATIONS = ("rebase-merge", "rebase-apply", "MERGE_AUTOSTASH")
 _SAFE_CONFIG = (
     "-c", "safe.directory=*",
     "-c", "core.fsmonitor=false",
@@ -142,7 +144,7 @@ class GitCustody:
             return f"{changed}: the index differs from HEAD"
         deadline = time.monotonic() + self._timeout_s
         for path, entry in index.items():
-            if not self._matches_work_tree(os.path.join(repo, path), entry, deadline):
+            if not self._matches_work_tree(repo, path, entry, deadline):
                 return f"{changed}: {path!a} differs from the index"
         untracked = self._git(
             repo, "ls-files", "-z", "--others", "--exclude-standard", "--directory", "--no-empty-directory"
@@ -153,11 +155,48 @@ class GitCustody:
             raise SourceCustodyUnknownError(f"untracked listing of {repo!a} is incomplete: {stderr!a}")
         if untracked.stdout:
             return f"{changed}: untracked files"
-        # Every commit any ref or HEAD reaches (branches, tags, stash, detached HEAD) must also be reachable from a
-        # remote-tracking ref; an empty repository has none and passes.
-        if self._git(repo, "rev-list", "--max-count=1", "--all", "--not", "--remotes").stdout.strip():
+        if self._has_unpushed(repo):
             return f"Git work tree {repo!a} has commits, tags or stashes on no remote-tracking branch"
+        return self._git_dir_reason(repo)
+
+    def _has_unpushed(self, repo: str, *git_dir: str) -> bool:
+        """Every commit any ref or HEAD reaches (branches, tags, stash, detached HEAD) must also be reachable from a
+        remote-tracking ref; an empty repository has none and passes."""
+        listing = self._git(repo, *git_dir, "rev-list", "--max-count=1", "--all", "--not", "--remotes")
+        return bool(listing.stdout.strip())
+
+    def _git_dir_reason(self, repo: str) -> str | None:
+        git_dir = os.fsdecode(self._git(repo, "rev-parse", "--absolute-git-dir").stdout.rstrip(b"\r\n"))
+        if not git_dir:
+            raise SourceCustodyUnknownError(f"git reported no git directory for {repo!a}")
+        linked = os.path.join(git_dir, "worktrees")
+        try:
+            names = os.listdir(linked) if os.path.isdir(linked) else []
+        except OSError as exc:
+            raise SourceCustodyUnknownError(f"cannot list {linked!a}: {exc.strerror}") from exc
+        for directory in (git_dir, *(os.path.join(linked, name) for name in names)):
+            for marker in _OPEN_OPERATIONS:
+                if os.path.lexists(os.path.join(directory, marker)):
+                    return f"Git work tree {repo!a} has an operation in progress ({marker})"
+        # `submodule deinit` leaves the submodule repository, with its local commits, only under `modules`.
+        for module in self._module_dirs(os.path.join(git_dir, "modules")):
+            if self._has_unpushed(module, "--git-dir=."):
+                return f"submodule repository {module!a} has commits, tags or stashes on no remote-tracking branch"
         return None
+
+    def _module_dirs(self, modules: str) -> list[str]:
+        if not os.path.isdir(modules):
+            return []
+
+        def fail(exc: OSError) -> None:
+            raise SourceCustodyUnknownError(f"cannot walk {exc.filename!a}: {exc.strerror}") from exc
+
+        found = []
+        for dirpath, dirnames, filenames in os.walk(modules, onerror=fail, followlinks=False):
+            if "HEAD" in filenames and "objects" in dirnames:
+                found.append(dirpath)
+                dirnames[:] = [d for d in dirnames if d == "modules"]
+        return found
 
     def _index(self, repo: str) -> dict[str, _IndexEntry]:
         entries: dict[str, _IndexEntry] = {}
@@ -178,17 +217,30 @@ class GitCustody:
             tree[path] = (fields[0], fields[2])
         return tree
 
-    def _matches_work_tree(self, path: str, entry: _IndexEntry, deadline: float) -> bool:
+    def _matches_work_tree(self, repo: str, name: str, entry: _IndexEntry, deadline: float) -> bool:
         """True when the bytes on disk are exactly the indexed blob. No index flag is trusted for a present file."""
+        parts = name.split("/")
+        if os.path.isabs(name) or any(part in ("", ".", "..") for part in parts):
+            raise SourceCustodyUnknownError(f"index path {name!a} of {repo!a} leaves the repository")
+        path = os.path.join(repo, *parts)
         self._check_deadline(deadline, path)
+        # A parent swapped for a link would make the collector read outside the tree; to git the file is gone.
+        expected = os.path.join(os.path.realpath(repo), *parts[:-1])
+        if os.path.normcase(os.path.realpath(os.path.dirname(path))) != os.path.normcase(os.path.normpath(expected)):
+            return False
         try:
-            if entry.mode == _GITLINK:
-                # A checked-out submodule is found by the walk; other content in its place belongs to no repository.
-                return not os.path.isdir(path) or not os.listdir(path) or os.path.lexists(os.path.join(path, ".git"))
             try:
                 st = os.lstat(path)
-            except (FileNotFoundError, NotADirectoryError):
-                return entry.skip_worktree  # left out by sparse checkout; otherwise deleted
+            except FileNotFoundError:
+                # a missing submodule loses nothing; a missing file is a deletion unless sparse checkout left it out
+                return entry.mode == _GITLINK or entry.skip_worktree
+            except NotADirectoryError:
+                return False
+            if entry.mode == _GITLINK:
+                # A checked-out submodule is found by the walk; anything else in its place belongs to no repository.
+                if not stat.S_ISDIR(st.st_mode):
+                    return False
+                return not os.listdir(path) or os.path.lexists(os.path.join(path, ".git"))
             if entry.mode == _SYMLINK and stat.S_ISLNK(st.st_mode):
                 target = os.fsencode(os.readlink(path))
                 digest = _blob_hash(entry.oid, len(target))
