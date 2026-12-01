@@ -96,7 +96,8 @@ class JobLedger(Protocol):
     def rows(self) -> list[dict[str, object]]:
         """Every row of the node's job ledger.
 
-        Raises `LedgerUnreadableError` when the ledger is missing, unreadable or holds a malformed row, so the
+        Raises `LedgerUnreadableError` when the ledger is missing, unreadable or holds a malformed row (including a
+        row whose `id`, `pid`, `event`, path or text field has the wrong type: `LedgerRowInvalidError`), so the
         caller deletes nothing (fail closed).
         """
         ...

@@ -11,6 +11,18 @@ class LedgerUnreadableError(RetentionError):
     """The node's job ledger could not be read or parsed, so running jobs are unknown: delete nothing."""
 
 
+class LedgerRowInvalidError(LedgerUnreadableError):
+    """A ledger row parses as JSON but a field the policy reads has the wrong type: running jobs are unknown.
+
+    The message names the row and the field, never the value, which may hold anything an agent wrote.
+    """
+
+    def __init__(self, where: str, field: str, problem: str) -> None:
+        super().__init__(f"{where}: field {field!r} {problem}")
+        self.where = where
+        self.field = field
+
+
 class IncompleteTreeError(RetentionError):
     """A candidate tree could not be completely observed; its age and size are unknown."""
 

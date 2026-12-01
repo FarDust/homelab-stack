@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.4
+
+- Fix (review 5 of 0.11.3): a job ledger row that was valid JSON but had a field of the wrong type (probe R16b: an
+  integer `id` on a live job's start row) was skipped silently by the readers, so the live job did not protect its
+  dir and plan and apply deleted it. `JsonlLedger.rows` now checks each row against `JobLedgerRow`
+  (`domain/ledger_rows.py`): `id` a non-empty string, `pid` a non-negative integer, `event`, `ts`, `who`, `what`,
+  `where`, `where_fs` and `workdir` strings, no explicit nulls, and an `event` on every row with an `id`. A bad row
+  raises `LedgerRowInvalidError` (a `LedgerUnreadableError`) naming the line and field, never the value, so the plan
+  stops and every apply entry fails without deleting. Apply re-reads and re-checks the ledger before each removal.
+  Other fields stay free-form; a missing `pid` stays valid (the job counts as running) and a relative `where` stays
+  valid (agents write labels there). Old bad rows are skipped only under `ledger_malformed_tolerance_hours`, as for
+  unparseable lines.
+- Tests: import order in `tests/test_root_floor.py` (ruff I001).
+
 ## 0.11.3
 
 - Fix (review 4 of 0.11.2): a stray lock pair at the inbox top still covered any output-only sibling unless a ledger row

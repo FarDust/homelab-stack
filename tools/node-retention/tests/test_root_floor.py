@@ -11,9 +11,9 @@ from node_retention.domain.models import Category
 from tests.fakes import (
     DAY,
     GIB,
-    ROOT_DEV,
     HOUR,
     NOW,
+    ROOT_DEV,
     FakeClock,
     FakeCustody,
     FakeDocker,
@@ -21,8 +21,8 @@ from tests.fakes import (
     FakeJobs,
     FakeLedger,
     FakeProcs,
-    FakePrs,
     FakeProvenance,
+    FakePrs,
     make_settings,
 )
 

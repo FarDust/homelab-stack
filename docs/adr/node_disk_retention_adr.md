@@ -437,6 +437,22 @@ nested named dirs, a link and a configured root, and apply re-checking own custo
 directories (custody only at the path itself). The 0.11.2 test that encoded the gap (a missing path is no boundary) is
 deleted with the recursive walker.
 
+**Amendment 0.11.4 (2026-12-01): the job ledger row schema is checked.** Review 5 of 0.11.3 found that a row that parses
+as JSON but has a wrong-typed field was skipped by every reader (`JobDirHistory`, `running_job_paths`, `job_lanes`
+test `isinstance(id, str)`), so a live job whose start row carried an integer `id` held nothing, and plan and apply
+deleted its dir (probe R16b). Decision: the adapter that reads the ledger validates each row against a typed schema
+(`domain/ledger_rows.py`, pydantic, strict, extra fields allowed) and fails closed with `LedgerRowInvalidError`, a
+subclass of `LedgerUnreadableError`, naming the line and the field but not the value. The plan stops; apply re-reads
+the ledger for every entry, so a bad row appended after the plan fails each entry before removal and the run is
+reported as failed. Alternatives: skip bad rows with a warning (rejected: that is the bug); validate inside each reader
+(rejected: three readers, one more is easy to miss); reject rows without `pid` or with a relative `where` (rejected:
+the node's ledger holds such rows today, a missing `pid` already counts as running, and a relative `where` is an agent's
+label, not a path). Residual: a live job that names its dir only through a relative label protects nothing, as before
+(review 5, R16c). Verification: `tests/test_ledger_schema.py` (integer `id` on a live job, each wrong-typed field
+including the value never appearing in the message, a missing `pid` that still protects, free-form fields, mixed
+rows with and without the age tolerance, a complete final row without newline, and R16b through the planner and the
+applier).
+
 **Verification.** `tests/test_ci_job_custody.py` (decision-inbox as a job root, trees without custody reported once and
 never candidates, unpreserved or unknown custody kept, no adapter takes nothing, write during the check, apply
 re-checks, notices in the manifest, ledger row and metrics, the empty step list, the 3 and 1 day defaults, and
