@@ -110,6 +110,7 @@ class ManifestEntry(BaseModel):
     candidate: Candidate
     outcome: Outcome | None = None
     freed_bytes: int = 0
+    removed_path_bytes_hex: list[str] = Field(default_factory=list)
     detail: str = ""
 
 

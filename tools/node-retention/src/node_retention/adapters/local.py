@@ -8,12 +8,18 @@ import re
 import shutil
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from node_retention.domain.errors import IncompleteProcessScanError, IncompleteTreeError, LedgerUnreadableError
+from node_retention.domain.errors import (
+    IncompleteProcessScanError,
+    IncompleteTreeError,
+    LedgerUnreadableError,
+    PartialPruneError,
+)
 from node_retention.domain.models import StaleFiles, TreeStats
+from node_retention.domain.rules import in_use
 
 _OCTAL = re.compile(r"\\([0-7]{3})")
 # The row's own timestamp, readable even when the rest of the line is not JSON.
@@ -113,13 +119,13 @@ class LocalFileSystem:
             try:
                 with os.scandir(current) as it:
                     entries = list(it)
-            except (FileNotFoundError, NotADirectoryError, PermissionError):
-                continue
+            except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
+                raise IncompleteTreeError(f"cannot list stale candidate directory: {current}") from exc
             for entry in entries:
                 try:
                     st = entry.stat(follow_symlinks=False)
-                except FileNotFoundError:
-                    continue
+                except (FileNotFoundError, PermissionError) as exc:
+                    raise IncompleteTreeError(f"cannot stat stale candidate entry: {entry.path}") from exc
                 if stat.S_ISDIR(st.st_mode):
                     stack.append(entry.path)
                 elif (
@@ -137,14 +143,25 @@ class LocalFileSystem:
             count += 1
         return StaleFiles(size_bytes=size, count=count)
 
-    def prune_stale_files(self, path: str, cutoff_ts: float, open_paths: set[str]) -> int:
+    def prune_stale_files(self, path: str, cutoff_ts: float, open_paths: Callable[[], set[str]]) -> int:
         freed = 0
-        for file_path, st in self._stale_paths(path, cutoff_ts, open_paths):
+        removed_path_bytes_hex: list[str] = []
+        candidates = list(self._stale_paths(path, cutoff_ts, set()))
+        for file_path, st in candidates:
             try:
+                references = open_paths()
+                current = os.lstat(file_path)
+                unchanged = (current.st_dev, current.st_ino, current.st_mtime_ns, current.st_atime_ns) == (
+                    st.st_dev, st.st_ino, st.st_mtime_ns, st.st_atime_ns
+                )
+                if (not unchanged or not stat.S_ISREG(current.st_mode) or current.st_nlink != 1
+                    or max(current.st_mtime, current.st_atime) >= cutoff_ts or in_use(file_path, references)):
+                    continue
                 os.unlink(file_path)
-            except (FileNotFoundError, PermissionError):
-                continue  # gone already, or owned by another user: left for the next run
-            freed += st.st_blocks * 512
+            except (OSError, IncompleteProcessScanError) as exc:
+                raise PartialPruneError(file_path, freed, removed_path_bytes_hex, ascii(exc)) from exc
+            freed += current.st_blocks * 512
+            removed_path_bytes_hex.append(os.fsencode(file_path).hex())
         return freed
 
     def remove(self, path: str) -> None:
@@ -240,7 +257,7 @@ class ProcProcesses:
         """Files mapped into memory: interpreters and shared libraries running out of a cache directory."""
         found: set[str] = set()
         try:
-            with open(maps, encoding="utf-8", errors="replace") as handle:
+            with open(maps, encoding="utf-8", errors="surrogateescape") as handle:
                 for line in handle:
                     parts = line.split(maxsplit=5)
                     if len(parts) == 6 and parts[5].startswith("/"):

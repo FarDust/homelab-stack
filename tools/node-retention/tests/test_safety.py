@@ -15,8 +15,8 @@ from node_retention import cli
 from node_retention.adapters.local import JsonlLedger, LocalFileSystem
 from node_retention.application.applying import Applier
 from node_retention.application.planning import Planner, Ports
-from node_retention.domain.errors import IncompleteTreeError, LedgerUnreadableError
-from node_retention.domain.models import Outcome
+from node_retention.domain.errors import IncompleteTreeError, LedgerUnreadableError, PartialPruneError
+from node_retention.domain.models import Candidate, Category, ManifestEntry, Outcome
 from node_retention.domain.rules import running_job_paths
 from tests.fakes import (
     DAY,
@@ -250,3 +250,25 @@ def test_apply_that_aborts_still_publishes_a_failed_run(tmp_path: Path, monkeypa
     assert isinstance(result.exception, LedgerUnreadableError)
     assert 'node_retention_last_run_success{host="node-a"} 0' in pub.files["node_retention_run.prom"]
     assert fs.removed == []
+
+
+def test_partial_stale_prune_records_completed_removals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    settings, ports, ledger = _setup(tmp_path, fs)
+    applier = Applier(settings, ports, ledger, FakePublisher())
+    candidate = Candidate(category=Category.STALE_CACHE_FILES, action="prune_stale_files", path="/tmp/cache",
+                          size_bytes=8192, age_seconds=100, reason="old")
+    entry = ManifestEntry(candidate=candidate)
+    monkeypatch.setattr(applier, "_unsafe", lambda *args, **kwargs: False)
+
+    def partial(*args: object) -> int:
+        raise PartialPruneError("/tmp/cache/b", 4096, [os.fsencode("/tmp/cache/a").hex()], "scan denied")
+
+    monkeypatch.setattr(fs, "prune_stale_files", partial)
+    applier._run_entry(entry)
+    assert entry.outcome is Outcome.FAILED
+    assert entry.freed_bytes == 4096
+    assert entry.removed_path_bytes_hex == [os.fsencode("/tmp/cache/a").hex()]
+    assert "PartialPruneError" in entry.detail
+    assert "scan denied" in entry.detail
+    assert ManifestEntry.model_validate_json(entry.model_dump_json()).removed_path_bytes_hex == [os.fsencode("/tmp/cache/a").hex()]
