@@ -259,7 +259,7 @@ checkout with uncommitted changes.
    atimes under `relatime`; the planner re-reads the tree after the check, keeps it when it was written meanwhile, and
    records the observed newest read as the candidate's `activity_baseline_ts`, which apply compares instead of the idle
    window.
-2. `node-retention-shm-gc@<user>.timer` (system units, every 10 minutes) runs `shm-gc` alone, from a built release
+2. `node-retention-shm-gc@<user>.timer` (system units, 10 minutes after the previous run ends) runs `shm-gc` alone, from a built release
    environment (`~/node-retention-shm/.venv`), so a hold on root-disk retention no longer stops tmpfs collection.
    It runs as the user with `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` only (ambient, bounded, `NoNewPrivileges`):
    since 0.8.0 the process scan fails closed when another user's `/proc/PID/{cwd,exe,fd,maps}` is unreadable, and
@@ -280,7 +280,7 @@ root-equivalent through the Docker socket, so the two read capabilities do not m
 the release directory must stay writable only by that user. Content that a conversion would rewrite (autocrlf, LFS,
 `ident`) reads as changed, so such a tree is kept. git runs without `CAP_DAC_READ_SEARCH`, so a work tree holding files the collector user cannot read has
 unknown custody and is never collected even when its work is pushed: that is the fail-closed cost, not a leak. Trees
-with unpushed work stay in RAM until their owner pushes or removes them; they are listed in
+with unpushed work stay on tmpfs (resident or swapped out) until their owner pushes or removes them; they are listed in
 the plan's skipped entries with the reason. Trees outside `/dev/shm/agent-jobs` remain outside this policy. Bytes not
 in a Git work tree (an extracted archive edited in place) are not detected; that residual is accepted.
 

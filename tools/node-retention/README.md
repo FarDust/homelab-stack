@@ -14,13 +14,13 @@ uv run --project tools/node-retention node-retention verify-images # exit 1 when
 
 Configuration comes from `NODE_RETENTION_*` variables (see `deploy/node-retention.env.example`). Two user
 timers run it: `node-retention-guard` every 10 minutes and `node-retention-apply` every 6 hours. The system timer
-`node-retention-shm-gc@<user>` runs `shm-gc` every 10 minutes on its own, from `~<user>/node-retention-shm`, so a hold
+`node-retention-shm-gc@<user>` runs `shm-gc` on its own, 10 minutes after its previous run ends, from `~<user>/node-retention-shm`, so a hold
 on the user timers does not stop tmpfs collection:
 
 ```bash
 # release in its own directory, built with copies, then the system units
 UV_LINK_MODE=copy uv sync --frozen --python 3.13 --project "$HOME/node-retention-shm"
-sudo install -m 644 deploy/node-retention-shm-gc@.service deploy/node-retention-shm-gc@.timer /etc/systemd/system/
+sudo install -m 644 "$HOME"/node-retention-shm/deploy/node-retention-shm-gc@.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now "node-retention-shm-gc@$USER.timer"
 ```
 
