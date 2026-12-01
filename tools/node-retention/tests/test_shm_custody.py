@@ -532,3 +532,32 @@ def test_local_commits_left_only_under_git_modules_are_unpreserved(pushed_clone:
     _git(scratch / "work", "commit", "-q", "-m", "local only")
     shutil.rmtree(scratch / "work")  # what `submodule deinit` leaves: the repository without its work tree
     assert "submodule repository" in str(GitCustody().unpreserved_work(str(pushed_clone)))
+
+
+@needs_git
+@pytest.mark.parametrize("name", ["modules", "worktrees"])
+def test_a_linked_git_directory_entry_is_unknown_not_followed(pushed_clone: Path, tmp_path: Path, name: str) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (pushed_clone / "src" / ".git" / name).symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this host")
+    with pytest.raises(SourceCustodyUnknownError, match="not a plain directory"):
+        GitCustody().unpreserved_work(str(pushed_clone))
+
+
+@needs_git
+def test_the_modules_walk_is_bounded(pushed_clone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (pushed_clone / "src" / ".git" / "modules" / "a").mkdir(parents=True)
+    custody = GitCustody()
+    real_walk = os.walk
+
+    def slow_walk(top, **kwargs):
+        if str(top).endswith("modules"):
+            monkeypatch.setattr("node_retention.adapters.git_custody.time.monotonic", lambda: 1e12)
+        return real_walk(top, **kwargs)
+
+    monkeypatch.setattr("node_retention.adapters.git_custody.os.walk", slow_walk)
+    with pytest.raises(SourceCustodyUnknownError, match="exceeded"):
+        custody.unpreserved_work(str(pushed_clone))

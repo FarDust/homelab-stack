@@ -61,6 +61,20 @@ def _is_bare_repository(dirpath: str, dirnames: list[str], filenames: list[str])
     return "HEAD" in filenames and "objects" in dirnames and "refs" in dirnames and os.path.basename(dirpath) != ".git"
 
 
+def _own_directory(path: str) -> bool:
+    """True for a directory, False when absent. A link or junction would take the collector, which holds read
+    capabilities, out of the repository, so it is unknown custody, as is any other kind of file."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise SourceCustodyUnknownError(f"cannot stat {path!a}: {exc.strerror}") from exc
+    if not stat.S_ISDIR(st.st_mode) or os.path.isjunction(path):
+        raise SourceCustodyUnknownError(f"{path!a} is not a plain directory")
+    return True
+
+
 def _records(output: bytes) -> list[tuple[list[str], str]]:
     """Parse NUL-terminated `<fields>\\t<path>` records."""
     parsed = []
@@ -171,7 +185,7 @@ class GitCustody:
             raise SourceCustodyUnknownError(f"git reported no git directory for {repo!a}")
         linked = os.path.join(git_dir, "worktrees")
         try:
-            names = os.listdir(linked) if os.path.isdir(linked) else []
+            names = os.listdir(linked) if _own_directory(linked) else []
         except OSError as exc:
             raise SourceCustodyUnknownError(f"cannot list {linked!a}: {exc.strerror}") from exc
         for directory in (git_dir, *(os.path.join(linked, name) for name in names)):
@@ -185,14 +199,17 @@ class GitCustody:
         return None
 
     def _module_dirs(self, modules: str) -> list[str]:
-        if not os.path.isdir(modules):
+        if not _own_directory(modules):
             return []
+        deadline = time.monotonic() + self._timeout_s
 
         def fail(exc: OSError) -> None:
             raise SourceCustodyUnknownError(f"cannot walk {exc.filename!a}: {exc.strerror}") from exc
 
         found = []
         for dirpath, dirnames, filenames in os.walk(modules, onerror=fail, followlinks=False):
+            if time.monotonic() > deadline:
+                raise SourceCustodyUnknownError(f"walking {modules!a} exceeded {self._timeout_s:g} s")
             if "HEAD" in filenames and "objects" in dirnames:
                 found.append(dirpath)
                 dirnames[:] = [d for d in dirnames if d == "modules"]
