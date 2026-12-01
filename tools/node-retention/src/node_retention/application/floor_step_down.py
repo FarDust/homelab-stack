@@ -61,6 +61,9 @@ class JobDirHistory:
         self.last: dict[str, dict[str, object]] = {}
         self.ids_of: dict[str, set[str]] = {}
         self.texts_of: dict[str, list[str]] = {}
+        # Children that a row names at the child itself or one level below it: the other children are only named
+        # through deeper paths, so they group several job checkouts rather than being one.
+        self._direct: set[str] = set()
         for row in rows:
             job_id = row.get("id")
             if not isinstance(job_id, str) or not job_id or row.get("event") == "note":
@@ -74,9 +77,15 @@ class JobDirHistory:
                 if child is None:
                     continue
                 self.ids_of.setdefault(child, set()).add(job_id)
+                if posixpath.normpath(value).count("/") <= child.count("/") + 1:
+                    self._direct.add(child)
                 what = row.get("what")
                 if isinstance(what, str):
                     self.texts_of.setdefault(child, []).append(what)
+
+    def groups_checkouts(self, child: str) -> bool:
+        """True when every ledger row names a path two or more levels below `child`: a grouping dir, not a job dir."""
+        return child in self.ids_of and child not in self._direct
 
     def owner_of(self, child: str) -> str:
         """`who` of the newest ledger row naming `child`, or `unknown`."""
@@ -196,6 +205,9 @@ class FloorStepDown:
                     why = "tied to an open PR" if open_prs is not None else "tied to a PR and open PRs are unknown"
                     self._skipped.append(Skipped(path=child, size_bytes=0, reason=f"root floor step-down: {why}"))
                     continue
+                if history.groups_checkouts(child):
+                    self._group_notice(child, history)
+                    continue
                 pool.append((p.fs.stats(child).newest_ts, child))
             for _, child in sorted(pool):
                 if gained >= shortfall:
@@ -232,6 +244,11 @@ class FloorStepDown:
             return None
         if not found.reproducible:
             reason = "no Git work tree and no lock file outside dependency directories: not provably reproducible, kept"
+            if found.unproven_entries:
+                reason = (
+                    "groups checkouts and these hold no Git work tree or lock file of their own: "
+                    f"{', '.join(found.unproven_entries[:5])}: not provably reproducible, kept"
+                )
             self._keep(child, cand, reason)
             if all(n.path != child for n in self._notices):
                 self._notices.append(
@@ -251,6 +268,28 @@ class FloorStepDown:
             self._keep(child, cand, "written during the source custody check")
             return None
         return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
+
+    def _group_notice(self, child: str, history: JobDirHistory) -> None:
+        """A dir whose ledger rows all point below it groups checkouts: it is never taken whole, its owner is told."""
+        if child in self._kept:
+            self._skipped.append(self._kept[child])
+            return
+        size = self._p.fs.stats(child).size_bytes
+        reason = (
+            "groups job checkouts (every ledger row names a path below it): kept whole; list it in ci_job_roots "
+            "so each checkout is judged on its own custody"
+        )
+        self._kept[child] = Skipped(path=child, size_bytes=size, reason=reason)
+        self._skipped.append(self._kept[child])
+        self._notices.append(
+            OwnerNotice(
+                path=child,
+                size_bytes=size,
+                owner=history.owner_of(child),
+                jobs=sorted(history.ids_of.get(child, ()))[:5],
+                reason=reason,
+            )
+        )
 
     def _keep(self, child: str, cand: Candidate, reason: str) -> None:
         kept = Skipped(path=child, size_bytes=cand.size_bytes, reason=reason)

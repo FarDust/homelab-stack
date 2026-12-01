@@ -221,7 +221,7 @@ class Applier:
         if found.reproducible:
             return False
         entry.outcome = Outcome.SKIPPED_UNREPRODUCIBLE_SOURCE
-        entry.detail = "no Git work tree and no lock file outside dependency directories"
+        entry.detail = "no Git work tree and no lock file outside dependency directories (or an unproven top-level entry)"
         return True
 
     def _unpreserved(self, entry: ManifestEntry, c: Candidate) -> bool:

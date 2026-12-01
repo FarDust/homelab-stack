@@ -340,7 +340,8 @@ custody check at all; only tmpfs trees did ("Tmpfs collection apart from the roo
    `NODE_RETENTION_FLOOR_STEP_DAYS='[3,1]'`; keep a copy of the old file.
 3. Dry run: `uv run node-retention plan --json` under the admission ledger; confirm that every `ci-job-ended`
    candidate holds a repository or lock file, that `owner_notices` names the trees without custody (`r020`, `r021`,
-   `rel-417dc61`, ...), and that no candidate is tied to an open PR.
+   `rel-417dc61`, ...), that no candidate is tied to an open PR, and that no `ci-job-ended` candidate is a directory
+   whose ledger rows are all nested below it (0.11.1 keeps those out and reports them).
 4. The owner lifts the hold: `systemctl --user start node-retention-guard.timer node-retention-apply.timer` (the units
    exist; nothing in this change installs or enables them). The first `apply` writes its manifest before deleting.
 5. Verify over 24 hours: root free stays at or above the floor after CI bursts, `node_retention_last_run_success` is 1,
@@ -371,6 +372,20 @@ repository passes custody. The notice list and the 3 and 1 day idle gates bound 
 step-down, which looks only at ledger-ended dirs it reaches before the shortfall is covered and only while `/` is under
 the floor; a failed run publishes no notice gauges. Apply hashes each candidate again right after the plan did, and
 re-reads the job ledger after the checks (a job that started on the path meanwhile keeps it).
+
+**Amendment 0.11.1 (2026-12-01): custody per checkout.** The independent review of 0.11.0 found that with
+`decision-inbox` missing from `ci_job_roots` the inbox was one child, and one checkout holding a lock file made the whole
+inbox reproducible while checkouts without custody (the `r020`/`r021` class) were never examined. Decision, superseding
+the "follow-up" above for grouping dirs: (a) a child whose ledger rows all name a path two or more levels below it is a
+grouping dir; it is never a candidate and becomes an owner notice telling the owner to list it in `ci_job_roots`;
+(b) when a tree's own top level holds no repository or lock-paired manifest and custody exists only below it, every
+non-dependency top-level directory must bear custody on its own (`TreeProvenance.unproven_entries`), at plan and again at
+apply. Unknown stays kept. Alternatives: reserve `decision-inbox` in code, as `jra` is (rejected: covers one name, not
+the class); require custody for every top-level entry of every job dir (rejected: build output beside a locked project
+is normal, so ordinary checkouts would never be pruned). Residual: a job whose only ledger paths are deep below its dir
+(`job/a/b`) is kept and reported until its root is configured; that is the fail-closed price. Verification: the
+`grouping dirs` tests in `tests/test_ci_job_custody.py` (one custody-bearing checkout beside none, missing root config,
+rows below the dir, an active job, a row naming the dir, apply re-check, and the real walk on a container).
 
 **Verification.** `tests/test_ci_job_custody.py` (decision-inbox as a job root, trees without custody reported once and
 never candidates, unpreserved or unknown custody kept, no adapter takes nothing, write during the check, apply

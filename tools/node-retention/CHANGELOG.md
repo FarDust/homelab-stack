@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.1
+
+- Fix (review of 0.11.0): a directory that groups job checkouts, such as `decision-inbox` missing from `ci_job_roots`,
+  was judged as one tree, so a single checkout with a lock file made it reproducible and checkouts without custody
+  could become `ci-job-ended` candidates with no owner notice. Two rules now close it, both fail closed:
+  a child whose ledger rows all name paths two or more levels below it is a grouping dir, never a candidate, and is
+  reported as an owner notice; and `WalkTreeProvenance` requires custody for every top-level entry of a tree whose own
+  top level holds no Git work or lock file (`TreeProvenance.unproven_entries`; a tree with a lock file or repository at
+  its top level is still judged as one tree). Apply repeats the second check.
+- The unmet-floor hint interpolates the real base gate instead of "14-day".
+
 ## 0.11.0
 
 - Source custody for the root floor step-down: a ledger-ended CI job dir becomes a `ci-job-ended` candidate only when

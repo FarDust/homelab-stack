@@ -315,3 +315,116 @@ def test_apply_keeps_a_dir_a_job_started_on_during_the_checks(tmp_path: Path) ->
     provenance.armed = True  # type: ignore[attr-defined]
     manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1)
     assert manifest.entries[0].outcome is Outcome.SKIPPED_RUNNING_JOB and fs.removed == []
+
+
+# -- grouping dirs: custody is per checkout (0.11.1) ---------------------------------------------------------
+
+
+def _grouped_inbox_plan(tmp_path: Path, rows, provenance=None, **kw: object):
+    """The inbox is NOT a configured job root: only `CI` is, so the whole inbox is one child of it."""
+    fs = FakeFs(root_free=int(1 * GIB))
+    fs.add(INBOX, 6 * GIB, 5 * DAY)
+    fs.add(f"{INBOX}/r019", 1 * GIB, 5 * DAY)
+    fs.add(f"{INBOX}/r020", 5 * GIB, 5 * DAY)
+    settings = make_settings(tmp_path, ci_job_roots=[Path(CI)], **kw)
+    ports = _ports(fs, rows, FakeCustody(), provenance or FakeProvenance({INBOX: LOCK}))
+    return settings, ports, Planner(settings, ports).build()
+
+
+def test_a_grouping_dir_with_one_custody_bearing_checkout_is_not_taken_whole(tmp_path: Path) -> None:
+    rows = [*_job("a", f"{INBOX}/r019/client", 5 * DAY), *_job("b", f"{INBOX}/r020/client", 5 * DAY)]
+    _, _, plan = _grouped_inbox_plan(tmp_path, rows)
+    assert _paths(plan, Category.CI_JOB) == []
+    assert [n.path for n in plan.owner_notices] == [INBOX]
+    assert len(plan.owner_notices) == 1  # once, although both steps judge it
+    assert "groups job checkouts" in {s.path: s.reason for s in plan.skipped}[INBOX]
+    assert plan.owner_notices[0].owner == "w" and plan.owner_notices[0].jobs == ["a", "b"]
+
+
+class _RealWalk:
+    """The production walker, reading real directories under `base` in place of the fake `CI` prefix."""
+
+    def __init__(self, base: Path) -> None:
+        self.base = str(base)
+
+    def inspect(self, path: str) -> TreeProvenance:
+        return WalkTreeProvenance().inspect(path.replace(CI, self.base, 1))
+
+
+def test_the_review_probe_a_lock_file_in_one_checkout_does_not_vouch_for_the_inbox(tmp_path: Path) -> None:
+    """Missing `decision-inbox` root, ledger rows naming each checkout, the real walk: r019 has a lock file, r020
+    holds output only. The whole inbox was one reproducible candidate before 0.11.1."""
+    inbox = tmp_path / "decision-inbox"
+    _touch(inbox / "r019" / "package.json")
+    _touch(inbox / "r019" / "package-lock.json")
+    _touch(inbox / "r020" / "out" / "bundle.js")
+    rows = [*_job("a", f"{INBOX}/r019", 5 * DAY), *_job("b", f"{INBOX}/r020", 5 * DAY)]
+    _, _, plan = _grouped_inbox_plan(tmp_path, rows, provenance=_RealWalk(tmp_path))  # type: ignore[arg-type]
+    assert _paths(plan, Category.CI_JOB) == []
+    assert [n.path for n in plan.owner_notices] == [INBOX]
+    assert "r020" in plan.owner_notices[0].reason
+
+
+def test_a_grouping_dir_is_never_taken_whatever_its_provenance_says(tmp_path: Path) -> None:
+    rows = [*_job("a", f"{INBOX}/r019/x", 5 * DAY), *_job("b", f"{INBOX}/r020/x", 5 * DAY)]
+    _, _, plan = _grouped_inbox_plan(tmp_path, rows, provenance=FakeProvenance({INBOX: TreeProvenance(
+        has_repository=True, has_lockfile=True)}))  # fmt: skip
+    assert _paths(plan, Category.CI_JOB) == [] and len(plan.owner_notices) == 1
+
+
+def test_a_grouping_dir_with_an_active_job_is_kept_without_a_notice(tmp_path: Path) -> None:
+    rows = [*_job("a", f"{INBOX}/r019/client", 5 * DAY), *_job("b", f"{INBOX}/r020/client", None)]
+    _, _, plan = _grouped_inbox_plan(tmp_path, rows)
+    assert _paths(plan, Category.CI_JOB) == [] and plan.owner_notices == []
+
+
+def test_a_row_naming_the_dir_itself_keeps_it_one_job_dir(tmp_path: Path) -> None:
+    rows = [*_job("a", INBOX, 5 * DAY), *_job("b", f"{INBOX}/r020/x", 5 * DAY)]
+    _, _, plan = _grouped_inbox_plan(tmp_path, rows)
+    assert _paths(plan, Category.CI_JOB) == [INBOX]
+
+
+def test_a_container_with_an_unproven_entry_is_kept_and_reported(tmp_path: Path) -> None:
+    rows = [*_job("a", INBOX, 5 * DAY)]
+    mixed = TreeProvenance(has_repository=False, has_lockfile=True, unproven_entries=("r020", "r021"))
+    _, _, plan = _grouped_inbox_plan(tmp_path, rows, provenance=FakeProvenance({INBOX: mixed}))
+    assert _paths(plan, Category.CI_JOB) == []
+    assert [n.path for n in plan.owner_notices] == [INBOX]
+    assert "r020, r021" in plan.owner_notices[0].reason
+
+
+def test_apply_keeps_a_container_that_gained_an_unproven_entry(tmp_path: Path) -> None:
+    rows = [*_job("a", INBOX, 5 * DAY)]
+    settings, ports, plan = _grouped_inbox_plan(tmp_path, rows)
+    assert _paths(plan, Category.CI_JOB) == [INBOX]
+    ports.provenance.by_path[INBOX] = TreeProvenance(has_repository=False, has_lockfile=True, unproven_entries=("r020",))
+    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1)
+    assert manifest.entries[0].outcome is Outcome.SKIPPED_UNREPRODUCIBLE_SOURCE
+
+
+def test_walk_requires_custody_for_every_top_level_entry_of_a_container(tmp_path: Path) -> None:
+    inbox = tmp_path / "decision-inbox"
+    _touch(inbox / "r019" / "package.json")
+    _touch(inbox / "r019" / "package-lock.json")
+    _touch(inbox / "r020" / "out" / "bundle.js")
+    _touch(inbox / "r021" / "node_modules" / "x" / "index.js")
+    found = WalkTreeProvenance().inspect(str(inbox))
+    assert found.has_lockfile and found.unproven_entries == ("r020", "r021") and not found.reproducible
+
+
+def test_walk_accepts_a_container_whose_entries_all_bear_custody(tmp_path: Path) -> None:
+    inbox = tmp_path / "decision-inbox"
+    _touch(inbox / "r019" / "package.json")
+    _touch(inbox / "r019" / "package-lock.json")
+    _touch(inbox / "r020" / "app" / ".git" / "HEAD")
+    _touch(inbox / "notes.txt")  # a top-level file proves nothing and is not an entry
+    assert WalkTreeProvenance().inspect(str(inbox)).reproducible
+
+
+def test_walk_judges_a_checkout_with_custody_at_its_top_level_as_one_tree(tmp_path: Path) -> None:
+    tree = tmp_path / "r019"
+    _touch(tree / "package.json")
+    _touch(tree / "package-lock.json")
+    _touch(tree / "out" / "bundle.js")  # build output beside the lock file is normal
+    found = WalkTreeProvenance().inspect(str(tree))
+    assert found.reproducible and found.unproven_entries == ()

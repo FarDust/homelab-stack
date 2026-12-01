@@ -123,9 +123,10 @@ class Planner:
         reclaimable = self._root_bytes()
         unmet = ""
         if free + reclaimable < s.floor_bytes:
+            base_days = min(s.ci_scratch_days, s.evidence_days)
             hint = (
-                "; the step-down is disabled (no floor_step_days entry is below the 14-day base gates)"
-                if not [d for d in s.floor_step_days if d < min(s.ci_scratch_days, s.evidence_days)]
+                f"; the step-down is disabled (no floor_step_days entry is below the {base_days:g}-day base gates)"
+                if not [d for d in s.floor_step_days if d < base_days]
                 and (s.ci_job_roots or s.ci_scratch_roots)
                 else ""
             )

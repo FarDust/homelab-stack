@@ -81,10 +81,13 @@ class TreeProvenance(BaseModel):
 
     has_repository: bool
     has_lockfile: bool
+    # Top-level entries of a container (a dir whose own top level holds no repository or lock file, so its checkouts
+    # live in sub-dirs) that hold no custody themselves: one custody-bearing entry never vouches for its siblings.
+    unproven_entries: tuple[str, ...] = ()
 
     @property
     def reproducible(self) -> bool:
-        return self.has_repository or self.has_lockfile
+        return (self.has_repository or self.has_lockfile) and not self.unproven_entries
 
 
 class OwnerNotice(BaseModel):

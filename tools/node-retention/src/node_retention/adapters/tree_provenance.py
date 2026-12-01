@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import os
 import stat
+from collections.abc import Callable
+from typing import NamedTuple
 
 from node_retention.domain.errors import SourceCustodyUnknownError
 from node_retention.domain.models import TreeProvenance
@@ -47,20 +49,57 @@ DEPENDENCY_DIRS = frozenset(
 )  # fmt: skip
 
 
+class _Found(NamedTuple):
+    repository: bool
+    lockfile: bool
+    top_level: bool
+
+
 class WalkTreeProvenance:
     def inspect(self, path: str) -> TreeProvenance:
         def fail(exc: OSError) -> None:
             raise SourceCustodyUnknownError(f"cannot walk {exc.filename!a}: {exc.strerror}") from exc
 
-        repository = lockfile = False
+        found = self._walk(path, fail)
+        if found.top_level or not (found.repository or found.lockfile):
+            return TreeProvenance(has_repository=found.repository, has_lockfile=found.lockfile)
+        # Custody only below the top level: `path` groups checkouts. Each one must bear custody on its own.
+        unproven = []
+        try:
+            with os.scandir(path) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as exc:
+            raise SourceCustodyUnknownError(f"cannot list {path!a}: {exc.strerror}") from exc
+        for entry in entries:
+            if entry.name in DEPENDENCY_DIRS or entry.name == ".git" or not _real_dir(entry):
+                continue
+            sub = self._walk(entry.path, fail)
+            if not (sub.repository or sub.lockfile):
+                unproven.append(entry.name)
+        return TreeProvenance(
+            has_repository=found.repository, has_lockfile=found.lockfile, unproven_entries=tuple(unproven)
+        )
+
+    @staticmethod
+    def _walk(path: str, fail: Callable[[OSError], None]) -> _Found:
+        repository = lockfile = top_level = False
         for dirpath, dirnames, filenames in os.walk(path, onerror=fail, followlinks=False):
-            if _has_git(dirpath, dirnames, filenames) or _is_bare(dirpath, dirnames, filenames):
-                repository = True
-            lockfile = lockfile or _has_lockfile(dirpath, filenames)
-            if repository and lockfile:
-                break
+            here_repo = _has_git(dirpath, dirnames, filenames) or _is_bare(dirpath, dirnames, filenames)
+            here_lock = _has_lockfile(dirpath, filenames)
+            if dirpath == path and (here_repo or here_lock):
+                top_level = True
+            repository = repository or here_repo
+            lockfile = lockfile or here_lock
             dirnames[:] = [d for d in dirnames if d != ".git" and d not in DEPENDENCY_DIRS]
-        return TreeProvenance(has_repository=repository, has_lockfile=lockfile)
+        return _Found(repository, lockfile, top_level)
+
+
+def _real_dir(entry: os.DirEntry[str]) -> bool:
+    """A directory that is not a link; a link proves nothing and its target is not followed."""
+    try:
+        return entry.is_dir(follow_symlinks=False)
+    except OSError as exc:
+        raise SourceCustodyUnknownError(f"cannot stat {entry.path!a}: {exc.strerror}") from exc
 
 
 def _is_bare(dirpath: str, dirnames: list[str], filenames: list[str]) -> bool:
