@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+- Guard and apply run as system unit templates `node-retention-guard@<user>` and `node-retention-apply@<user>` with
+  `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` (ambient, bounded, `NoNewPrivileges`), from the built release venv, like
+  `shm-gc@`. The user units are removed: since 0.8.0 the process scan fails closed (`IncompleteProcessScanError` on
+  `/proc/1/cwd`) for a plain user, so the root floor was never enforced by them. Measured on frost-fang
+  2026-12-02: `plan` as plain user fails, the same run with the capabilities frees 5.4 GiB (root 4.0 to 7.2 GiB free).
+
 ## 0.11.4
 
 - Fix (review 5 of 0.11.3): a job ledger row that was valid JSON but had a field of the wrong type (probe R16b: an

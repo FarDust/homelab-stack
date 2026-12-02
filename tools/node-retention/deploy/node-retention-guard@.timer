@@ -1,5 +1,5 @@
 [Unit]
-Description=Node retention guard every 10 minutes
+Description=Node retention guard every 10 minutes for user %i
 
 [Timer]
 OnBootSec=2min

@@ -1,5 +1,5 @@
 [Unit]
-Description=Node retention prune every 6 hours
+Description=Node retention prune every 6 hours for user %i
 
 [Timer]
 OnCalendar=*-*-* 00/6:17:00
