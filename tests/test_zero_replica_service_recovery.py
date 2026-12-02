@@ -64,6 +64,6 @@ def test_japan_trip_backend_refills_its_slot_after_a_clean_exit() -> None:
     backend = _service("stacks/apps/japan-trip-backend.yml", "backend")
     assert backend["deploy"]["restart_policy"] == {"condition": "any", "delay": "5s", "max_attempts": 10, "window": "300s"}
     assert backend["deploy"]["replicas"] == 1
-    assert "@sha256:" in backend["image"] or backend["image"].startswith("${JT_BACKEND_IMAGE")  # the digest comes from the env contract
+    assert backend["image"] == "${JT_BACKEND_IMAGE?err}"  # the digest-pinned reference comes from the env contract, never a literal tag
     constraints = backend["deploy"]["placement"]["constraints"]
     assert not any("node.hostname" in c for c in constraints)
