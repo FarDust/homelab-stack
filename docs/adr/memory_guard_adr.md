@@ -333,3 +333,60 @@ Concurrent changes can make a snapshot inconsistent; report unknown rather than 
 This check cannot distinguish all corrupted or ambiguous values. The NT layout is undocumented and remains an explicit
 platform dependency. Verify with unit cases for wrapping, inconsistency and missing tags, and an actual live query.
 ABI reference: https://mail.geoffchappell.com/studies/windows/km/ntoskrnl/api/ex/sysinfo/pooltag.htm.
+
+## Addendum 2026-12-02: fixed-volume free space published and alerted (0.6.0)
+
+### Context
+
+A work volume of the desktop fell to 0.2 GB free on 2026-12-02. A shared build cache had grown on it by about 1 GB per
+hour, and nothing alerted. The desktop guard that measures volumes (disk-guard) writes only a local ledger, and
+Prometheus has no Windows volume signal: no `windows_exporter` runs on the desktop (addendum 0.4.0). The commit-headroom
+textfile path into the `gabriel-pc-wsl` node-exporter already exists and is scraped.
+
+### Decision
+
+- The `publish-headroom` run also writes `/var/lib/node_exporter/textfile_collector/memory_guard_volumes.prom`, through
+  the same atomic `cat > tmp && mv` writer and the same never-start-WSL check. The two textfiles are independent: a
+  failure of one is reported on stderr, the other is still written, and the command exits 1.
+- Gauges: `memory_guard_volume_free_bytes`, `memory_guard_volume_size_bytes` and `memory_guard_volume_readable` with
+  labels `host`, `volume` (drive letter, `E:`) and `role`, plus `memory_guard_volume_sample_timestamp_seconds{host}`.
+  Volumes come from psutil `disk_partitions(all=False)`, filtered to the `fixed` option; free bytes come from
+  `disk_usage`, which calls `GetDiskFreeSpaceEx` for the caller. A volume whose read fails is published with
+  `readable 0` and no free value. It is never dropped silently, and it never stops the others.
+- Roles come from configuration (`MEMORY_GUARD_VOLUME_ROLES=E:=work|D:=full-ok`). Unlisted volumes get
+  `MEMORY_GUARD_VOLUME_DEFAULT_ROLE`, default `work`. The role names the intent: `full-ok` marks a volume that is meant
+  to run full (a game library), so the alert skips it. The real mapping lives in the private env file.
+- Feature flag `MEMORY_GUARD_VOLUMES_PUBLISH_ENABLED`, default false: the volumes part reports `disabled` without
+  probing or touching WSL.
+- Grafana rule `windows_volume_critical_free_bytes` in the group `Host resource alerts`
+  (`stacks/main/configs/grafana/provisioning/alerting/behavioral_rules.yml`):
+  - It fires when `memory_guard_volume_free_bytes{role!="full-ok"} < 2e9` for 10 minutes, but only while the sample
+    is fresh (`time() - memory_guard_volume_sample_timestamp_seconds < 600`).
+  - Labels `severity=critical`, `tier=core`, `service=host-resources`, the same schema as the node root filesystem
+    rules (`docs/adr/node_root_filesystem_alerts_adr.md`).
+  - The threshold expression is `> -1`, so a volume with 0 bytes free still fires.
+
+### Alternatives
+
+- `windows_exporter`: the same reasons as in addendum 0.4.0 (a host service install and a new firewall route).
+- Notifications from disk-guard itself: it would need its own delivery path. Grafana already owns routing and
+  de-duplication (`docs/adr/grafana_managed_ingress_alert_routing_adr.md`).
+- A percentage threshold: work volumes range from 50 GB to 1 TB. 2 GB is the point where builds and temp files fail
+  on any of them; a percentage would page constantly on the large ones.
+
+### Consequences
+
+- While WSL is stopped the textfile is not refreshed. The freshness clause turns stale values into no data
+  (`noDataState: OK`) rather than an alert on old numbers. The missing node is covered by `service_down`.
+- One more short `sh` in the guest per minute while the flag is on.
+
+### Verification
+
+- Tests in `tools/memory-guard/tests/test_publish_volumes.py` cover:
+  - flag off touches nothing, and a stopped distro is neither probed nor written;
+  - the exact textfile text, with roles and an unreadable volume;
+  - probe and writer failures, malformed readings, empty and duplicate scans, label injection and role parsing;
+  - the fixed-only filter, and the CLI exit codes with the other textfile still reported.
+- After deploy: with the flag on, query `memory_guard_volume_free_bytes` in Prometheus. Then confirm the rule with
+  `alerting_manage_rules list`, and run a synthetic firing by temporarily raising the threshold in Grafana (not in
+  the repository).

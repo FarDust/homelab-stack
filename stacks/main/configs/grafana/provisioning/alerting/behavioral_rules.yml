@@ -391,6 +391,69 @@ groups:
           severity: critical
           tier: core
           service: host-resources
+      - uid: windows_volume_critical_free_bytes
+        title: Windows Host Volume Critically Low Free Space
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (
+                  memory_guard_volume_free_bytes{role!="full-ok"} < 2e9
+                )
+                and on(host)
+                (time() - memory_guard_volume_sample_timestamp_seconds < 600)
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ host }} {{ volume }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "Volume {{ $labels.volume }} on {{ $labels.host }} has under 2 GB free"
+          description: "{{ $labels.host }} volume {{ $labels.volume }} (role {{ $labels.role }}) has {{ humanize1024 $values.A.Value }}B free for more than 10 minutes. Builds, caches and temp files on it will start failing: find the writer and apply its retention policy; see docs/adr/memory_guard_adr.md (addendum 2026-12-02)."
+        labels:
+          severity: critical
+          tier: core
+          service: host-resources
   - orgId: 1
     name: Ingress control-plane alerts
     folder: Behavioral

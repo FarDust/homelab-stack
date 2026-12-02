@@ -14,6 +14,7 @@ from memory_guard.domain.models import (
     ProcessUsage,
     ReclaimRecord,
 )
+from memory_guard.domain.volumes import VolumeScan
 
 
 class MemoryProbe(Protocol):
@@ -101,6 +102,12 @@ class DistroStatus(Protocol):
 class TextfileWriter(Protocol):
     def write(self, content: str) -> None:
         """Atomically replace the guest textfile with `content`. Raise PublishError on failure or timeout."""
+        ...
+
+
+class VolumeProbe(Protocol):
+    def scan(self) -> VolumeScan:
+        """Free and total bytes of every fixed volume; an unreadable volume is listed, not dropped."""
         ...
 
 

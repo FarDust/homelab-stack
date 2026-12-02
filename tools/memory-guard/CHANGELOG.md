@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- `publish-headroom` also writes `memory_guard_volumes.prom`, with free, size and readable gauges per fixed volume
+  (labels `host`, `volume`, `role`) and a sample timestamp. It sits behind `MEMORY_GUARD_VOLUMES_PUBLISH_ENABLED`
+  (default false); roles come from `MEMORY_GUARD_VOLUME_ROLES` and `MEMORY_GUARD_VOLUME_DEFAULT_ROLE`. The two
+  textfiles fail independently and either failure exits 1.
+- New Grafana rule `windows_volume_critical_free_bytes`: free space under 2 GB on any volume whose role is not
+  `full-ok`, while the sample is fresh. See `docs/adr/memory_guard_adr.md` (addendum 2026-12-02, 0.6.0).
+
 ## 0.5.1
 
 - Label the pool count as modulo 2³², read wrapped 32-bit allocation counters, and report inconsistent count/byte snapshots as unknown.

@@ -14,10 +14,11 @@ from rich.console import Console
 
 from memory_guard import __version__
 from memory_guard.adapters.windows_probe import WindowsMemoryProbe
-from memory_guard.composition import build_check, build_publish_headroom
+from memory_guard.composition import build_check, build_publish_headroom, build_publish_volumes
 from memory_guard.config import Settings
-from memory_guard.domain.errors import GuardError
+from memory_guard.domain.errors import GuardError, PublishError
 from memory_guard.domain.headroom import TEXTFILE_PATH, PublishStatus
+from memory_guard.domain.volumes import VOLUMES_TEXTFILE_PATH, VolumesStatus
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help=__doc__)
 err = Console(stderr=True)
@@ -92,13 +93,43 @@ def sample() -> None:
 
 @app.command("publish-headroom")
 def publish_headroom(env_file: EnvFile = None) -> None:
-    """Publish Windows commit headroom as a node-exporter textfile in the running WSL guest. Never starts WSL."""
+    """Publish Windows commit headroom and fixed-volume free space as node-exporter textfiles in the running WSL guest.
+    Never starts WSL. The two textfiles are independent: one failing does not skip the other; any failure exits 1."""
     settings = _settings(env_file)
+    failed = False
     try:
-        outcome = build_publish_headroom(settings)()
+        row = _headroom_row(settings)
     except GuardError as exc:
         sys.stderr.write(f"memory-guard publish-headroom failed: {type(exc).__name__}: {exc}\n")
-        raise typer.Exit(1) from exc
+        row, failed = {"status": "failed", "error": type(exc).__name__}, True
+    try:
+        row["volumes"] = _volumes_row(settings)
+    except GuardError as exc:
+        sys.stderr.write(f"memory-guard publish volumes failed: {type(exc).__name__}: {exc}\n")
+        row["volumes"], failed = {"status": "failed", "error": type(exc).__name__}, True
+    sys.stdout.write(json.dumps(row) + "\n")
+    if failed:
+        raise typer.Exit(1)
+
+
+def _volumes_row(settings: Settings) -> dict[str, object]:
+    outcome = build_publish_volumes(settings)()
+    if outcome.status is VolumesStatus.DISABLED:
+        return {"status": outcome.status.value, "message": "disabled (MEMORY_GUARD_VOLUMES_PUBLISH_ENABLED=false)"}
+    if outcome.status is VolumesStatus.DISTRO_NOT_RUNNING:
+        return {"status": outcome.status.value, "message": f"distro {settings.wsl_distro!r} not running"}
+    if outcome.scan is None:
+        raise PublishError("published volumes outcome carries no scan")
+    return {
+        "status": outcome.status.value,
+        "path": VOLUMES_TEXTFILE_PATH,
+        "free_bytes": {r.volume: r.free_bytes for r in outcome.scan.readings},
+        "unreadable": {u.volume: u.reason for u in outcome.scan.unreadable},
+    }
+
+
+def _headroom_row(settings: Settings) -> dict[str, object]:
+    outcome = build_publish_headroom(settings)()
     if outcome.status is PublishStatus.DISABLED:
         row: dict[str, object] = {
             "status": outcome.status.value,
@@ -107,8 +138,7 @@ def publish_headroom(env_file: EnvFile = None) -> None:
     elif outcome.status is PublishStatus.DISTRO_NOT_RUNNING:
         row = {"status": outcome.status.value, "message": f"distro {settings.wsl_distro!r} not running, not published"}
     elif outcome.reading is None:
-        sys.stderr.write("memory-guard publish-headroom failed: published outcome carries no reading\n")
-        raise typer.Exit(1)
+        raise PublishError("published headroom outcome carries no reading")
     else:
         row = {
             "status": outcome.status.value,
@@ -116,7 +146,7 @@ def publish_headroom(env_file: EnvFile = None) -> None:
             "commit_headroom_bytes": outcome.reading.headroom_bytes,
             "sampled_at": outcome.reading.sampled_at_unix,
         }
-    sys.stdout.write(json.dumps(row) + "\n")
+    return row
 
 
 @app.command()
