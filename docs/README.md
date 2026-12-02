@@ -18,6 +18,7 @@
 
 ## Placement and operations
 
+- [Paused services deploy at zero replicas until a deliberate re-enable](adr/paused_services_default_disabled_adr.md)
 - [Deploy source binding and image retention](adr/deploy_source_binding_and_image_retention_adr.md): `cluster-utils deploy` stops unless the deployed files equal `origin/main` (break-glass needs a reason), and `disk-cleanup` tags service-spec and newest digests so no prune deletes pinned images (tests in `tests/test_image_retention_script.py`; the gate's tests live in the nested cluster-utils repository).
 - [Node labels](node-labels.md): approved placement groups.
 - [GPU monitoring](gpu-monitoring.md): GPU observations.

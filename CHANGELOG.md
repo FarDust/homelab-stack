@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: six services that were paused at 0 in the live Swarm while the source said 1 (`kong`, `hermes`, `honcho`, `honcho-deriver`, `service-autoheal`, `kuma`) declare `replicas: 0` explicitly, so a stack deploy no longer reactivates them. A pause, not a retirement; live-only `shepherd` and `dokploy` are untouched. See `docs/adr/paused_services_default_disabled_adr.md`.
 - Fix: `apps-japan-trip-backend_backend` uses `restart_policy.condition: any` (delay 5s, 10 attempts per 300 s) so a clean exit no longer leaves it at 0/1; recovered 2026-12-02 through `cluster-utils deploy service` with the unchanged digest. See `docs/adr/zero_replica_service_recovery_adr.md`.
 - Fix: `disk-cleanup` runs `configs/maintenance/image-retention.sh`. Hourly it tags service-spec and previous-spec digests (managers) and the newest 3 digests per repository as `retained-*`, so no prune deletes images pulled by digest only. Daily it releases old stale tags and runs the same Docker prunes. Rolling out a change to the script needs `--bump-config`. See `docs/adr/deploy_source_binding_and_image_retention_adr.md`.
 - `cluster-utils` 0.3.0 (nested repository): `deploy service` and `deploy stack` stop before any `.env` or Swarm change unless the compose file and every local file it reads are byte-identical to a freshly fetched `origin/main`. The only bypass is `--allow-unreviewed-source "<reason>"`. Same ADR.
