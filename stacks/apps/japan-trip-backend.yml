@@ -81,8 +81,10 @@ services:
           memory: 384M
           cpus: '0.5'
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 5s
+        max_attempts: 10
+        window: 300s
       update_config:
         parallelism: 1
         order: start-first
