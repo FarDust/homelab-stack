@@ -1,0 +1,22 @@
+[Unit]
+Description=Node retention: plan, manifest, prune, ledger row and metrics (user %i)
+Documentation=file:///home/%i/node-retention/docs/adr/node_disk_retention_adr.md
+
+# System unit with read capabilities, as node-retention-guard@.service: a user unit cannot read other users' /proc
+# entries, and the 0.8.0 process scan fails closed. See docs/adr/node_disk_retention_adr.md,
+# "Guard and apply as system units".
+[Service]
+Type=oneshot
+User=%i
+EnvironmentFile=/home/%i/.config/node-retention.env
+# Keep imports independent of the uv cache.
+Environment=UV_LINK_MODE=copy
+WorkingDirectory=/
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ExecStartPre=/home/%i/node-retention/.venv/bin/python -c "import rich.console, psutil"
+ExecStart=/home/%i/node-retention/.venv/bin/node-retention apply
+TimeoutStartSec=60min
+Nice=10
+IOSchedulingClass=idle

@@ -12,8 +12,8 @@ uv run --project tools/node-retention node-retention shm-gc --dry-run  # idle /d
 uv run --project tools/node-retention node-retention verify-images # exit 1 when a protected image is missing or drifted
 ```
 
-Configuration comes from `NODE_RETENTION_*` variables (see `deploy/node-retention.env.example`). Two user
-timers run it: `node-retention-guard` every 10 minutes and `node-retention-apply` every 6 hours. The system timer
+Configuration comes from `NODE_RETENTION_*` variables (see `deploy/node-retention.env.example`). Two system
+timers run it (with the read capabilities the process scan needs): `node-retention-guard@<user>` every 10 minutes and `node-retention-apply@<user>` every 6 hours. The system timer
 `node-retention-shm-gc@<user>` runs `shm-gc` on its own, 10 minutes after its previous run ends, from `~<user>/node-retention-shm`, so a hold
 on the user timers does not stop tmpfs collection:
 

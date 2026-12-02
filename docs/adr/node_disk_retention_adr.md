@@ -458,3 +458,32 @@ never candidates, unpreserved or unknown custody kept, no adapter takes nothing,
 re-checks, notices in the manifest, ledger row and metrics, the empty step list, the 3 and 1 day defaults, and
 `WalkTreeProvenance` on real directories) and `tests/test_root_floor.py` (the step-down itself). Live before and after
 numbers: a plan run on frost-fang under the admission ledger, recorded in the agent memory vault.
+
+## Guard and apply as system units (2026-12-02, 0.12.0, owner lira, review 2026-12-16)
+
+**Context.** On 2026-12-02 frost-fang `/` was 97 % full (2.4 GB free, under the 4 GB critical alert) and a CI run was
+refused by the gate with a root-free-space host guard error. The user guard and apply timers had been stopped since
+2026-11-30 (a hold, see "Source custody for CI job dirs"), and they could not have enforced the floor anyway: since 0.8.0
+the process scan fails closed for a user without `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH`
+(`IncompleteProcessScanError` on `/proc/1/cwd`, reproduced with `systemd-run --uid=atelo` without capabilities), and a
+user unit cannot be granted capabilities. Only `shm-gc@` had been moved to a system unit. The same plan and apply
+through a transient system unit with those two capabilities freed 5.4 GiB (root free 4.0 to 7.2 GiB) in one run, with
+the manifest written first.
+
+**Decision.** `node-retention-guard@<user>` and `node-retention-apply@<user>` are system unit templates with the same
+shape as `shm-gc@` (User=%i, the two ambient capabilities, bounding set, `NoNewPrivileges`, `Nice=10`, idle I/O class,
+built release venv, import preflight). The timers keep their intervals (guard 10 minutes after the previous run ends,
+apply every 6 hours). The user units are removed from `deploy/`; `tests/test_deploy_units.py` asserts the capabilities,
+the venv entry point, the preflight and that no user unit remains.
+
+**Alternatives.** Run the user units under `sudo`: rejected, full root for a collector. Relax the fail-closed scan for
+unreadable `/proc` entries: rejected, an unobserved process may hold a job dir open. Keep the user timers and rely on
+`shm-gc@` plus manual cleanup: rejected, it left the root floor unenforced for two days.
+
+**Enable steps.** `sudo install -m 644 ~<user>/node-retention/deploy/node-retention-{guard,apply}@.{service,timer} /etc/systemd/system/`,
+`sudo systemctl daemon-reload`, `sudo systemctl disable --now` the old user timers
+(`systemctl --user`), then `sudo systemctl enable --now node-retention-guard@<user>.timer node-retention-apply@<user>.timer`.
+**Rollback.** Disable the two system timers and `systemctl --user enable --now` the saved user units (held state).
+
+**Verification.** `tests/test_deploy_units.py`; on the node the guard run exits 0, `node_retention_last_run_success`
+is 1 and `node_retention_root_free_bytes` stays at or above the floor over 24 hours of CI bursts.
