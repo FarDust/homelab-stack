@@ -24,6 +24,7 @@ from node_retention.adapters.local import (
 from node_retention.adapters.lsof_scan import LsofCommand, UnverifiedNamespace
 from node_retention.adapters.open_prs import OpenPrsFile
 from node_retention.adapters.textfile import TextfilePublisher
+from node_retention.adapters.tree_provenance import WalkTreeProvenance
 from node_retention.application.applying import Applier
 from node_retention.application.handle_scan import HandleScanner, HandleStatus
 from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
@@ -69,6 +70,7 @@ def _ports(settings: Settings) -> Ports:
         jobs=_job_ledger(settings),
         prs=OpenPrsFile(settings.open_prs_file, settings.open_prs_max_age_hours * 3600, clock),
         custody=GitCustody(),
+        provenance=WalkTreeProvenance(),
     )
 
 
@@ -89,6 +91,11 @@ def _render(plan: Plan) -> None:
     for c in plan.candidates:
         table.add_row(c.category.value, _gib(c.size_bytes), f"{c.age_seconds / 3600:.0f}", c.path, c.reason)
     err.print(table)
+    for notice in plan.owner_notices:
+        err.print(
+            f"[yellow]owner notice: {notice.path} ({_gib(notice.size_bytes)}, owner {notice.owner}, jobs "
+            f"{', '.join(notice.jobs)}): {notice.reason}[/]"
+        )
     for line in plan.protected_image_violations:
         err.print(f"[bold red]image guard failed, image prune refused: {line}[/]")
     err.print(

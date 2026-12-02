@@ -289,3 +289,172 @@ custody; the production wiring; real repositories: clean clone, untracked file, 
 repository, no index write, broken repository, planted clean and process filters, index flags) and
 `tests/test_deploy_units.py` (unit capabilities and command).
 Live before and after numbers are in the agent memory vault.
+
+## Source custody for CI job dirs (2026-12-01, owner lira, review 2026-12-15)
+
+**Context.** On 2026-12-01 frost-fang `/` fell 2.5 to 5 GiB within about 3 hours of each CI burst and recovered only
+through manual cleanup, while the user guard and apply timers stayed stopped (a hold set on 2026-11-30 because root
+retention lacked a source-provenance gate) and `NODE_RETENTION_FLOOR_STEP_DAYS` on the node was `[]`. `~/ci-fallback`
+held 28.5 GiB: `jra` 10.5 GiB and `decision-inbox` 8.4 GiB. `decision-inbox` was not in `ci_job_roots`, so the step-down
+saw it as one directory whose newest write was always recent, and its roughly 71 checkouts of about 1.2 GiB were judged
+by no rule. A manual prune of finished `jra` checkouts with clean Git custody freed 1.7 GiB; 5.3 GiB in 46 ledger-named
+checkouts (`decision-inbox/r020`, `r021`, `rel-417dc61`) had no Git work tree and no lock file next to their
+dependency directories, so nothing proved they could be rebuilt. The step-down of "Root floor on its own device" had no
+custody check at all; only tmpfs trees did ("Tmpfs collection apart from the root hold").
+
+**Decision.**
+
+1. Job roots: the node lists `decision-inbox` in `NODE_RETENTION_CI_JOB_ROOTS` next to `ci-fallback` and `ci-fallback/jra`
+   (the example environment shows it), so each checkout is a job dir judged by its own ledger rows. The root itself stays
+   reserved and is never a candidate.
+2. Custody gate on every `ci-job-ended` candidate, after the existing gate (protected globs, running jobs, open files,
+   mounts, sockets, age and idle windows, open PRs):
+   - `SourceCustody.unpreserved_work` (the 0.10.0 `GitCustody`) keeps the dir when any repository inside holds work kept
+     nowhere else; an unobservable tree is unknown custody and is kept.
+   - `TreeProvenanceProbe.inspect` (`WalkTreeProvenance`, read-only, no git, no link followed) reports whether the dir
+     holds a Git work tree or bare repository, and whether it holds a dependency lock file (`package-lock.json`,
+     `yarn.lock`, `pnpm-lock.yaml`, `uv.lock`, `poetry.lock`, `Cargo.lock`, `pubspec.lock`, `go.sum` and the other names
+     in `LOCKFILES`), a lock file counts only as a non-empty regular file beside its manifest (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `pubspec.yaml` and the others in `MANIFESTS`), a `.git` only as a real directory or gitfile, and both are searched outside dependency, vendor and cache directories (`node_modules`, `.venv`, `site-packages`,
+     `target`, `.gradle` and the others in `DEPENDENCY_DIRS`), because a lock file inside a dependency proves nothing
+     about the job's own source. Unobservable means kept.
+   - A dir with neither is not provably reproducible: it is never pruned, stays in the skipped set, and becomes an
+     `OwnerNotice` (path, size, `who` of its newest ledger row, up to five job ids, reason) in the plan, in the manifest,
+     in the `end` ledger row (`owner_notice_paths`, `owner_notice_bytes`) and in the gauges
+     `node_retention_owner_notice_paths` and `node_retention_owner_notice_bytes`. A notice is a report to the owner, not a
+     deletion proposal.
+   - The planner re-reads the dir after the checks, keeps it when it was written meanwhile and records
+     `activity_baseline_ts`, as for tmpfs trees. Apply repeats both checks just before removal
+     (`skipped-unpreserved-source`, `skipped-unreproducible-source`).
+   - A composition without a provenance adapter answers unknown and takes no dir.
+3. Step days: the defaults stay `[3, 1]` and the node returns to them. Thresholds and owner: lira, review 2026-12-15;
+   the 3-day step runs first, the 1-day step only for the shortfall the 3-day step cannot cover, oldest dir first, and
+   only while `/` is under the 8 GiB floor. An empty list now shows in `floor_unmet_reason` ("the step-down is disabled")
+   so a disabled policy cannot pass as a policy with nothing to take.
+4. CI caches stay pruned by threshold without asking (standing rule); this change adds no cache rule.
+
+**Enable steps (not executed by this change; the guard and apply hold stays until the owner lifts it).**
+
+1. On the node, install the release into the deployed copy (`~/node-retention`), `uv sync --frozen`, and check
+   `uv run node-retention --help` and `uv run python --version` (3.12 or newer).
+2. Edit `~/.config/node-retention.env`: add the node's `decision-inbox` path to `NODE_RETENTION_CI_JOB_ROOTS` and set
+   `NODE_RETENTION_FLOOR_STEP_DAYS='[3,1]'`; keep a copy of the old file.
+3. Dry run: `uv run node-retention plan --json` under the admission ledger; confirm that every `ci-job-ended`
+   candidate holds a repository or lock file, that `owner_notices` names the trees without custody (`r020`, `r021`,
+   `rel-417dc61`, ...), that no candidate is tied to an open PR, and that no `ci-job-ended` candidate is a directory
+   whose ledger rows are all nested below it (0.11.1 keeps those out and reports them).
+4. The owner lifts the hold: `systemctl --user start node-retention-guard.timer node-retention-apply.timer` (the units
+   exist; nothing in this change installs or enables them). The first `apply` writes its manifest before deleting.
+5. Verify over 24 hours: root free stays at or above the floor after CI bursts, `node_retention_last_run_success` is 1,
+   and `node_retention_owner_notice_paths` equals the number of trees reported to their owners.
+
+**Rollback.** `systemctl --user stop node-retention-guard.timer node-retention-apply.timer` (back to the hold),
+restore the saved environment file (`FLOOR_STEP_DAYS='[]'`, old roots) and reinstall 0.10.0. Removed checkouts are
+re-cloned by the next job; their Git work was preserved or their lock file proved a rebuild.
+
+**Alternatives.** Prune the trees without Git or lock files after the age gate: rejected, nothing proves them
+reproducible and their owners may hold the only copy. Treat any lock file anywhere as proof: rejected, vendored lock
+files inside dependencies would pass a tree that has no source of its own. Run `git status` in each checkout: rejected
+for the reasons recorded under "Tmpfs collection apart from the root hold" (repository-chosen filters). Raise the floor
+or the step days: rejected, it hides the unowned trees. A separate owner-notice ledger event per run: rejected, the
+6-hour apply timer and the 10-minute guard would repeat the same rows; the manifest, the `end` row fields and the
+gauges carry the state once per run.
+
+**Consequences.** The 5.3 GiB without custody stays on `/` until its owners push, add a lock file or remove it, and the
+notice names them. The walk reads every checkout it considers (dependency directories are pruned from the lock search,
+but `GitCustody` still walks them), so a plan under the floor takes longer on a loaded disk; candidates are checked only
+after the cheaper gates and the step stops at the shortfall. Embedders that build `Ports` themselves must wire
+`provenance`, as they had to wire `custody` for tmpfs in 0.10.0.
+
+Accepted residual: the proof is per directory, not per byte. A job dir that holds a clean repository or a lock-paired
+project is reproducible as a whole; sibling output or Git-ignored files next to it are not examined, and an unborn
+repository passes custody. The notice list and the 3 and 1 day idle gates bound the exposure, and a stricter rule
+(every top-level entry inside a verified work tree) is a follow-up. The notice gauges report the dirs seen by the last
+step-down, which looks only at ledger-ended dirs it reaches before the shortfall is covered and only while `/` is under
+the floor; a failed run publishes no notice gauges. Apply hashes each candidate again right after the plan did, and
+re-reads the job ledger after the checks (a job that started on the path meanwhile keeps it).
+
+**Amendment 0.11.1 (2026-12-01): custody per checkout.** The independent review of 0.11.0 found that with
+`decision-inbox` missing from `ci_job_roots` the inbox was one child, and one checkout holding a lock file made the whole
+inbox reproducible while checkouts without custody (the `r020`/`r021` class) were never examined. Decision, superseding
+the "follow-up" above for grouping dirs: (a) a child whose ledger rows all name a path two or more levels below it is a
+grouping dir; it is never a candidate and becomes an owner notice telling the owner to list it in `ci_job_roots`;
+(b) when a tree's own top level holds no repository or lock-paired manifest and custody exists only below it, every
+non-dependency top-level directory must bear custody on its own (`TreeProvenance.unproven_entries`), at plan and again at
+apply. Unknown stays kept. Alternatives: reserve `decision-inbox` in code, as `jra` is (rejected: covers one name, not
+the class); require custody for every top-level entry of every job dir (rejected: build output beside a locked project
+is normal, so ordinary checkouts would never be pruned). Residual: a job whose only ledger paths are deep below its dir
+(`job/a/b`) is kept and reported until its root is configured; that is the fail-closed price. Verification: the
+`grouping dirs` tests in `tests/test_ci_job_custody.py` (one custody-bearing checkout beside none, missing root config,
+rows below the dir, an active job, a row naming the dir, apply re-check, and the real walk on a container).
+
+**Amendment 0.11.2 (2026-12-01): one recursive custody rule.** Review 3 of 0.11.1 showed that rule (b) checked only the
+direct sub-dirs of a container, with the old "custody anywhere below" test on each, so a nested container
+(`inbox/batch/{r019 locked, r020 output only}`, a row naming `inbox/batch`), a stray lock pair at the inbox top beside an
+output-only `r020` that a row names, and a loose `r020.tgz` beside a locked checkout each left the inbox a candidate
+with no notice; the real fallback root holds loose `.tgz`, `.apk` and `.log` files beside checkout dirs. Decision,
+superseding rule (b): a dir is a candidate only when every entry beneath it is covered, judged by one recursive rule.
+A directory whose own top holds a Git work tree or bare repository is covered whole (`SourceCustody` checks the work
+tree). A directory whose own top holds a lock pair is covered whole, except a path a ledger row names below it: loose
+files never confer custody to a sibling dir that the ledger names as a job checkout, so that path is judged on its own by
+the same rule. Any other directory is a container, covered only when each entry is; loose files, links and dependency
+dirs at a container top are unproven, which keeps every ancestor of them and reports the paths to the owner. Empty
+dirs hold nothing; chains of containers deeper than 64 levels are unknown and kept. The step-down records the ledger
+paths on the candidate, and apply re-judges with them. Alternatives: count only loose files at the candidate's own top
+(rejected: another special case, still blind one level down); treat every ledger path as a boundary, also below a Git
+work tree (rejected: rows commonly name a sub-dir of a checkout, and Git custody already covers the work tree);
+require custody for every entry even inside a locked project (rejected: a project's own build output and logs sit
+beside its lock file, so ordinary checkouts would never be pruned). Residual: a lock-file project without Git whose
+ledger rows name a sub-dir without a lock file of its own is kept and reported; that is the fail-closed price.
+Verification: the `one recursive rule` tests in `tests/test_ci_job_custody.py` (the three review-3 shapes through the
+real walk and the planner, a fully covered control that stays a candidate, depth, ledger boundaries below a lock file
+and not below Git, links and dependency dirs at a container top, the depth bound, and apply re-judging with the planned
+boundaries), plus the 0.11.1 grouping tests unchanged.
+
+**Amendment 0.11.3 (2026-12-01): an allow-list, no custody inferred upward.** Review 4 of 0.11.2 showed that a stray
+lock pair at the inbox top still covered an output-only sibling `r020` unless a ledger row named that exact existing
+dir: a row naming a vanished sub-dir of `r020` (the shape the 0.11.2 alternatives call common), a row naming a file
+inside it, a row naming `R020`, or no row at all each left the inbox a candidate with no notice, and a 0.11.2 test
+asserted the vanished-path case. Three rounds (0.11.1 grouping, 0.11.2 recursion with ledger anchors) each inferred a
+parent's custody from what lies below it, and each left a sibling that the inference missed. Decision, superseding
+amendments 0.11.1 (b) and 0.11.2: the step-down takes only allow-listed dirs. A dir is a candidate when (1) a ledger
+row names it exactly, after normalization, case-sensitive; (2) it exists, is a real directory, and resolves to the same
+path below the configured root (no link on the way); (3) it is not a configured root, a reserved path or a kept name;
+(4) it holds custody of its own: a Git work tree or bare repository at that path, or a lock file beside its manifest at
+that path's top; and (5) no ledger-named path below it fails (1)-(4). Of nested candidates the outermost is taken.
+Everything else in the child dir of the root is never a candidate: when the child itself is not taken, it is kept and
+reported to its owner in one notice that lists each named path that failed and why. `SourceCustody` still keeps Git
+work kept nowhere else, unobservable custody still keeps the dir without a notice, and apply re-checks the
+candidate's own custody. Alternatives: treat a lock dir with any ledger path below it as a container (review 4 option
+1, rejected: still infers custody from content, so the next unnamed sibling shape reopens it); resolve anchors to their
+deepest existing prefix and judge every sub-dir of a lock dir with an anchor below it (option 2, rejected: two more
+special cases on the same inference). Consequences: a job whose rows name only a sub-dir of its checkout (`job/client`)
+is pruned only when that sub-dir holds its own custody, and the checkout dir is otherwise kept and reported; a dir
+copied into the root that no row names is never pruned by this rule. Residual: a named dir with its own lock pair
+still covers unnamed content inside it (its own build output, or anything copied into it), and a Git work tree covers
+ignored content (`git_custody.py`). Verification: the `allow-list` tests in `tests/test_ci_job_custody.py` (review-4 Q1
+to Q4 and the named-inbox variant, review-3 P2 to P4, review-2 P1 and rows only below the checkouts, an active job,
+nested named dirs, a link and a configured root, and apply re-checking own custody) and the walker tests on real
+directories (custody only at the path itself). The 0.11.2 test that encoded the gap (a missing path is no boundary) is
+deleted with the recursive walker.
+
+**Amendment 0.11.4 (2026-12-01): the job ledger row schema is checked.** Review 5 of 0.11.3 found that a row that parses
+as JSON but has a wrong-typed field was skipped by every reader (`JobDirHistory`, `running_job_paths`, `job_lanes`
+test `isinstance(id, str)`), so a live job whose start row carried an integer `id` held nothing, and plan and apply
+deleted its dir (probe R16b). Decision: the adapter that reads the ledger validates each row against a typed schema
+(`domain/ledger_rows.py`, pydantic, strict, extra fields allowed) and fails closed with `LedgerRowInvalidError`, a
+subclass of `LedgerUnreadableError`, naming the line and the field but not the value. The plan stops; apply re-reads
+the ledger for every entry, so a bad row appended after the plan fails each entry before removal and the run is
+reported as failed. Alternatives: skip bad rows with a warning (rejected: that is the bug); validate inside each reader
+(rejected: three readers, one more is easy to miss); reject rows without `pid` or with a relative `where` (rejected:
+the node's ledger holds such rows today, a missing `pid` already counts as running, and a relative `where` is an agent's
+label, not a path). Residual: a live job that names its dir only through a relative label protects nothing, as before
+(review 5, R16c). Verification: `tests/test_ledger_schema.py` (integer `id` on a live job, each wrong-typed field
+including the value never appearing in the message, a missing `pid` that still protects, free-form fields, mixed
+rows with and without the age tolerance, a complete final row without newline, and R16b through the planner and the
+applier).
+
+**Verification.** `tests/test_ci_job_custody.py` (decision-inbox as a job root, trees without custody reported once and
+never candidates, unpreserved or unknown custody kept, no adapter takes nothing, write during the check, apply
+re-checks, notices in the manifest, ledger row and metrics, the empty step list, the 3 and 1 day defaults, and
+`WalkTreeProvenance` on real directories) and `tests/test_root_floor.py` (the step-down itself). Live before and after
+numbers: a plan run on frost-fang under the admission ledger, recorded in the agent memory vault.

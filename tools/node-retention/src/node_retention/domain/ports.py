@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
-from node_retention.domain.models import StaleFiles, TreeStats
+from node_retention.domain.models import StaleFiles, TreeProvenance, TreeStats
 
 
 class FileSystem(Protocol):
@@ -75,6 +75,17 @@ class SourceCustody(Protocol):
         ...
 
 
+class TreeProvenanceProbe(Protocol):
+    def inspect(self, path: str) -> TreeProvenance:
+        """Whether `path` itself is a real directory with a Git work tree or a lock-paired manifest at its own top.
+
+        Custody below or beside `path` does not count. A missing path, a file or a link has none.
+
+        Raises `SourceCustodyUnknownError` when the tree cannot be walked completely, so the caller keeps it.
+        """
+        ...
+
+
 class Ledger(Protocol):
     def append(self, row: dict[str, object]) -> None: ...
 
@@ -85,7 +96,8 @@ class JobLedger(Protocol):
     def rows(self) -> list[dict[str, object]]:
         """Every row of the node's job ledger.
 
-        Raises `LedgerUnreadableError` when the ledger is missing, unreadable or holds a malformed row, so the
+        Raises `LedgerUnreadableError` when the ledger is missing, unreadable or holds a malformed row (including a
+        row whose `id`, `pid`, `event`, path or text field has the wrong type: `LedgerRowInvalidError`), so the
         caller deletes nothing (fail closed).
         """
         ...

@@ -11,7 +11,7 @@ from node_retention.application.safety import protected_image_violations, runnin
 from node_retention.application.shm_trees import ShmTreePolicy
 from node_retention.config import Settings
 from node_retention.domain.errors import SourceCustodyUnknownError
-from node_retention.domain.models import Candidate, Category, Plan, Skipped
+from node_retention.domain.models import Candidate, Category, OwnerNotice, Plan, Skipped, TreeProvenance
 from node_retention.domain.ports import (
     Clock,
     Docker,
@@ -20,6 +20,7 @@ from node_retention.domain.ports import (
     OpenPullRequests,
     Processes,
     SourceCustody,
+    TreeProvenanceProbe,
 )
 from node_retention.domain.rules import in_use, is_within, matches_any, name_matches_any
 
@@ -44,6 +45,13 @@ class UnobservedCustody:
         raise SourceCustodyUnknownError("no source custody adapter is configured")
 
 
+class UnobservedProvenance:
+    """Default when no provenance adapter is wired: unknown, so the step-down never takes a ci-job dir."""
+
+    def inspect(self, path: str) -> TreeProvenance:
+        raise SourceCustodyUnknownError("no tree provenance adapter is configured")
+
+
 @dataclass(frozen=True)
 class Ports:
     fs: FileSystem
@@ -53,6 +61,7 @@ class Ports:
     jobs: JobLedger
     prs: OpenPullRequests = field(default_factory=UnknownPullRequests)
     custody: SourceCustody = field(default_factory=UnobservedCustody)
+    provenance: TreeProvenanceProbe = field(default_factory=UnobservedProvenance)
 
 
 class Planner:
@@ -69,6 +78,7 @@ class Planner:
         self._docker_root_on_root: bool | None = None
         self.candidates: list[Candidate] = []
         self.skipped: list[Skipped] = []
+        self.owner_notices: list[OwnerNotice] = []
 
     def build_shm(self) -> Plan:
         """Plan only the tmpfs job trees (the `shm-gc` command: gate end hook and the 10-minute guard)."""
@@ -85,7 +95,7 @@ class Planner:
         self._mount_points = p.fs.mount_points()
         # Fails closed: an unreadable ledger raises here, before any candidate exists.
         self._jobs = running_jobs(self._s, p.jobs, p.procs)
-        self.candidates, self.skipped = [], []
+        self.candidates, self.skipped, self.owner_notices = [], [], []
 
     def build(self) -> Plan:
         s, p = self._s, self._p
@@ -103,7 +113,7 @@ class Planner:
         self._docker()
         step_days: float | None = None
         if free + self._root_bytes() < s.floor_bytes:
-            step = FloorStepDown(s, p, self._gate, self._now, self.skipped)
+            step = FloorStepDown(s, p, self._gate, self._now, self.skipped, self.owner_notices)
             chosen, step_days = step.candidates(s.floor_bytes - free - self._root_bytes(), self._is_candidate)
             self.candidates.extend(chosen)
         return self._plan(free=free, budget_used=budget_used, step_days=step_days)
@@ -113,10 +123,16 @@ class Planner:
         reclaimable = self._root_bytes()
         unmet = ""
         if free + reclaimable < s.floor_bytes:
+            base_days = min(s.ci_scratch_days, s.evidence_days)
+            hint = (
+                f"; the step-down is disabled (no floor_step_days entry is below the {base_days:g}-day base gates)"
+                if not [d for d in s.floor_step_days if d < base_days] and (s.ci_job_roots or s.ci_scratch_roots)
+                else ""
+            )
             unmet = (
                 f"candidates free {reclaimable / 1024**3:.2f} GiB on {s.root_mount.as_posix()}, "
                 f"{(s.floor_bytes - free - reclaimable) / 1024**3:.2f} GiB short of the floor after every rule "
-                "and the step-down; what is left is kept (see skipped)"
+                "and the step-down; what is left is kept (see skipped)" + hint
             )
         # A path judged by several rules keeps its last reason; a candidate is not also listed as skipped.
         chosen = {c.path for c in self.candidates}
@@ -134,6 +150,7 @@ class Planner:
             floor_unmet_reason=unmet,
             candidates=self.candidates,
             skipped=skipped,
+            owner_notices=list(self.owner_notices),
             protected_image_violations=self._image_violations,
         )
 

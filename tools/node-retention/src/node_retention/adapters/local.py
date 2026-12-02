@@ -15,9 +15,11 @@ from pathlib import Path
 from node_retention.domain.errors import (
     IncompleteProcessScanError,
     IncompleteTreeError,
+    LedgerRowInvalidError,
     LedgerUnreadableError,
     PartialPruneError,
 )
+from node_retention.domain.ledger_rows import check_row
 from node_retention.domain.models import StaleFiles, TreeStats
 from node_retention.domain.rules import in_use
 
@@ -287,14 +289,16 @@ class JsonlLedger:
         self._cache: list[dict[str, object]] = []
         self.skipped_lines: list[int] = []  # 1-based line numbers of malformed rows skipped by the last read
 
-    def _tolerated(self, line: str) -> bool:
+    def _tolerated(self, line: str, ts: object = None) -> bool:
+        """True for a malformed row whose own `ts` (parsed, or read from the raw line) is older than the tolerance."""
         if self._tolerance_s is None:
             return False
         found = _ROW_TS.search(line)
-        if found is None:
+        raw = ts if isinstance(ts, str) else (found.group(1) if found else None)
+        if raw is None:
             return False
         try:
-            stamp = datetime.strptime(found.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+            stamp = datetime.strptime(raw, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         except ValueError:
             return False
         return time.time() - stamp.timestamp() > self._tolerance_s
@@ -302,8 +306,10 @@ class JsonlLedger:
     def rows(self) -> list[dict[str, object]]:
         """Parse the ledger, re-reading only when its size or mtime changed.
 
-        Fails closed: a missing or unreadable file, or a malformed row, raises `LedgerUnreadableError`. The one
-        exception is a final line without its newline, which is a row another agent is still appending.
+        Fails closed: a missing or unreadable file, or a malformed row, raises `LedgerUnreadableError`. A row that
+        parses but has a field of the wrong type raises `LedgerRowInvalidError` (docs/adr/node_disk_retention_adr.md,
+        amendment 0.11.4). The one exception is a final line without its newline that is not yet valid JSON, which is
+        a row another agent is still appending.
         """
         try:
             st = self._path.stat()
@@ -332,14 +338,23 @@ class JsonlLedger:
                     self.skipped_lines.append(number)
                     continue
                 raise LedgerUnreadableError(f"job ledger {self._path} line {number} is not an object")
+            try:
+                check_row(row, f"job ledger {self._path} line {number}")
+            except LedgerRowInvalidError:
+                if self._tolerated(line, row.get("ts")):
+                    self.skipped_lines.append(number)
+                    continue
+                raise
             rows.append(row)
         if tail.strip():
             try:
                 row = json.loads(tail)
-                if isinstance(row, dict):
-                    rows.append(row)
             except json.JSONDecodeError:
-                pass  # torn final row of a concurrent append; it is complete on the next read
+                row = None  # torn final row of a concurrent append; it is complete on the next read
+            if isinstance(row, dict):
+                # A complete JSON object without its newline is a real row: it is checked like the others.
+                check_row(row, f"job ledger {self._path} line {len(lines)}")
+                rows.append(row)
         self._cache_key, self._cache = key, rows
         return rows
 

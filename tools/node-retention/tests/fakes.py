@@ -7,7 +7,7 @@ from pathlib import Path
 
 from node_retention.config import GIB, Settings
 from node_retention.domain.errors import LedgerUnreadableError
-from node_retention.domain.models import StaleFiles, TreeStats
+from node_retention.domain.models import StaleFiles, TreeProvenance, TreeStats
 
 NOW = 2_000_000_000.0
 DAY = 86400.0
@@ -195,6 +195,22 @@ class FakeCustody:
         if path in self.unknown:
             raise SourceCustodyUnknownError(f"cannot walk {path}")
         return self.work.get(path)
+
+
+class FakeProvenance:
+    """TreeProvenanceProbe port: by default every tree holds a repository; `by_path` overrides, `unknown` fails."""
+
+    def __init__(self, by_path: dict[str, TreeProvenance] | None = None, unknown: set[str] | None = None) -> None:
+        self.by_path = by_path or {}
+        self.unknown = unknown or set()
+        self.default = TreeProvenance(has_repository=True, has_lockfile=False)
+
+    def inspect(self, path: str) -> TreeProvenance:
+        from node_retention.domain.errors import SourceCustodyUnknownError
+
+        if path in self.unknown:
+            raise SourceCustodyUnknownError(f"cannot walk {path}")
+        return self.by_path.get(path, self.default)
 
 
 class FakePublisher:

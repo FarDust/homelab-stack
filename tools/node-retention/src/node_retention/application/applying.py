@@ -46,6 +46,7 @@ class Applier:
             started_at=p.clock.now(),
             root_free_before=p.fs.free_bytes(s.root_mount.as_posix()),
             entries=[ManifestEntry(candidate=c) for c in plan.candidates],
+            owner_notices=list(plan.owner_notices),
         )
         s.state_dir.mkdir(parents=True, exist_ok=True)
         # The manifest exists on disk, with path, size, age and reason, before anything is deleted.
@@ -78,6 +79,8 @@ class Applier:
                 freed_bytes=manifest.freed_bytes,
                 success=not failed,
                 planned_bytes=plan.total_bytes,
+                owner_notice_bytes=sum(n.size_bytes for n in plan.owner_notices),
+                owner_notice_paths=len(plan.owner_notices),
             ),
         )
         return manifest
@@ -174,8 +177,13 @@ class Applier:
         if recent:
             entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "used since the plan was made"
             return
-        if c.category is Category.SHM:
+        if c.category in (Category.SHM, Category.CI_JOB):
             if self._unpreserved(entry, c):
+                return
+            if c.category is Category.CI_JOB and self._unreproducible(entry, c):
+                return
+            # The checks take minutes on a large tree: a job that started on the path meanwhile keeps it.
+            if self._unsafe(entry, c):
                 return
             # The custody check takes time and reads the tree (atimes move); a write during it keeps the tree.
             after = p.fs.stats(c.path)
@@ -202,6 +210,19 @@ class Applier:
             entry.outcome, entry.detail = Outcome.FAILED, "path still exists after removal"
             return
         entry.outcome, entry.freed_bytes = Outcome.DELETED, st.size_bytes
+
+    def _unreproducible(self, entry: ManifestEntry, c: Candidate) -> bool:
+        """Re-check just before removal that a ci-job dir still holds its own Git work or lock file; unknown keeps it."""
+        try:
+            found = self._p.provenance.inspect(c.path)
+        except SourceCustodyUnknownError as exc:
+            entry.outcome, entry.detail = Outcome.SKIPPED_UNPRESERVED_SOURCE, f"source custody unknown: {exc}"
+            return True
+        if found.reproducible:
+            return False
+        entry.outcome = Outcome.SKIPPED_UNREPRODUCIBLE_SOURCE
+        entry.detail = "no Git work tree or lock file of its own at this path"
+        return True
 
     def _unpreserved(self, entry: ManifestEntry, c: Candidate) -> bool:
         """Re-check source custody just before removing a tmpfs tree; unknown custody keeps it."""
@@ -242,5 +263,7 @@ class Applier:
                 "root_free_before": manifest.root_free_before,
                 "root_free_after": manifest.root_free_after,
                 "manifest": str(self.manifest_path(run_id)),
+                "owner_notice_paths": len(manifest.owner_notices),
+                "owner_notice_bytes": sum(n.size_bytes for n in manifest.owner_notices),
             }
         return row

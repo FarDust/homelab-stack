@@ -1,5 +1,76 @@
 # Changelog
 
+## 0.11.4
+
+- Fix (review 5 of 0.11.3): a job ledger row that was valid JSON but had a field of the wrong type (probe R16b: an
+  integer `id` on a live job's start row) was skipped silently by the readers, so the live job did not protect its
+  dir and plan and apply deleted it. `JsonlLedger.rows` now checks each row against `JobLedgerRow`
+  (`domain/ledger_rows.py`): `id` a non-empty string, `pid` a non-negative integer, `event`, `ts`, `who`, `what`,
+  `where`, `where_fs` and `workdir` strings, no explicit nulls, and an `event` on every row with an `id`. A bad row
+  raises `LedgerRowInvalidError` (a `LedgerUnreadableError`) naming the line and field, never the value, so the plan
+  stops and every apply entry fails without deleting. Apply re-reads and re-checks the ledger before each removal.
+  Other fields stay free-form; a missing `pid` stays valid (the job counts as running) and a relative `where` stays
+  valid (agents write labels there). Old bad rows are skipped only under `ledger_malformed_tolerance_hours`, as for
+  unparseable lines.
+- Tests: import order in `tests/test_root_floor.py` (ruff I001).
+
+## 0.11.3
+
+- Fix (review 4 of 0.11.2): a stray lock pair at the inbox top still covered any output-only sibling unless a ledger row
+  named that exact existing dir, so a row naming a vanished sub-dir or a file inside it, a row in another case, or no
+  row at all left the whole inbox a candidate with no owner notice. Three rounds of inferring custody upward had the
+  wrong shape, so the step-down now uses an allow-list. The only `ci-job-ended` candidates are existing dirs that a
+  ledger row names exactly (normalized, case-sensitive, reached through no link, below a configured root and not a
+  configured root itself) and that hold custody of their own: a Git work tree or bare repository at that path, or a
+  lock file beside its manifest at that path's top. A named dir with a named path below it that does not qualify is
+  not a candidate either. Everything else under the child dir (the dir itself when no row names it, siblings, loose
+  files, vanished, file or differently cased paths) is kept and reported in one owner notice that lists the reasons.
+- `WalkTreeProvenance` judges only the path itself: a repository or lock file in a sub-dir is that sub-dir's custody.
+  A missing path, a file or a link has none. The 0.11.1 grouping heuristic, the 0.11.2 recursive walk,
+  `TreeProvenance.unproven_entries` and `Candidate.job_paths` are removed; apply re-checks the candidate's own custody.
+
+## 0.11.2
+
+- Fix (review 3 of 0.11.1): the per-entry custody check reached only the direct sub-dirs of a container, so the same
+  bypass worked one level deeper (`inbox/batch/{r019 locked, r020 output only}`), and a stray lock pair at the
+  container top or a loose `.tgz` beside a locked checkout still made the whole inbox a `ci-job-ended` candidate with
+  no owner notice. `WalkTreeProvenance` now applies one recursive rule to every entry beneath the dir: a directory with
+  a Git work tree or bare repository at its own top is covered whole; one with a lock pair at its top is covered whole
+  except a path a ledger row names below it, which is judged on its own; any other directory is a container, covered
+  only when each entry in it is. Loose files, links and dependency dirs at a container top are unproven, so every
+  ancestor of them is kept and reported to its owner (`TreeProvenance.unproven_entries` now holds paths at any depth).
+  Empty dirs hold nothing and do not block; containers nested deeper than 64 levels are unknown custody and kept.
+- `TreeProvenanceProbe.inspect` takes the ledger paths (`job_paths`); the step-down records them on the candidate
+  (`Candidate.job_paths`) and apply re-judges with the same boundaries.
+
+## 0.11.1
+
+- Fix (review of 0.11.0): a directory that groups job checkouts, such as `decision-inbox` missing from `ci_job_roots`,
+  was judged as one tree, so a single checkout with a lock file made it reproducible and checkouts without custody
+  could become `ci-job-ended` candidates with no owner notice. Two rules now close it, both fail closed:
+  a child whose ledger rows all name paths two or more levels below it is a grouping dir, never a candidate, and is
+  reported as an owner notice; and `WalkTreeProvenance` requires custody for every top-level entry of a tree whose own
+  top level holds no Git work or lock file (`TreeProvenance.unproven_entries`; a tree with a lock file or repository at
+  its top level is still judged as one tree). Apply repeats the second check.
+- The unmet-floor hint interpolates the real base gate instead of "14-day".
+
+## 0.11.0
+
+- Source custody for the root floor step-down: a ledger-ended CI job dir becomes a `ci-job-ended` candidate only when
+  `SourceCustody` finds no Git work kept nowhere else and `TreeProvenanceProbe` finds Git work or a dependency lock
+  file outside dependency directories. Unobservable custody keeps the dir. A dir with neither is never pruned: it is
+  reported as an owner notice (plan, manifest, ledger `end` row fields `owner_notice_paths` and `owner_notice_bytes`, and
+  the gauges `node_retention_owner_notice_paths` and `node_retention_owner_notice_bytes`). Apply re-checks both before
+  removal (`skipped-unpreserved-source`, new `skipped-unreproducible-source`).
+- A lock file counts only as a non-empty regular file beside its manifest outside dependency, vendor and cache
+  directories, and `.git` only as a real directory or gitfile. Apply re-reads the job ledger after the checks. A failed
+  run publishes no notice gauges.
+- Breaking for embedders: `Ports` without a `provenance` adapter now takes no ci-job dir (unknown custody), and
+  `FloorStepDown` takes the owner-notice list. `cli` wires `WalkTreeProvenance`.
+- An empty `floor_step_days` is named in `floor_unmet_reason`, so a disabled step-down shows in the plan instead of
+  looking like a policy with nothing to take. The example environment lists `decision-inbox` as a job root and keeps
+  the 3 and 1 day steps.
+
 ## 0.10.0
 
 - Source custody runs no git command that converts work-tree content, so repository-named clean and process filters
