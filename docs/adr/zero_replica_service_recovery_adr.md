@@ -91,3 +91,17 @@ container uses them.
   forward to another Chainguard digest, or stop the service and restore the volume from the tar (verify its
   sha256 first). A newer MinIO binary may rewrite on-disk metadata as it heals or updates objects, so the tar,
   not the live volume, is the pre-change state.
+
+## Addendum 2026-12-02: Japan trip backend
+
+`apps-japan-trip-backend_backend` stood at 0/1 for four hours. Its last task logged a graceful uvicorn shutdown at
+00:40:08Z (SIGTERM, exit 0, task state Complete); with `restart_policy.condition: on-failure` Swarm does not replace a
+task that exits 0, so the service kept a desired replica and no task. The sender of the SIGTERM was not established
+(Docker events no longer held it). The older Artifact Registry rejections of 2026-11-26 were not the present cause: the
+image is pinned by digest and present on the manager.
+
+Decision: the backend takes the same restart policy as Playwright and the Firefly upload backup (`condition: any`,
+`delay: 5s`, `max_attempts: 10`, `window: 300s`). Recovery on 2026-12-02 04:43Z used `cluster-utils deploy service
+backend --force` with the unchanged spec and digest (source bound to `origin/main`), 1/1 and `/healthz` 200 through the
+public route. Rollback: `docker service rollback apps-japan-trip-backend_backend`, or revert this change and deploy.
+Remaining failure mode: ten rapid exits inside the window still end at 0/1; that needs the crash cause, not a policy.
