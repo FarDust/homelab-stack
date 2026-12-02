@@ -442,7 +442,8 @@ services:
       - AUTOHEAL_COOLDOWN=30
       - AUTOHEAL_MAX_RETRIES=3
     deploy:
-      replicas: 1
+      # Paused, not retired; re-enable only through the checks in docs/adr/paused_services_default_disabled_adr.md
+      replicas: 0
       restart_policy:
         condition: any
       placement:

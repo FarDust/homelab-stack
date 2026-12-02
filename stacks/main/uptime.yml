@@ -55,7 +55,8 @@ services:
       - uptime-kuma-data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock:ro
     deploy:
-      replicas: 1
+      # Paused, not retired; re-enable only through the checks in docs/adr/paused_services_default_disabled_adr.md
+      replicas: 0
       restart_policy:
         condition: on-failure
         delay: ${RESTART_DELAY_STANDARD}

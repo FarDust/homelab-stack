@@ -41,7 +41,8 @@ services:
       - hermes_workspace:/workspace
     deploy:
       mode: replicated
-      replicas: 1
+      # Paused, not retired; re-enable only through the checks in docs/adr/paused_services_default_disabled_adr.md
+      replicas: 0
       placement:
         constraints:
           - node.labels.storage.manager == true
@@ -103,7 +104,8 @@ services:
       - honcho_home:/var/lib/honcho
     deploy:
       mode: replicated
-      replicas: 1
+      # Paused, not retired; re-enable only through the checks in docs/adr/paused_services_default_disabled_adr.md
+      replicas: 0
       placement:
         constraints:
           - node.labels.storage.manager == true
@@ -173,7 +175,8 @@ services:
       - honcho_home:/var/lib/honcho
     deploy:
       mode: replicated
-      replicas: 1
+      # Paused, not retired; re-enable only through the checks in docs/adr/paused_services_default_disabled_adr.md
+      replicas: 0
       placement:
         constraints:
           - node.labels.storage.manager == true
