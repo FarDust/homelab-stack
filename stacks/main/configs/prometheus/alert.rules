@@ -402,3 +402,26 @@ groups:
     annotations:
       summary: "Ingress probe {{ $labels.probe }} is slow"
       description: "{{ $labels.instance }} for service {{ $labels.service }} has blackbox duration above 3 seconds for more than 5 minutes."
+
+# Build-node CPU pressure (frost-fang CPU RCA, 2026-12-03). node_pressure_cpu_waiting_seconds_total is the node-exporter counter of
+# /proc/pressure/cpu "some"; its 1 m rate x 100 is the percentage of time some task waited for a CPU (PSI some avg60 as a percentage).
+# The node is selected by node_uname_info{nodename}, not by scrape address. See docs/adr/build_node_cpu_pressure_alert_adr.md.
+- name: build-node-cpu-pressure
+  rules:
+  - record: node:cpu_psi_some_pct:rate1m
+    expr: |
+      100 * rate(node_pressure_cpu_waiting_seconds_total[1m])
+        * on (instance) group_left (nodename) node_uname_info
+  # Acceptance of the RCA card: over 60 min with three or more lane jobs, the p95 of this series stays at or below 15.
+  - record: node:cpu_psi_some_pct:p95_60m
+    expr: quantile_over_time(0.95, node:cpu_psi_some_pct:rate1m[60m])
+  - alert: BuildNodeCpuPressureHigh
+    expr: node:cpu_psi_some_pct:rate1m{nodename="frost-fang"} > 25
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "CPU pressure on {{ $labels.nodename }}: {{ $value | printf \"%.0f\" }} % of time some task waited for a CPU (PSI some > 25 % for 5 min)"
+      description: "Lane jobs run at their cgroup grants. Compare cpu_usage_ms and cpu_nr_throttled of recent end rows in the CI gate ledger with their cpu_grant_pct, and the services outside the lane scopes, before changing any threshold. Acceptance level: p95 of node:cpu_psi_some_pct:rate1m at or below 15 over 60 min."
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/build_node_cpu_pressure_alert_adr.md"
