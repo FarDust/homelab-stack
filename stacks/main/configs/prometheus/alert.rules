@@ -411,7 +411,7 @@ groups:
   - record: node:cpu_psi_some_pct:rate1m
     expr: |
       100 * rate(node_pressure_cpu_waiting_seconds_total[1m])
-        * on (instance) group_left (nodename) node_uname_info
+        * on (job, instance) group_left (nodename) node_uname_info
   # Acceptance of the RCA card: over 60 min with three or more lane jobs, the p95 of this series stays at or below 15.
   - record: node:cpu_psi_some_pct:p95_60m
     expr: quantile_over_time(0.95, node:cpu_psi_some_pct:rate1m[60m])

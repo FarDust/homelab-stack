@@ -7,7 +7,7 @@ The CI build node (`frost-fang`) ran its lane jobs at about 10 % CPU pressure wi
 ## Decision
 
 - Load group `build-node-cpu-pressure` in `stacks/main/configs/prometheus/alert.rules`:
-  - recording rule `node:cpu_psi_some_pct:rate1m`: 100 x the 1 minute rate of `node_pressure_cpu_waiting_seconds_total`, joined to `node_uname_info` on `instance` so each series carries `nodename` (one series per node);
+  - recording rule `node:cpu_psi_some_pct:rate1m`: 100 x the 1 minute rate of `node_pressure_cpu_waiting_seconds_total`, joined to `node_uname_info` on `job` and `instance` (a second exporter job on the same address cannot make the match ambiguous) so each series carries `nodename` (one series per node);
   - recording rule `node:cpu_psi_some_pct:p95_60m`: the 60 minute p95 used by the acceptance check;
   - alert `BuildNodeCpuPressureHigh`: `nodename="frost-fang"` above 25 % for 5 minutes, `severity: warning`, `tier: maintenance`, with this ADR as `runbook_url`.
 - 25 % for 5 minutes sits 10 points above the 15 % acceptance level, so ordinary bursts of a full lane do not page and sustained pressure does. Adjust the threshold only with a measured window.
@@ -23,11 +23,12 @@ The CI build node (`frost-fang`) ran its lane jobs at about 10 % CPU pressure wi
 ## Consequences
 
 - A busy build node raises one warning per alert group; the recording rules add two series per node.
+- The acceptance condition "three or more lane jobs" is a measurement-time check, not part of the rule: count the end rows of the CI gate ledger in the same 60 minutes and read `node:cpu_psi_some_pct:p95_60m` only when there are at least three. Prometheus has no series for lane jobs, so encoding it would need a new exporter.
 - The p95 rule needs 60 minutes of history after loading before it is meaningful.
 
 ## Verification
 
-- `promtool check rules` and `promtool test rules tests/prometheus/build-node-cpu-pressure-alerts.test.yml` (CI job `check-main-monitoring`).
+- `promtool check rules` and `promtool test rules tests/prometheus/build-node-cpu-pressure-alerts.test.yml` (CI job `check-main-monitoring`, triggered by changes under `stacks/main/configs/prometheus/` and `tests/prometheus/` through the path filters of `validate-compose.yml`). The tests cover the alert, the per-node series, the p95 series and a same-address series from another job.
 - Live: `/api/v1/rules` lists the group, and `node:cpu_psi_some_pct:rate1m` returns one series per node.
 
 ## Rollback
