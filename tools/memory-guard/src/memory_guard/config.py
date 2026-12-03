@@ -9,7 +9,7 @@ from typing import Annotated
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from memory_guard.domain.volumes import parse_roles
+from memory_guard.domain.volumes import UNASSIGNED_ROLE, parse_roles
 
 
 class Settings(BaseSettings):
@@ -53,11 +53,13 @@ class Settings(BaseSettings):
     headroom_host_label: str = Field(default="gabriel-pc", pattern=r"^[A-Za-z0-9_.:-]+$")
     headroom_timeout_s: float = Field(default=30.0, gt=0)
     # Fixed-volume free space textfile (docs/adr/memory_guard_adr.md, addendum 2026-12-02, 0.6.0), written by the same
-    # `publish-headroom` run. Feature flag, off by default. Roles: `E:=work|D:=full-ok`; unlisted volumes get the
-    # default role. The alert rule skips role `full-ok`.
+    # `publish-headroom` run. Feature flag, off by default. Roles: `E:=work|D:=full-ok`. The alert rule skips role
+    # `full-ok`; a configured volume that is not found is published as `memory_guard_volume_configured_missing`.
     volumes_publish_enabled: bool = False
     volume_roles: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict)
-    volume_default_role: str = Field(default="work", pattern=r"^[a-z][a-z0-9-]*$")
+    # Unlisted volumes are published with this role; the default `unassigned` makes a missing mapping visible
+    # in the labels while the alert still covers it.
+    volume_default_role: str = Field(default=UNASSIGNED_ROLE, pattern=r"^[a-z][a-z0-9-]*$")
 
     @field_validator("volume_roles", mode="before")
     @classmethod

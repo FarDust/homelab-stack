@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from memory_guard import cli
-from memory_guard.adapters.volume_probe import PsutilVolumeProbe
+from memory_guard.adapters.volume_probe import PsutilVolumeProbe, caller_disk_usage
 from memory_guard.application.publish_volumes import PublishVolumes
 from memory_guard.config import Settings
 from memory_guard.domain.errors import ProbeError, PublishError
@@ -88,6 +90,9 @@ EXPECTED = (
     'memory_guard_volume_readable{host="host-a",volume="D:",role="full-ok"} 1\n'
     'memory_guard_volume_readable{host="host-a",volume="E:",role="work"} 1\n'
     'memory_guard_volume_readable{host="host-a",volume="X:",role="work"} 0\n'
+    "# HELP memory_guard_volume_configured_missing 1 for a volume that has a configured role but was not found among "
+    "the fixed volumes.\n"
+    "# TYPE memory_guard_volume_configured_missing gauge\n"
     "# HELP memory_guard_volume_sample_timestamp_seconds Unix time when memory-guard sampled the volumes.\n"
     "# TYPE memory_guard_volume_sample_timestamp_seconds gauge\n"
     'memory_guard_volume_sample_timestamp_seconds{host="host-a"} 1796252400.500\n'
@@ -155,6 +160,15 @@ def test_labels_reject_injection() -> None:
         render_volumes_textfile(SCAN, {}, "work", "host-a", float("nan"))
 
 
+def test_unlisted_and_missing_volumes_are_explicit() -> None:
+    scan = VolumeScan((VolumeReading("E:", 1, 2),), ())
+    text = render_volumes_textfile(scan, {"E:": "work", "K:": "work"}, "unassigned", "host-a", T0.timestamp())
+    missing = [ln for ln in text.splitlines() if ln.startswith("memory_guard_volume_configured_missing{")]
+    assert missing == ['memory_guard_volume_configured_missing{host="host-a",volume="K:",role="work"} 1']
+    text = render_volumes_textfile(scan, {}, "unassigned", "host-a", T0.timestamp())
+    assert 'memory_guard_volume_free_bytes{host="host-a",volume="E:",role="unassigned"} 1\n' in text
+
+
 def test_parse_roles() -> None:
     assert parse_roles("e:=work| D:=full-ok |") == {"E:": "work", "D:": "full-ok"}
     assert parse_roles("") == {}
@@ -168,7 +182,7 @@ def test_settings_parse_roles_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path
     monkeypatch.setenv("MEMORY_GUARD_VOLUME_ROLES", "E:=work|D:=full-ok")
     settings = Settings()  # type: ignore[call-arg]
     assert settings.volume_roles == {"E:": "work", "D:": "full-ok"}
-    assert settings.volumes_publish_enabled is True and settings.volume_default_role == "work"
+    assert settings.volumes_publish_enabled is True and settings.volume_default_role == "unassigned"
 
 
 def test_probe_keeps_fixed_volumes_and_lists_unreadable() -> None:
@@ -187,6 +201,24 @@ def test_probe_keeps_fixed_volumes_and_lists_unreadable() -> None:
     scan = PsutilVolumeProbe(lambda: parts, usage).scan()
     assert scan.readings == (VolumeReading("C:", 5, 10),)
     assert [u.volume for u in scan.unreadable] == ["E:"] and "PermissionError" in scan.unreadable[0].reason
+
+
+def test_probe_inconsistent_volume_is_unreadable_not_fatal() -> None:
+    parts = [SimpleNamespace(mountpoint="C:\\", opts="rw,fixed"), SimpleNamespace(mountpoint="Q:\\", opts="rw,fixed")]
+
+    def usage(mount: str):
+        # A quota-limited total below the free value is inconsistent: Q: is reported, C: still published.
+        return SimpleNamespace(free=100, total=10) if mount == "Q:\\" else SimpleNamespace(free=5, total=10)
+
+    scan = PsutilVolumeProbe(lambda: parts, usage).scan()
+    assert scan.readings == (VolumeReading("C:", 5, 10),)
+    assert [u.volume for u in scan.unreadable] == ["Q:"] and "inconsistent" in scan.unreadable[0].reason
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="GetDiskFreeSpaceExW is Windows only")
+def test_caller_disk_usage_reads_a_real_volume() -> None:
+    u = caller_disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+    assert 0 <= u.free <= u.total and u.total > 0
 
 
 def test_probe_listing_failure_is_explicit() -> None:

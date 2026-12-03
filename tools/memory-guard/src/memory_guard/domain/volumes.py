@@ -21,6 +21,9 @@ FREE_METRIC = "memory_guard_volume_free_bytes"
 SIZE_METRIC = "memory_guard_volume_size_bytes"
 READABLE_METRIC = "memory_guard_volume_readable"
 TIMESTAMP_METRIC = "memory_guard_volume_sample_timestamp_seconds"
+MISSING_METRIC = "memory_guard_volume_configured_missing"
+# Role of a volume that has no configured role: explicit, still alerted (only `full-ok` is skipped).
+UNASSIGNED_ROLE = "unassigned"
 VOLUME_PATTERN = re.compile(r"^[A-Z]:$")
 ROLE_PATTERN = re.compile(r"^[a-z][a-z0-9-]*$")
 
@@ -127,6 +130,12 @@ def render_volumes_textfile(
         *sorted(
             [f"{READABLE_METRIC}{labels(r.volume)} 1" for r in readings]
             + [f"{READABLE_METRIC}{labels(u.volume)} 0" for u in unreadable]
+        ),
+        f"# HELP {MISSING_METRIC} 1 for a volume that has a configured role but was not found among the fixed volumes.",
+        f"# TYPE {MISSING_METRIC} gauge",
+        *(
+            f'{MISSING_METRIC}{{host="{host_label}",volume="{v}",role="{roles[v]}"}} 1'
+            for v in sorted(set(roles) - {r.volume for r in readings} - {u.volume for u in unreadable})
         ),
         f"# HELP {TIMESTAMP_METRIC} Unix time when memory-guard sampled the volumes.",
         f"# TYPE {TIMESTAMP_METRIC} gauge",
