@@ -487,3 +487,32 @@ unreadable `/proc` entries: rejected, an unobserved process may hold a job dir o
 
 **Verification.** `tests/test_deploy_units.py`; on the node the guard run exits 0, `node_retention_last_run_success`
 is 1 and `node_retention_root_free_bytes` stays at or above the floor over 24 hours of CI bursts.
+
+## Process references while tasks exit (2026-12-03, 0.12.1)
+
+**Context.** Two build-node apply manifests recorded partial npm cache removal when a linkless process
+observation changed mid-scan, reclaiming 25,980,928 of 187,265,024 planned bytes and 31,465,472 of 161,284,096
+planned bytes, respectively. The previous identity tuple also included the mutable
+scheduler state for kernel threads, so ordinary sleep-to-run transitions could invalidate the same task.
+
+**Decision.** Pin the Linux procfs PID directory and read cwd, exe, all descriptor links and file mappings through
+it. An open procfs directory cannot read a new process that reuses the number. Treat kernel-thread scheduling
+states as one linkless classification. On an absent required reference, re-read the same pinned task once. Skip
+an exited task only when psutil reports `NoSuchProcess` and the process directory is absent. A still-present
+PID, a replaced directory, denied access and invalid process metadata stop pruning. Per-candidate reference
+checks and manifest accounting still run.
+
+**Alternatives.** Rely solely on psutil's `open_files`: it covers regular files, while retention protects all
+descriptor paths, cwd, executable and mappings. Skip an ESRCH or a psutil zombie exception blindly: a live
+replacement or an incomplete namespace would escape inspection. Retry the whole pruning operation: a bounded
+recheck of the affected pinned task keeps every other reference and the original safety gate.
+
+**Consequences.** The existing psutil dependency supplies the process exit distinction. The Linux adapter keeps
+the complete reference surface and exposes incomplete observations as errors. No capability, custody gate or
+disk threshold changes. If root space remains below its floor after all eligible removals, the guard still fails.
+See [Linux procfs](https://docs.kernel.org/filesystems/proc.html) and [psutil process identity](https://psutil.io/faq/#pid-reuse).
+
+**Verification.** `tests/test_process_references.py` exercises real Linux directories and a subprocess that exits
+after its proc directory was opened, with an independent process holding an old file in the same prune candidate.
+It also covers kernel thread state changes, denied observations, PID replacement, closed descriptors and
+non-UTF-8 paths.

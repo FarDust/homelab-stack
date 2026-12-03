@@ -1,4 +1,4 @@
-"""Local filesystem, process table, ledger and clock adapters (Linux)."""
+"""Local filesystem, ledger and clock adapters (Linux)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+from node_retention.adapters.process_references import ProcProcesses as ProcProcesses
 from node_retention.domain.errors import (
     IncompleteProcessScanError,
     IncompleteTreeError,
@@ -185,93 +186,6 @@ class LocalFileSystem:
                 raise exc
 
         shutil.rmtree(path, onexc=tolerate_vanished)
-
-
-class ProcProcesses:
-    @staticmethod
-    def _require_gone(base: str, exc: OSError) -> None:
-        try:
-            os.stat(base)
-        except (FileNotFoundError, ProcessLookupError):
-            return
-        except OSError as check_error:
-            raise IncompleteProcessScanError(f"cannot verify process state: {base}") from check_error
-        raise IncompleteProcessScanError(f"process reference vanished while process remains: {base}") from exc
-
-    @staticmethod
-    def _linkless_identity(base: str) -> tuple[str, int] | None:
-        """Identify a kernel thread or zombie and its start time; unknown state fails closed."""
-        try:
-            stat = Path(base, "stat").read_text(encoding="ascii")
-            end = stat.rfind(")")
-            if end < 0:
-                raise ValueError("missing command terminator")
-            fields = stat[end + 2 :].split()
-            state, flags, start = fields[0], int(fields[6]), int(fields[19])
-            if len(state) != 1 or start < 0:
-                raise ValueError("invalid process identity")
-            return (state, start) if state == "Z" or flags & 0x00200000 else None
-        except (OSError, UnicodeError, ValueError, IndexError) as exc:
-            raise IncompleteProcessScanError(f"cannot verify process state: {base}") from exc
-    def open_paths(self) -> set[str]:
-        paths: set[str] = set()
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
-                continue
-            base = f"/proc/{pid}"
-            linkless_identity: tuple[str, int] | None = None
-            for link in ("cwd", "exe"):
-                try:
-                    paths.add(os.readlink(f"{base}/{link}"))
-                except PermissionError as exc:
-                    raise IncompleteProcessScanError(f"cannot inspect process reference: {base}/{link}") from exc
-                except (FileNotFoundError, ProcessLookupError) as exc:
-                    try:
-                        self._require_gone(base, exc)
-                    except IncompleteProcessScanError as state_error:
-                        if state_error.__cause__ is not exc:
-                            raise
-                        identity = self._linkless_identity(base)
-                        if identity is None or (linkless_identity is not None and identity != linkless_identity):
-                            raise
-                        linkless_identity = identity
-            try:
-                descriptors = os.listdir(f"{base}/fd")
-            except PermissionError as exc:
-                raise IncompleteProcessScanError(f"cannot inspect process descriptors: {base}/fd") from exc
-            except (FileNotFoundError, ProcessLookupError) as exc:
-                self._require_gone(base, exc)
-                continue
-            for fd in descriptors:
-                try:
-                    paths.add(os.readlink(f"{base}/fd/{fd}"))
-                except PermissionError as exc:
-                    raise IncompleteProcessScanError(f"cannot inspect process descriptor: {base}/fd/{fd}") from exc
-                except (FileNotFoundError, ProcessLookupError):
-                    continue
-            paths |= self._mapped_files(f"{base}/maps")
-            if linkless_identity is not None and self._linkless_identity(base) != linkless_identity:
-                raise IncompleteProcessScanError(f"process identity changed during scan: {base}")
-        return {p.removesuffix(" (deleted)") for p in paths if p.startswith("/")}
-
-    @staticmethod
-    def _mapped_files(maps: str) -> set[str]:
-        """Files mapped into memory: interpreters and shared libraries running out of a cache directory."""
-        found: set[str] = set()
-        try:
-            with open(maps, encoding="utf-8", errors="surrogateescape") as handle:
-                for line in handle:
-                    parts = line.split(maxsplit=5)
-                    if len(parts) == 6 and parts[5].startswith("/"):
-                        found.add(parts[5].rstrip("\n"))
-        except PermissionError as exc:
-            raise IncompleteProcessScanError(f"cannot inspect process mappings: {maps}") from exc
-        except (FileNotFoundError, ProcessLookupError) as exc:
-            ProcProcesses._require_gone(str(Path(maps).parent), exc)
-        return found
-
-    def is_alive(self, pid: int) -> bool:
-        return Path(f"/proc/{pid}").exists()
 
 
 class JsonlLedger:
