@@ -470,7 +470,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                time() - max by (host) (memory_guard_volume_sample_timestamp_seconds) > 600
+                (time() - max by (host) (memory_guard_volume_sample_timestamp_seconds)) > bool 600
               instant: true
               interval: ""
               intervalMs: 15000
@@ -486,7 +486,7 @@ groups:
               conditions:
                 - evaluator:
                     params:
-                      - -1
+                      - 0
                     type: gt
                   operator:
                     type: and

@@ -404,3 +404,11 @@ textfile path into the `gabriel-pc-wsl` node-exporter already exists and is scra
 - After deploy: with the flag on, query `memory_guard_volume_free_bytes` in Prometheus. Then confirm the rule with
   `alerting_manage_rules list`, and run a synthetic firing by temporarily raising the threshold in Grafana (not in
   the repository).
+
+### Correction 2026-12-03: stale rule must not rely on an empty result for the healthy case
+
+The first deployment showed `windows_volume_sample_stale` pending with `NoData` while samples were fresh: the instant
+query `time() - max by (host) (...) > 600` filters out the healthy series, returns nothing, and `noDataState: Alerting`
+turned that into a firing state. The expression is now `(...) > bool 600` with threshold `gt 0`: a fresh sample gives
+0 (normal), an old one gives 1 (firing), and a missing series still returns nothing, which is the intended `NoData`
+alert. Verified live by listing the rule state after the deploy.
