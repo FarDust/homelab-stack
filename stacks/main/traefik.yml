@@ -799,7 +799,7 @@ configs:
     name: prometheus_config-${CONFIG_VERSION:-0}
     file: ./configs/prometheus/prometheus.yml
   prometheus_rules:
-    name: prometheus_rules-${CONFIG_VERSION:-0}
+    name: prometheus_rules_v2-${CONFIG_VERSION:-0}
     file: ./configs/prometheus/alert.rules
   prometheus_mtu_blackbox_targets:
     name: prometheus_mtu_blackbox_targets-${CONFIG_VERSION:-0}
