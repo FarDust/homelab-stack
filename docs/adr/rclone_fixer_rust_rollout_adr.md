@@ -64,6 +64,31 @@ the legacy plugin-install-tree bind. Those assets are not a second active contro
 Weakening scope validation, using a hostname workaround, disabling storage-aware
 healthchecks or moving backup workloads were rejected as ways to manufacture success.
 
+### Legacy repair lock portability (2026-12-04)
+
+The rollback script now claims the existing `RCLONE_REPAIR_LOCK_DIR` pathname as
+a private regular file through POSIX shell noclobber on supported local Linux
+filesystems. Keep the historical setting name and pathname so existing legacy
+directories and new regular-file claims exclude each other. A failed claim or
+unsupported filesystem stops before force-disable and stale-state cleanup. The
+owner keeps the claim descriptor open and only releases the matching inode on
+exit or a handled signal. Keep the parent directory under trusted operator
+control. An abrupt kill can leave the existing fail-closed state. Confirm that
+no repair owns the path before clearing it. The deployed Rust controller
+continues to use its own implementation.
+
+Affected uutils `mkdir` on Ubuntu 26.04 can return success to both contenders
+when they reach `mkdir(2)` concurrently. A longer hold in the test cannot
+restore exclusion. A release-specific runner pin would protect only CI and
+would leave the rollback script dependent on the installed executable. The
+focused shell tests inject the observed false success and keep an owner active
+while a second repair attempts entry. They also exercise existing directory,
+file, symlink and FIFO claims, nonlocal storage, TERM cleanup and an inode
+replaced before release.
+
+- [Ubuntu rust-coreutils issue 2171333](https://bugs.launchpad.net/bugs/2171333)
+- [Upstream mkdir correction](https://github.com/uutils/coreutils/commit/bf423f388d543b9180db6b7283d82b301f138913)
+
 ## Rollback and verification
 
 Preserve the previous exact image/config and focused source snapshot privately. Restore
