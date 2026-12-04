@@ -52,6 +52,43 @@ filesystem, `/proc`, Docker CLI, JSONL ledger, textfile publisher), `cli` (compo
 
 Run the tests with `uv run --project tools/node-retention pytest`.
 
+## Read-only handle inspection
+
+`inspect-handles` is separate from retention configuration and deletion. From a
+trusted host execution context, obtain the expected host PID namespace and pass
+that identity to the inspector; reading an identity inside an arbitrary container
+does not establish that it is the intended host namespace.
+
+```bash
+uv run --project tools/node-retention node-retention inspect-handles /absolute/owned/tree \
+  --expected-pid-namespace 'pid:[123]'
+```
+
+The example namespace is a placeholder, not a platform constant. Configuration
+uses `NODE_RETENTION_INSPECTION_EXPECTED_PID_NAMESPACE`, `BUDGET_SECONDS` (default
+30, maximum 300), `MAX_ENTRIES` and `MAX_THREADS` (default 100,000 each, maximum
+1,000,000 each), all under the `NODE_RETENTION_INSPECTION_` prefix.
+
+JSON stdout contains status, reason and namespace evidence. Exit 0 means `clear`
+**within the stated procfs-visible-processes-and-per-root-mountinfo scope**; exit
+1 means `in_use`; exit 2 means `unknown` or invalid invocation. `complete` describes
+coverage, not absence: complete coverage can contain positive references.
+Missing trusted scope, permissions, changed identities/censuses/tables, observed
+uncovered mount-namespace pins and observation limits prevent a scoped negative.
+A positive found before another source fails remains positive.
+
+The command matches inode/device identities, including hardlink FD names and
+file-backed mappings, and observes each visible process-root mount view. It
+does not enter namespaces, grant capabilities, alter mounts or invoke retention.
+It is not an atomic proof of deletability or a census of arbitrary kernel-held
+objects, in-flight transfers or future references. See the
+[scope and implementation decision](../../docs/adr/node_namespace_handle_inspection_adr.md).
+
+Native tests exercise real procfs, descriptors, cwd, mappings and nsfs metadata.
+The two disposable mount-namespace fixtures use util-linux's unprivileged
+user/mount namespaces; a host policy denial is reported as a skip, not a pass.
+Their injected reduced PID census is fixture-only, not host-wide negative evidence.
+
 ## Read-only job reporting
 
 Version 0.4.0 adds a separate `node-retention-report` console command. It reports

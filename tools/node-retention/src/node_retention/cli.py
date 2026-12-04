@@ -5,34 +5,42 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
 from node_retention.adapters.docker_cli import DockerCli
 from node_retention.adapters.git_custody import GitCustody
+from node_retention.adapters.handle_tree import LinuxTargetInventory
 from node_retention.adapters.local import (
     JsonlLedger,
     LocalFileSystem,
     ProcProcesses,
     SystemClock,
 )
-from node_retention.adapters.lsof_scan import LsofCommand, UnverifiedNamespace
+from node_retention.adapters.lsof_scan import LsofCommand
 from node_retention.adapters.open_prs import OpenPrsFile
+from node_retention.adapters.procfs.namespaces import LinuxNamespaces
+from node_retention.adapters.procfs.references import ThreadReferences
 from node_retention.adapters.textfile import TextfilePublisher
 from node_retention.adapters.tree_provenance import WalkTreeProvenance
 from node_retention.application.applying import Applier
 from node_retention.application.handle_scan import HandleScanner, HandleStatus
 from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
+from node_retention.application.namespaces import NamespaceInspector
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.safety import protected_image_violations
 from node_retention.config import Settings
 from node_retention.domain.models import Plan
 from node_retention.domain.ports import JobLedger
+from node_retention.inspection_settings import InspectionSettings
 
 app = typer.Typer(help="Standing disk retention policy for CI/build worker nodes.", no_args_is_help=True)
 err = Console(stderr=True)
@@ -40,10 +48,29 @@ JsonFlag = Annotated[bool, typer.Option("--json", help="Print the machine-readab
 
 
 @app.command("inspect-handles")
-def inspect_handles(path: Path) -> None:
+def inspect_handles(
+    path: Path,
+    expected_pid_namespace: Annotated[str | None, typer.Option(
+        help="PID namespace identity from trusted host context, such as pid:[123]. Missing scope stays UNKNOWN."
+    )] = None,
+) -> None:
     """Report observed handles or unknown; never authorize deletion by itself."""
-    result = HandleScanner(LsofCommand(), UnverifiedNamespace()).inspect(path)
-    sys.stdout.write(json.dumps({"status": result.status.value, "reason": result.reason}) + "\n")
+    try:
+        settings = InspectionSettings(**({"expected_pid_namespace": expected_pid_namespace}
+                                          if expected_pid_namespace is not None else {}))
+    except ValidationError as exc:
+        raise typer.BadParameter("invalid inspection scope or observation bounds") from exc
+    coverage = NamespaceInspector(
+        LinuxTargetInventory(clock=time.monotonic, max_entries=settings.max_entries),
+        LinuxNamespaces(ThreadReferences(clock=time.monotonic), clock=time.monotonic, max_threads=settings.max_threads),
+        clock=time.monotonic, expected_pid_namespace=settings.expected_pid_namespace, budget_seconds=settings.budget_seconds,
+    )
+    result = HandleScanner(LsofCommand(), coverage).inspect(path)
+    observation = None if result.namespace is None else {**result.namespace.model_dump(mode="json"),
+                                                        "complete": result.namespace.complete}
+    sys.stdout.write(json.dumps({"status": result.status.value, "reason": result.reason,
+                                "lsof_references": [asdict(reference) for reference in result.lsof_references],
+                                "namespace_observation": observation}) + "\n")
     if result.status is not HandleStatus.CLEAR:
         raise typer.Exit(code=1 if result.status is HandleStatus.IN_USE else 2)
 
