@@ -41,6 +41,7 @@ set -eu
 # stale marker after a fixer restart at worst causes one extra reconcile attempt.
 : "${RCLONE_RECONCILE_STATE_DIR:=/tmp}"
 : "${RCLONE_REPAIR_COOLDOWN_SECONDS:=300}"
+# Keep the historical variable and path so a legacy directory claim still blocks a repair.
 : "${RCLONE_REPAIR_LOCK_DIR:=${RCLONE_RECONCILE_STATE_DIR}/.rclone-repair.lock}"
 : "${RCLONE_REPAIR_COOLDOWN_FILE:=${RCLONE_RECONCILE_STATE_DIR}/.rclone-repair-cooldown}"
 
@@ -386,6 +387,56 @@ enable_plugin_bounded() {
     docker plugin enable --timeout "$RCLONE_ENABLE_TIMEOUT_SECONDS" "$RCLONE_PLUGIN_NAME" >/dev/null 2>&1
 }
 
+claim_destructive_repair() {
+  LOCK_PARENT="$(dirname -- "$RCLONE_REPAIR_LOCK_DIR")" || return 1
+  case "$(stat -f -c %T -- "$LOCK_PARENT" 2>/dev/null)" in
+    tmpfs|overlayfs|ext2/ext3|ext2/ext4|xfs|btrfs) ;;
+    *)
+      log ERROR "Destructive repair requires a lock path on local storage"
+      return 1
+      ;;
+  esac
+
+  # Exclusive file creation avoids the concurrent mkdir false success in uutils.
+  # See docs/adr/rclone_fixer_rust_rollout_adr.md for the legacy rollback contract.
+  if [ -e "$RCLONE_REPAIR_LOCK_DIR" ] || [ -L "$RCLONE_REPAIR_LOCK_DIR" ] ||
+    ! (umask 077; set -C; : > "$RCLONE_REPAIR_LOCK_DIR") 2>/dev/null; then
+    log WARN "Could not claim the exclusive destructive repair lock"
+    return 1
+  fi
+}
+
+repair_destructively() (
+  claim_destructive_repair || return 1
+  trap 'if ! rm -f -- "$RCLONE_REPAIR_LOCK_DIR"; then
+    log ERROR "Could not release the destructive repair lock"
+    exit 1
+  fi' EXIT
+  trap 'exit 1' HUP INT TERM
+
+  if repair_cooldown_active || ! stale_state_exists; then
+    return 1
+  fi
+  set_repair_cooldown
+
+  log WARN "Proven stale mounts remain; entering guarded destructive repair"
+  docker plugin disable -f "$RCLONE_PLUGIN_NAME" >/dev/null 2>&1 ||
+    log WARN "Force disable returned non-zero (continuing)"
+  clean_state_file || log WARN "State cleanup not fully successful (continuing)"
+
+  if ! enable_plugin_bounded; then
+    log ERROR "Failed to enable plugin after stale cleanup"
+    return 1
+  fi
+  if probe_driver; then
+    log INFO "Repair successful (driver reachable after stale cleanup)"
+    return 0
+  fi
+
+  log ERROR "Repair finished but driver still unreachable"
+  return 1
+)
+
 recover_disabled_plugin() {
   log WARN "Disabled plugin recovery: cleaning state file before bounded enable"
   if ! clean_state_file; then
@@ -433,36 +484,7 @@ repair() {
     log WARN "Destructive repair cooldown active; refusing repeated cleanup"
     return 1
   fi
-  if ! mkdir "$RCLONE_REPAIR_LOCK_DIR" 2>/dev/null; then
-    log WARN "Another destructive repair holds the exclusive lock"
-    return 1
-  fi
-
-  if repair_cooldown_active || ! stale_state_exists; then
-    rmdir "$RCLONE_REPAIR_LOCK_DIR" 2>/dev/null || true
-    return 1
-  fi
-  set_repair_cooldown
-
-  log WARN "Proven stale mounts remain; entering guarded destructive repair"
-  docker plugin disable -f "$RCLONE_PLUGIN_NAME" >/dev/null 2>&1 || \
-    log WARN "Force disable returned non-zero (continuing)"
-  clean_state_file || log WARN "State cleanup not fully successful (continuing)"
-
-  if ! enable_plugin_bounded; then
-    log ERROR "Failed to enable plugin after stale cleanup"
-    rmdir "$RCLONE_REPAIR_LOCK_DIR" 2>/dev/null || true
-    return 1
-  fi
-  if probe_driver; then
-    log INFO "Repair successful (driver reachable after stale cleanup)"
-    rmdir "$RCLONE_REPAIR_LOCK_DIR" 2>/dev/null || true
-    return 0
-  fi
-
-  log ERROR "Repair finished but driver still unreachable"
-  rmdir "$RCLONE_REPAIR_LOCK_DIR" 2>/dev/null || true
-  return 1
+  repair_destructively
 }
 
 ###############################################################################
