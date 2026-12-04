@@ -104,7 +104,6 @@ scrape_configs:
     dns_sd_configs:
       - names:
           - "tasks.docker-health-telegraf"
-          - "tasks.docker-health-telegraf-manager"
         type: "A"
         port: 9273
 

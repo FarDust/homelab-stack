@@ -1,0 +1,23 @@
+[Unit]
+Description=Collect Swarm replica counts for Node Exporter
+Documentation=https://github.com/FarDust/homelab-stack/blob/main/docs/adr/swarm_replica_deficit_monitoring_adr.md
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/swarm-replica-probe/.venv/bin/swarm-replica-probe run
+User=root
+UMask=0022
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+TimeoutStartSec=30
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/node_exporter/textfile_collector
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
