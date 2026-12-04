@@ -1,6 +1,6 @@
 services:
   comfy-gpu:
-    image: us-central1-docker.pkg.dev/landing-fardust/public-docker/comfyui-cuda12.8-cudnn9-runtime:0.0.0-refs-pull-2-merge.20260203-005047
+    image: us-central1-docker.pkg.dev/landing-fardust/public-docker/comfyui-cuda12.8-cudnn9-runtime@sha256:d2a6b920916c210b6031ab6ad0dbbe81817deefc4919300a6003694faff35ea8
     entrypoint:
       - sh
       - -c
@@ -44,6 +44,8 @@ services:
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       - STARTUP_GATE_SLOT_S=660
+      - COMFYMOBILE_PUBLIC_ORIGIN=https://comfy.${LOCAL_DOMAIN?err}
+      - COMFYMOBILE_PUSH_URL=
     networks:
       - traefik
     deploy:
