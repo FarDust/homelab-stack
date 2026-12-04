@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: let the decision inbox API, Japan trip assistant, and Japan trip MCP refill their slots after a clean exit using a bounded restart policy. See docs/adr/zero_replica_service_recovery_adr.md.
 - Add Prometheus group `build-node-cpu-pressure`: recording rules `node:cpu_psi_some_pct:rate1m` (one series per node) and `node:cpu_psi_some_pct:p95_60m`, and alert `BuildNodeCpuPressureHigh` (frost-fang, CPU PSI some above 25 % for 5 min, warning). Loaded through `prometheus_rules` with a config bump. See `docs/adr/build_node_cpu_pressure_alert_adr.md`.
 - Fix: six services that were paused at 0 in the live Swarm while the source said 1 (`kong`, `hermes`, `honcho`, `honcho-deriver`, `service-autoheal`, `kuma`) declare `replicas: 0` explicitly, so a stack deploy no longer reactivates them. A pause, not a retirement; live-only `shepherd` and `dokploy` are untouched. See `docs/adr/paused_services_default_disabled_adr.md`.
 - Fix: `apps-japan-trip-backend_backend` uses `restart_policy.condition: any` (delay 5s, 10 attempts per 300 s) so a clean exit no longer leaves it at 0/1; recovered 2026-12-02 through `cluster-utils deploy service` with the unchanged digest. See `docs/adr/zero_replica_service_recovery_adr.md`.

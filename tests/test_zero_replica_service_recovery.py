@@ -67,3 +67,24 @@ def test_japan_trip_backend_refills_its_slot_after_a_clean_exit() -> None:
     assert backend["image"] == "${JT_BACKEND_IMAGE?err}"  # the digest-pinned reference comes from the env contract, never a literal tag
     constraints = backend["deploy"]["placement"]["constraints"]
     assert not any("node.hostname" in c for c in constraints)
+
+def test_interactive_app_daemons_refill_slots_after_clean_exit() -> None:
+    for stack, name, image in (
+        ("stacks/apps/decision-inbox.yml", "api", "${DECISION_INBOX_IMAGE?err}"),
+        ("stacks/apps/japan-trip-assistant.yml", "assistant", "${JT_ASSISTANT_IMAGE?err}"),
+        ("stacks/apps/japan-trip-mcp.yml", "mcp", "${JT_MCP_IMAGE?err}"),
+    ):
+        service = _service(stack, name)
+        deploy = service["deploy"]
+        assert service["image"] == image
+        assert deploy["replicas"] == 1
+        assert deploy["placement"]["constraints"] == [
+            "node.labels.load.tier == light",
+            "node.labels.node.ephemeral != true",
+        ]
+        assert deploy["restart_policy"] == {
+            "condition": "any",
+            "delay": "5s",
+            "max_attempts": 10,
+            "window": "300s",
+        }
