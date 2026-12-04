@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Swarm replica counts every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

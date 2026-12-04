@@ -176,6 +176,63 @@ groups:
       summary: "Container unhealthy on {{ $labels.engine_host }}"
       description: "Container {{ $labels.container_name }} (service {{ $labels.com_docker_swarm_service_name }}) has failing healthchecks for more than 10 minutes (streak={{ $value }})."
 
+  - record: swarm_replica:snapshot_fresh
+    expr: |
+      (
+        (time() - swarm_replica_snapshot_timestamp_seconds{job="node-exporter"} >= 0)
+        and
+        (time() - swarm_replica_snapshot_timestamp_seconds{job="node-exporter"} < 180)
+      )
+
+  - alert: SwarmReplicatedServiceUnderDesired
+    expr: |
+      (
+        swarm_replica_tasks_running{job="node-exporter"}
+        < on (job, instance, service_id, service_name)
+        (swarm_replica_tasks_desired{job="node-exporter"} > 0)
+      ) and on (job, instance) swarm_replica:snapshot_fresh
+        and on () (count(swarm_replica:snapshot_fresh) == 1)
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Swarm service {{ $labels.service_name }} is under its desired replica count"
+      description: "The manager confirms {{ $value }} running slots on Ready nodes for {{ $labels.service_name }}, below its desired count for more than 5 minutes. Inspect the service tasks and node state."
+
+  - alert: SwarmReplicaCountIncomplete
+    expr: |
+      (
+        (
+          (swarm_replica_tasks_desired{job="node-exporter"} > 0)
+          unless on (job, instance, service_id, service_name)
+          swarm_replica_tasks_running{job="node-exporter"}
+        ) or (
+          swarm_replica_tasks_running{job="node-exporter"}
+          unless on (job, instance, service_id, service_name)
+          swarm_replica_tasks_desired{job="node-exporter"}
+        )
+      ) and on (job, instance) swarm_replica:snapshot_fresh
+        and on () (count(swarm_replica:snapshot_fresh) == 1)
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Swarm replica state is unknown for {{ $labels.service_name }}"
+      description: "A fresh manager snapshot contains only one of the desired and running counts. Check task and node state."
+
+  - alert: SwarmReplicaMetricsUnavailable
+    expr: |
+      absent(swarm_replica:snapshot_fresh) or (count(swarm_replica:snapshot_fresh) > 1)
+    for: 2m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Swarm replica metrics unavailable"
+      description: "Expected one manager snapshot less than three minutes old. Check the manager probe and Node Exporter."
+
 - name: host-resources
   rules:
   - alert: HostLowSwapAvailable

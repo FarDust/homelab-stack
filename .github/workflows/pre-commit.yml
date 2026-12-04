@@ -81,6 +81,9 @@ jobs:
       - name: Test the node retention tool
         run: uv run --python 3.13 --project tools/node-retention pytest -q tools/node-retention/tests
 
+      - name: Test Swarm replica snapshot collection
+        run: uv run --frozen --python 3.13 --project tools/swarm-replica-probe pytest -q tools/swarm-replica-probe/tests
+
       - name: Test the open PR feed
         run: uv run --python 3.13 --project tools/open-prs-feed pytest -q tools/open-prs-feed/tests
 
