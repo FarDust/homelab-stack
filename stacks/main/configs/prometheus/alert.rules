@@ -176,6 +176,51 @@ groups:
       summary: "Container unhealthy on {{ $labels.engine_host }}"
       description: "Container {{ $labels.container_name }} (service {{ $labels.com_docker_swarm_service_name }}) has failing healthchecks for more than 10 minutes (streak={{ $value }})."
 
+  - alert: SwarmReplicatedServiceUnderDesired
+    expr: |
+      docker_swarm_tasks_running{job="docker-health", service_mode="replicated"}
+      < on (job, instance, service_id, service_name, service_mode)
+      (docker_swarm_tasks_desired{job="docker-health", service_mode="replicated"} > 0)
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Swarm service {{ $labels.service_name }} is under its desired replica count"
+      description: "The manager reports {{ $value }} running tasks for {{ $labels.service_name }}, below its desired count for more than 5 minutes. Inspect the service task history and health checks."
+
+  - alert: SwarmReplicaCountIncomplete
+    expr: |
+      (
+        (docker_swarm_tasks_desired{job="docker-health", service_mode="replicated"} > 0)
+        unless on (job, instance, service_id, service_name, service_mode)
+        docker_swarm_tasks_running{job="docker-health", service_mode="replicated"}
+      ) or (
+        (
+          docker_swarm_tasks_running{job="docker-health", service_mode="replicated"}
+          unless on (job, instance, service_id, service_name, service_mode)
+          docker_swarm_tasks_desired{job="docker-health", service_mode="replicated"}
+        ) and on (job, instance)
+        count by (job, instance) (docker_swarm_tasks_desired{job="docker-health", service_mode="replicated"})
+      )
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Swarm replica state is unknown for {{ $labels.service_name }}"
+      description: "The manager reported only one of the desired and running counts. Check the manager metrics collector."
+
+  - alert: SwarmReplicaMetricsUnavailable
+    expr: absent_over_time(docker_swarm_tasks_desired{job="docker-health", service_mode="replicated"}[5m])
+    for: 2m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Swarm replica metrics unavailable"
+      description: "No replicated service desired counts were scraped for at least 5 minutes. Check the leader collector and its Swarm API access."
+
 - name: host-resources
   rules:
   - alert: HostLowSwapAvailable

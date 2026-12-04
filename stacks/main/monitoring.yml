@@ -150,7 +150,7 @@ services:
       labels:
         - "traefik.enable=false"
         - "traefik.swarm.network=traefik"
-  docker-health-telegraf:
+  docker-health-telegraf: &docker-health-telegraf
     image: telegraf:1.37.3
     user: "0:0"
     entrypoint:
@@ -165,7 +165,7 @@ services:
     configs:
       - source: telegraf_docker_health_config
         target: /etc/telegraf/telegraf.conf
-    deploy:
+    deploy: &docker-health-telegraf-deploy
       mode: global
       restart_policy:
         condition: any
@@ -175,9 +175,23 @@ services:
       placement:
         constraints:
           - node.platform.os == linux
+          - node.labels.swarm.leader != true
       labels:
         - "traefik.enable=false"
         - "traefik.swarm.network=traefik"
+  docker-health-telegraf-manager:
+    <<: *docker-health-telegraf
+    environment:
+      TELEGRAF_GATHER_SWARM_SERVICES: "true"
+    deploy:
+      <<: *docker-health-telegraf-deploy
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.platform.os == linux
+          - node.role == manager
+          - node.labels.swarm.leader == true
   postgres-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.18.0
     networks:
@@ -282,7 +296,7 @@ configs:
     name: blackbox_config-${CONFIG_VERSION:-0}
     file: ./configs/blackbox/blackbox.yml
   telegraf_docker_health_config:
-    name: telegraf_docker_health_config-${CONFIG_VERSION:-0}
+    name: telegraf_docker_health_config-v2-${CONFIG_VERSION:-0}
     file: ./configs/telegraf/docker-health.conf
   postgres_exporter_queries:
     name: postgres_exporter_queries-${CONFIG_VERSION:-0}
