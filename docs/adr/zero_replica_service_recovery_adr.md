@@ -105,3 +105,22 @@ Decision: the backend takes the same restart policy as Playwright and the Firefl
 backend --force` with the unchanged spec and digest (source bound to `origin/main`), 1/1 and `/healthz` 200 through the
 public route. Rollback: `docker service rollback apps-japan-trip-backend_backend`, or revert this change and deploy.
 Remaining failure mode: ten rapid exits inside the window still end at 0/1; that needs the crash cause, not a policy.
+
+## Addendum 2026-12-04: interactive application services
+
+The decision inbox API and the Japan trip assistant and MCP services remained at 0/1 after three consecutive
+Docker health-check timeouts led to graceful exit zero. No task was pending. Each exact image was present at
+the eligible node. Node CPU stalls coincided with the probe timeouts, and the initiating workload behind all the
+pressure was not established. The recovery operation restarted only the three affected service slots using their
+existing image and reviewed source. Changing the restart policy complements investigation of host saturation.
+
+These three continuously running services use the same bounded restart policy as the Japan trip backend.
+The image, resources, health check, placement, secrets, and update order stay as configured. The retry window
+contains repeated failures while permitting recovery after a clean exit. The contract test checks the bounded
+policy and the existing image and placement contracts.
+
+For a live apply, render each stack with its approved environment, match the exact deployed digest, and deploy
+only the affected service through cluster-utils. Verify the current task's health history after rollout, plus the
+service's public health or protocol discovery endpoint. Revert the policy and redeploy with the same digest to
+roll back. If a service is still on the previous policy during incident recovery, use the exact reviewed source
+and a service-scoped force operation only while the target has no healthy replica.
