@@ -387,28 +387,20 @@ enable_plugin_bounded() {
     docker plugin enable --timeout "$RCLONE_ENABLE_TIMEOUT_SECONDS" "$RCLONE_PLUGIN_NAME" >/dev/null 2>&1
 }
 
-claim_destructive_repair() {
-  LOCK_PARENT="$(dirname -- "$RCLONE_REPAIR_LOCK_DIR")" || return 1
-  case "$(stat -f -c %T -- "$LOCK_PARENT" 2>/dev/null)" in
-    tmpfs|overlayfs|ext2/ext3|ext2/ext4|xfs|btrfs) ;;
-    *)
-      log ERROR "Destructive repair requires a lock path on local storage"
-      return 1
-      ;;
-  esac
-
-  # Exclusive file creation avoids the concurrent mkdir false success in uutils.
-  # See docs/adr/rclone_fixer_rust_rollout_adr.md for the legacy rollback contract.
-  if [ -e "$RCLONE_REPAIR_LOCK_DIR" ] || [ -L "$RCLONE_REPAIR_LOCK_DIR" ] ||
-    ! (umask 077; set -C; : > "$RCLONE_REPAIR_LOCK_DIR") 2>/dev/null; then
-    log WARN "Could not claim the exclusive destructive repair lock"
+repair_destructive_with_claim() (
+  umask "$CLAIM_UMASK"
+  set +C
+  if [ -L "$RCLONE_REPAIR_LOCK_DIR" ] || [ ! -f /proc/self/fd/9 ] ||
+    [ ! "$RCLONE_REPAIR_LOCK_DIR" -ef /proc/self/fd/9 ]; then
+    log ERROR "Destructive repair claim no longer matches the opened file"
     return 1
   fi
-}
-
-repair_destructively() (
-  claim_destructive_repair || return 1
-  trap 'if ! rm -f -- "$RCLONE_REPAIR_LOCK_DIR"; then
+  trap 'if [ -L "$RCLONE_REPAIR_LOCK_DIR" ] ||
+    [ ! "$RCLONE_REPAIR_LOCK_DIR" -ef /proc/self/fd/9 ]; then
+    log ERROR "Destructive repair claim changed before release"
+    exit 1
+  fi
+  if ! rm -f -- "$RCLONE_REPAIR_LOCK_DIR"; then
     log ERROR "Could not release the destructive repair lock"
     exit 1
   fi' EXIT
@@ -435,6 +427,30 @@ repair_destructively() (
 
   log ERROR "Repair finished but driver still unreachable"
   return 1
+)
+
+repair_destructively() (
+  LOCK_PARENT="$(dirname -- "$RCLONE_REPAIR_LOCK_DIR")" || return 1
+  case "$(stat -f -c %T -- "$LOCK_PARENT" 2>/dev/null)" in
+    tmpfs|overlayfs|ext2/ext3|ext2/ext4|xfs|btrfs) ;;
+    *)
+      log ERROR "Destructive repair requires a lock path on local storage"
+      return 1
+      ;;
+  esac
+
+  if [ -e "$RCLONE_REPAIR_LOCK_DIR" ] || [ -L "$RCLONE_REPAIR_LOCK_DIR" ]; then
+    log WARN "Could not claim the exclusive destructive repair lock"
+    return 1
+  fi
+
+  # Keep the noclobber descriptor open so cleanup can verify the owner's inode.
+  # See docs/adr/rclone_fixer_rust_rollout_adr.md for the legacy rollback contract.
+  CLAIM_UMASK="$(umask)" || return 1
+  umask 077
+  set -C
+  exec 9> "$RCLONE_REPAIR_LOCK_DIR" || return 1
+  repair_destructive_with_claim
 )
 
 recover_disabled_plugin() {

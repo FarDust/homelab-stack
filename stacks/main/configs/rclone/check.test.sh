@@ -519,6 +519,20 @@ test_destructive_repair_releases_claim_on_term() {
   require_file_absent "$RCLONE_REPAIR_LOCK_DIR" 'TERM left the owner claim behind'
 }
 
+test_destructive_repair_keeps_replacement_claim() {
+  write_state_fixture
+  OLD_CLAIM="$TEST_ROOT/old-repair-claim"
+  clean_state_file() {
+    mv "$RCLONE_REPAIR_LOCK_DIR" "$OLD_CLAIM"
+    printf '%s\n' newer-owner > "$RCLONE_REPAIR_LOCK_DIR"
+  }
+  probe_driver() { return 1; }
+  repair || true
+  REPLACEMENT="$(cat "$RCLONE_REPAIR_LOCK_DIR" 2>/dev/null || true)"
+  rm -f "$RCLONE_REPAIR_LOCK_DIR" "$OLD_CLAIM"
+  require_eq "$REPLACEMENT" newer-owner 'exiting repair removed the replacement claim'
+}
+
 test_destructive_repair_honors_cooldown() {
   write_state_fixture
   EVENT_LOG="$TEST_ROOT/repair-cooldown.events"
@@ -695,7 +709,7 @@ test_tick_checks_mounted_state_volumes_after_green_global_probe() {
   fi
 }
 
-printf '1..32\n'
+printf '1..33\n'
 run_test 'production functions are sourced in test mode' test_real_functions_are_sourced
 run_test 'create_volume_from_spec uses safe argv for options and labels' test_create_volume_uses_safe_argv
 run_test 'create_volume_from_spec blocks option-value injection' test_create_volume_rejects_option_injection
@@ -720,6 +734,7 @@ run_test 'destructive repair requires an exclusive lock' test_destructive_repair
 run_test 'destructive repair preserves legacy and foreign claims' test_destructive_repair_preserves_existing_claims
 run_test 'destructive repair requires local claim storage' test_destructive_repair_refuses_nonlocal_claim_storage
 run_test 'destructive repair releases the owner claim on TERM' test_destructive_repair_releases_claim_on_term
+run_test 'destructive repair leaves a replacement claim intact' test_destructive_repair_keeps_replacement_claim
 run_test 'destructive repair honors cooldown' test_destructive_repair_honors_cooldown
 run_test 'plugin probe bounds a hung docker volume create' test_probe_driver_bounds_hung_create
 run_test 'healthy rclone label-only drift is non-destructive' test_healthy_rclone_label_drift_is_non_destructive
