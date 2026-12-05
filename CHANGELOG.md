@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Scope Android signing key custody to create and read in OpenBao. See docs/adr/openbao_android_signing_custody_adr.md.
 - Add Swarm replica alerts for sustained deficits, incomplete replica counts, and unavailable telemetry. Roll out the new Prometheus rules under their own config revision. See `docs/adr/swarm_replica_deficit_monitoring_adr.md`.
 - Fix: let the decision inbox API, Japan trip assistant, and Japan trip MCP refill their slots after a clean exit using a bounded restart policy. See docs/adr/zero_replica_service_recovery_adr.md.
 - Add Prometheus group `build-node-cpu-pressure`: recording rules `node:cpu_psi_some_pct:rate1m` (one series per node) and `node:cpu_psi_some_pct:p95_60m`, and alert `BuildNodeCpuPressureHigh` (frost-fang, CPU PSI some above 25 % for 5 min, warning). Loaded through `prometheus_rules` with a config bump. See `docs/adr/build_node_cpu_pressure_alert_adr.md`.
