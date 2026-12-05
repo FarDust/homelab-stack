@@ -104,3 +104,21 @@ findings are recorded in the operator's private rollout receipt, which is kept o
 public repository as decided in docs/adr/private_indicator_guard_adr.md.
 Private raw evidence and infrastructure identifiers remain in the operator's untracked
 canonical report, rather than being copied into this public record.
+
+## Direct VFS metrics retirement
+
+The volume plugin runs with rclone RC disabled. The legacy overlay proxy
+forwarded the Prometheus scrape to an absent RC listener. Repeated HTTP 502s
+measured the unavailable endpoint independently of mount state. The monitored
+rollout uses the recovery controller's node-exporter textfile metrics for
+plugin health and cache availability. Preserve node eligibility and sample
+age checks. A missing or stale textfile leaves health unknown.
+
+Remove the obsolete scrape and proxy together from source. For rollout,
+deploy the new immutable Prometheus Swarm config through the canonical
+service deployment. Verify that the old target is absent and that eligible
+nodes still publish fresh textfiles, then retire the exact orphan proxy.
+Use the service-specific deployment and retirement operations.
+To roll back, restore both source definitions, recreate the proxy, and redeploy
+Prometheus with the previous versioned config. The former scrape still needs
+an independently configured RC listener to return useful metrics.

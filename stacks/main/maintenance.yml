@@ -182,31 +182,6 @@ services:
           # The rollout never covered the ephemeral node (image not cached, plugin installed disabled);
           # a task there fails and rolls back every update: docs/adr/rclone_fixer_cache_scan_budget_adr.md
           - node.labels.node.ephemeral != true
-  rclone-metrics-proxy:
-    image: caddy:2
-    networks:
-      - prometheus
-    entrypoint: /bin/sh
-    command:
-      - -c
-      - |
-        GWIP=$$(ip route | awk '/default/{print $$3}')
-        cat > /etc/caddy/Caddyfile <<CADDYEOF
-        :5572 {
-          handle /metrics {
-            reverse_proxy $${GWIP}:5572
-          }
-          respond 403
-        }
-        CADDYEOF
-        exec caddy run --config /etc/caddy/Caddyfile
-    deploy:
-      mode: global
-      restart_policy:
-        condition: on-failure
-      placement:
-        constraints:
-          - node.platform.os == linux
   postgres-backup:
     image: kartoza/pg-backup:17-3.5
     entrypoint: ["/bin/bash", "/maintenance/postgres-backup.sh"]
