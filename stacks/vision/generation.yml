@@ -1,6 +1,6 @@
 services:
   comfy-gpu:
-    image: us-central1-docker.pkg.dev/landing-fardust/public-docker/comfyui-cuda12.8-cudnn9-runtime@sha256:0b65bf407514a1677b66cb6e029bd6f3617b7ebc1b910a972dac451d261214b1
+    image: us-central1-docker.pkg.dev/landing-fardust/public-docker/comfyui-cuda12.8-cudnn9-runtime@sha256:f125d597c7b21bdcc10180a141ded80b03b0d25f842b2255a2aa087f1cd794eb
     entrypoint:
       - sh
       - -c
