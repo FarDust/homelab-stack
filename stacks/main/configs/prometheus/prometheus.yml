@@ -200,14 +200,6 @@ scrape_configs:
   #       regex: controllers
   #       action: keep
 
-  - job_name: "rclone-vfs"
-    scrape_interval: 30s
-    dns_sd_configs:
-      - names:
-          - "tasks.rclone-metrics-proxy"
-        type: "A"
-        port: 5572
-
   - job_name: "mtu-network-exporter"
     scrape_interval: 30s
     dns_sd_configs:

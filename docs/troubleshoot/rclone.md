@@ -5,6 +5,10 @@ This guide explains how to recover the rclone Docker plugin when it fails to sta
 ---
 
 
+## Monitoring
+
+Use [the recovery controller's textfile metrics](../adr/rclone_fixer_rust_rollout_adr.md#direct-vfs-metrics-retirement) for plugin and cache health. Check sample age and node eligibility before interpreting missing data.
+
 ## Problem
 
 **After a hard reboot or power loss, the rclone Docker plugin may refuse to start.**
