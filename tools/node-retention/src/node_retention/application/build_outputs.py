@@ -8,13 +8,22 @@ anything is removed.
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Callable
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from node_retention.application.safety import unsafe_reason
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError
-from node_retention.domain.models import Candidate, Category, ManifestEntry, Outcome, OutputPartition, Skipped
+from node_retention.domain.models import (
+    Candidate,
+    Category,
+    ManifestEntry,
+    Outcome,
+    OutputPartition,
+    ProjectScan,
+    Skipped,
+)
 from node_retention.domain.rules import OUTPUT_NAMES, PROJECT_FILES, is_within, matches_any
 
 if TYPE_CHECKING:
@@ -26,10 +35,10 @@ HOUR = 3600.0
 class UnobservedBuildOutputs:
     """Default when no adapter is wired: no project is found, so nothing is a candidate."""
 
-    def projects(self, root: str, depth: int, skip_names: list[str]) -> list[str]:
-        return []
+    def projects(self, root: str, depth: int, skip_names: list[str]) -> ProjectScan:
+        return ProjectScan(projects=[], unlisted=[])
 
-    def partition(self, path: str) -> OutputPartition:
+    def partition(self, path: str, protected_globs: list[str]) -> OutputPartition:
         raise IncompleteTreeError("no build output adapter is configured")
 
 
@@ -58,9 +67,9 @@ def _has_repository(ports: Ports, project: str, root: str) -> bool:
     return any(ports.fs.exists(f"{d}/.git") for d in (*_folders(project, root), root))
 
 
-def _split(ports: Ports, project: str) -> OutputPartition:
+def _split(ports: Ports, project: str, protected: list[str]) -> OutputPartition:
     paths = (f"{project}/{name}" for name in OUTPUT_NAMES)
-    parts = [ports.outputs.partition(p) for p in paths if ports.fs.exists(p) and ports.fs.is_dir(p)]
+    parts = [ports.outputs.partition(p, protected) for p in paths if ports.fs.exists(p) and ports.fs.is_dir(p)]
     return OutputPartition(
         removals=[r for part in parts for r in part.removals],
         kept=[k for part in parts for k in part.kept],
@@ -96,11 +105,13 @@ class BuildOutputPolicy:
         found: dict[str, Candidate] = {}
         for root in search_roots(s):
             try:
-                projects = self._p.outputs.projects(root, s.build_output_depth, s.ci_job_keep_names)
+                scan = self._p.outputs.projects(root, s.build_output_depth, s.ci_job_keep_names)
             except IncompleteTreeError as exc:
                 self._keep(root, str(exc))
                 continue
-            for project in projects:
+            for folder in scan.unlisted:
+                self._keep(folder, "folder cannot be listed")
+            for project in scan.projects:
                 if project == root or project in found or any(is_within(project, c) for c in chosen):
                     continue
                 try:
@@ -134,7 +145,7 @@ class BuildOutputPolicy:
         elif _held(project, root, self._held):
             self._keep(project, "open by a process or mounted into a container")
         else:
-            split = _split(p, project)
+            split = _split(p, project, s.protected_globs)
             if split.has_repository:
                 self._keep(project, "holds a Git repository", split.removable_bytes)
             elif split.removable_bytes < s.build_output_min_mib * 1024**2:
@@ -158,10 +169,24 @@ class BuildOutputPolicy:
         return None
 
 
-def prune_build_output(settings: Settings, ports: Ports, entry: ManifestEntry) -> None:
+def _used(ports: Ports, entry: ManifestEntry) -> bool:
+    """True, recording why, when the project was written or read since the plan or holds a socket."""
+    c = entry.candidate
+    stats = ports.fs.stats(c.path)
+    written = c.activity_baseline_ts is None or stats.newest_mtime > c.activity_baseline_ts
+    if written or ports.clock.now() - stats.newest_ts < c.min_idle_seconds:
+        entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "used since the plan was made"
+    elif stats.has_socket:
+        entry.outcome, entry.detail = Outcome.SKIPPED_UNSAFE, "holds a Unix socket"
+    else:
+        return False
+    return True
+
+
+def prune_build_output(settings: Settings, ports: Ports, entry: ManifestEntry, unsafe: Callable[[], bool]) -> None:
     """Re-check the project, then remove only what the manifest lists and a fresh split still calls removable.
 
-    The caller checks path safety and the job ledger just before.
+    `unsafe` re-reads path safety and the job ledger, and records why when the project must stay.
     """
     c, p = entry.candidate, ports
     root = next((r for r in search_roots(settings) if c.path != r and is_within(c.path, r)), None)
@@ -174,14 +199,11 @@ def prune_build_output(settings: Settings, ports: Ports, entry: ManifestEntry) -
             "lock file gone or a Git work tree appeared",
         )
         return
-    stats = p.fs.stats(c.path)
-    written = c.activity_baseline_ts is None or stats.newest_mtime > c.activity_baseline_ts
-    if written or p.clock.now() - stats.newest_ts < c.min_idle_seconds:
-        entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "used since the plan was made"
+    if _used(p, entry):
         return
-    split = _split(p, c.path)
-    if split.has_repository or stats.has_socket:
-        entry.outcome, entry.detail = Outcome.SKIPPED_UNSAFE, "holds a Git repository or a Unix socket"
+    split = _split(p, c.path, settings.protected_globs)
+    if split.has_repository:
+        entry.outcome, entry.detail = Outcome.SKIPPED_UNSAFE, "holds a Git repository"
         return
     if _held(c.path, root, p.procs.open_paths()):
         entry.outcome = Outcome.SKIPPED_OPEN
@@ -189,9 +211,18 @@ def prune_build_output(settings: Settings, ports: Ports, entry: ManifestEntry) -
     if _held(c.path, root, p.docker.mount_sources()):
         entry.outcome = Outcome.SKIPPED_MOUNTED
         return
+    # The scans take time: a job that started, or a write that finished, meanwhile keeps the project.
+    if unsafe() or _used(p, entry):
+        return
     helped = False
     for target in sorted(set(c.removals) & set(split.removals)):
+        if not p.fs.exists(target):
+            continue  # someone else removed it since the split
         size = p.fs.stats(target).size_bytes
+        # Removal rewrites the parent's mtime, which would make every folder above look freshly used to the
+        # other age rules; put it back.
+        parent = posixpath.dirname(target)
+        before = p.fs.times(parent)
         try:
             p.fs.remove(target)
         except PermissionError:
@@ -202,6 +233,10 @@ def prune_build_output(settings: Settings, ports: Ports, entry: ManifestEntry) -
             entry.outcome, entry.detail = Outcome.FAILED, f"path still exists after removal: {target}"
             return
         entry.freed_bytes += size
+        try:
+            p.fs.set_times(parent, before)
+        except PermissionError:
+            pass  # a folder owned by another user keeps its new mtime, which only delays the age rules
     lost = [k for k in c.kept if not p.fs.exists(k)]
     if lost:
         entry.outcome, entry.detail = Outcome.FAILED, f"kept artifacts are missing: {', '.join(lost)}"

@@ -668,7 +668,11 @@ directory holding `pubspec.yaml` and `pubspec.lock` with no `.git` at it, above 
 Nothing in the project may have been written for 48 h or read for the idle window, and at least 32 MiB must be
 removable. A running ledger job, a mount point, an open file, or a process or container mount at the project or one of
 its folders below the root keeps it. Only `build` and `.dart_tool` content goes; `build/app/outputs` (APK, AAB, R8
-mapping) and any `*.apk`, `*.aab`, `*.apk.idsig` stay. The manifest lists every removal and kept artifact before
+mapping, in any module) and any `*.apk`, `*.aab`, `*.apk.idsig`, `*.ipa`, `*.symbols`, `mapping.txt` or
+obfuscation map JSON stay. Folder times are restored after each removal so the other age rules are not reset, and a job
+dir the floor step-down takes whole (existing rule) replaces the build-output entries inside it. A folder that cannot
+be listed is reported and passed over. A bare Git repository in the output keeps the project, and protected paths inside
+it stay. The ledger and activity checks repeat after the apply-time scans. The manifest lists every removal and kept artifact before
 anything is deleted, `plan` and the journal show the same list, and `apply` repeats the checks, removes only the listed
 paths and verifies the kept artifacts afterwards. The rule runs on every `apply`, above or below the floor, because the
 output is rebuildable and idle; it does not need pressure to justify it.

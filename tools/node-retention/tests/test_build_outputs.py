@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,15 @@ from node_retention.application.applying import Applier
 from node_retention.application.planning import Planner, Ports
 from node_retention.config import Settings
 from node_retention.domain.models import Candidate, Category, Outcome, Plan
-from tests.fakes import FakeDocker, FakeJobs, FakeLedger, FakeProcs, FakePublisher
+from tests.fakes import (
+    FakeCustody,
+    FakeDocker,
+    FakeJobs,
+    FakeLedger,
+    FakeProcs,
+    FakeProvenance,
+    FakePublisher,
+)
 
 MIB = 1024**2
 
@@ -266,3 +275,92 @@ def test_production_wiring_and_logged_plan(world: World, capsys: pytest.CaptureF
     logged = capsys.readouterr().err
     assert "build output plan:" in logged
     assert str(project / "build/web") in logged
+    assert str(project / "build/app/outputs") in logged
+
+
+def test_pruning_does_not_reset_folder_age(world: World) -> None:
+    project = world.project()
+    world.age(project.parent, 72)
+    before = LocalFileSystem().stats(str(project.parent)).newest_mtime
+    manifest, _ = world.apply()
+    assert [e.outcome for e in manifest.entries] == [Outcome.DELETED]
+    assert LocalFileSystem().stats(str(project.parent)).newest_mtime <= before
+
+
+def test_symbols_and_other_module_outputs_stay(world: World) -> None:
+    project = world.project()
+    extra = ["build/debug-info/app.android-arm64.symbols", "build/obfuscation-map.json", "build/wear/outputs/log.txt"]
+    for relative in extra:
+        path = project / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    world.age(project, 72)
+    world.apply()
+    assert [r for r in extra if not project.joinpath(r).exists()] == []
+    assert not project.joinpath("build/web").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists every folder")
+def test_one_unlistable_folder_does_not_hide_the_other_projects(world: World) -> None:
+    project = world.project()
+    locked = world.root / "other" / "data"
+    locked.mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        plan = world.plan()
+    finally:
+        locked.chmod(0o700)
+    assert [c.path for c in plan.candidates if c.category is Category.BUILD_OUTPUT] == [str(project)]
+    assert any(s.path == str(locked) for s in plan.skipped)
+
+
+def test_step_down_taking_the_job_dir_replaces_its_build_output(tmp_path: Path) -> None:
+    # The step-down only counts the floor's own filesystem.
+    world = World(tmp_path, root_free_floor_gib=1024.0 * 1024, floor_step_days=[1.0], root_mount=tmp_path)
+    project = world.project()
+    world.jobs.job_rows = [{"id": "j1", "event": "end", "where": str(project), "ts": "2020-01-01T00:00:00Z"}]
+    world.ports = replace(world.ports, provenance=FakeProvenance(), custody=FakeCustody())
+    paths = [(c.category, c.path) for c in world.plan().candidates]
+    assert paths == [(Category.CI_JOB, str(project))]
+
+
+def test_bare_repository_in_the_output_keeps_the_project(world: World) -> None:
+    project = world.project()
+    bare = project / "build/vendor.git"
+    (bare / "objects").mkdir(parents=True)
+    (bare / "refs").mkdir()
+    (bare / "HEAD").write_text("ref: refs/heads/main")
+    world.age(project, 72)
+    assert world.outputs() == []
+
+
+def test_protected_paths_inside_the_output_stay(world: World) -> None:
+    project = world.project()
+    data = project / "build/journey-rollback/data"
+    data.parent.mkdir(parents=True)
+    data.write_text("x")
+    world.age(project, 72)
+    manifest, _ = world.apply()
+    assert [e.outcome for e in manifest.entries] == [Outcome.DELETED]
+    assert data.exists()
+
+
+@pytest.mark.parametrize(
+    ("during", "outcome"), [("job", Outcome.SKIPPED_RUNNING_JOB), ("write", Outcome.SKIPPED_RECENT)]
+)
+def test_changes_during_the_apply_scans_keep_the_project(world: World, during: str, outcome: Outcome) -> None:
+    project = world.project()
+    plan = world.plan()
+
+    def mounts() -> set[str]:
+        # The mount listing is the last scan before removal.
+        if during == "job":
+            world.jobs.job_rows = [{"id": "j1", "event": "start", "where": str(project)}]
+        else:
+            (project / "build/web/main.js").write_text("rebuilt")
+        return set()
+
+    world.docker.mount_sources = mounts  # type: ignore[method-assign]
+    manifest, _ = world.apply(plan)
+    assert [e.outcome for e in manifest.entries] == [outcome]
+    assert project.joinpath("build/web/main.js").exists()

@@ -120,6 +120,13 @@ class Planner:
             step = FloorStepDown(s, p, self._gate, self._now, self.skipped, self.owner_notices)
             chosen, step_days = step.candidates(s.floor_bytes - free - self._root_bytes(), self._is_candidate)
             self.candidates.extend(chosen)
+            # A job dir the step-down takes whole covers the build output inside it: count those bytes once.
+            whole = [c.path for c in chosen]
+            self.candidates = [
+                c
+                for c in self.candidates
+                if c.category is not Category.BUILD_OUTPUT or not any(is_within(c.path, w) for w in whole)
+            ]
         return self._plan(free=free, budget_used=budget_used, step_days=step_days)
 
     def _plan(self, free: int, budget_used: int, step_days: float | None = None) -> Plan:
@@ -161,7 +168,8 @@ class Planner:
     # -- floor accounting ------------------------------------------------------------
 
     def _is_candidate(self, path: str) -> bool:
-        return any(c.path == path for c in self.candidates)
+        # A build-output entry removes only part of its project, so the step-down may still take that dir whole.
+        return any(c.path == path and c.category is not Category.BUILD_OUTPUT for c in self.candidates)
 
     def _on_root(self, cand: Candidate) -> bool:
         """True when deleting `cand` frees space on the floor's filesystem (same `st_dev` as `root_mount`)."""

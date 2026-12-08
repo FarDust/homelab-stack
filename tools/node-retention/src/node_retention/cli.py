@@ -99,7 +99,8 @@ def _render(plan: Plan) -> None:
     for c in plan.candidates:
         if c.action == "prune_build_output":
             err.print(
-                f"build output plan: {_gib(c.size_bytes)} remove {', '.join(c.removals)}; keep {len(c.kept)} artifact(s)",
+                f"build output plan: {_gib(c.size_bytes)} remove {', '.join(c.removals)}; "
+                f"keep {', '.join(c.kept) or 'nothing'}",
                 markup=False,
                 highlight=False,
                 soft_wrap=True,

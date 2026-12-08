@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from node_retention.application.build_outputs import prune_build_output
@@ -140,8 +141,9 @@ class Applier:
                 entry.freed_bytes = self._p.fs.prune_stale_files(c.path, cutoff, self._p.procs.open_paths)
                 entry.outcome = Outcome.DELETED
             elif c.action == "prune_build_output":
-                if not self._unsafe(entry, c, whole_path_resolves=True):
-                    prune_build_output(self._s, self._p, entry)
+                unsafe = partial(self._unsafe, entry, c, whole_path_resolves=True)
+                if not unsafe():
+                    prune_build_output(self._s, self._p, entry, unsafe)
             elif c.action == "docker_builder_prune":
                 entry.freed_bytes = self._p.docker.prune_build_cache(self._s.docker_build_cache_days * 24)
                 entry.outcome = Outcome.DELETED

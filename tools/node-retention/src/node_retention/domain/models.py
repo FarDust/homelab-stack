@@ -84,6 +84,15 @@ class OutputPartition(BaseModel):
     has_repository: bool = False
 
 
+class ProjectScan(BaseModel):
+    """Projects found below a root, and the folders that could not be listed."""
+
+    model_config = ConfigDict(frozen=True)
+
+    projects: list[str]
+    unlisted: list[str]
+
+
 class Skipped(BaseModel):
     model_config = ConfigDict(frozen=True)
 
