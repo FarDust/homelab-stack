@@ -23,7 +23,8 @@ class Category(StrEnum):
 
 
 class TreeStats(BaseModel):
-    """Size and recency of a path: newest file mtime and atime (directories and symlinks count by mtime only)."""
+    """Size and recency of a path: newest file mtime and atime (directories, symlinks and Git metadata count by
+    mtime only)."""
 
     model_config = ConfigDict(frozen=True)
 
