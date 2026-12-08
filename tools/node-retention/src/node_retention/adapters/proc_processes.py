@@ -60,8 +60,11 @@ class ProcProcesses:
                 reason = str(exc)
         raise IncompleteProcessScanError(f"{reason}: {base} (unsettled after {self._attempts} reads)")
 
-    def _read_process(self, base: str) -> set[str]:
-        """One read of one pid. Returns what it holds; a process that exits during the read keeps what was seen."""
+    def _read_process(self, base: str, threads: bool = True) -> set[str]:
+        """One read of one pid (or one thread when `threads` is false).
+
+        Returns what it holds; a process that exits during the read keeps what was seen.
+        """
         before = self._identity(base)
         if before is None:
             return set()
@@ -98,7 +101,27 @@ class ProcProcesses:
             if self._same_process(base, before) is None:
                 return paths
             raise _Unsettled("process mappings vanished while process remains") from None
-        self._same_process(base, before)
+        now = self._same_process(base, before)
+        if threads and now is not None and now.state == "Z" and not now.kthread:
+            # A leader that called pthread_exit reads Z while its other threads run, and its own cwd, fd and maps are
+            # empty; as decided in docs/adr/node_disk_retention_adr.md ("Zombie thread-group leaders (0.14.4)").
+            paths |= self._thread_paths(base)
+        return paths
+
+    def _thread_paths(self, base: str) -> set[str]:
+        """What the live threads of a zombie leader hold; a thread that changes under the read rereads the pid."""
+        try:
+            tids = os.listdir(f"{base}/task")
+        except PermissionError as exc:
+            raise IncompleteProcessScanError(f"cannot inspect process threads: {base}/task") from exc
+        except (FileNotFoundError, ProcessLookupError):
+            if self._identity(base) is None:
+                return set()
+            raise _Unsettled("process threads vanished while process remains") from None
+        paths: set[str] = set()
+        for tid in tids:
+            if tid.isdigit():
+                paths |= self._read_process(f"{base}/task/{tid}", threads=False)
         return paths
 
     def _same_process(self, base: str, before: ProcIdentity) -> ProcIdentity | None:

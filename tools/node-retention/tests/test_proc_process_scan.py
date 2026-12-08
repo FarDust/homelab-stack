@@ -186,6 +186,115 @@ def test_a_live_user_process_without_its_links_fails_closed_after_the_bound(monk
         ProcProcesses().open_paths()
 
 
+THREAD = ProcIdentity(start=510, state="S", kthread=False)
+
+
+class FakeProc:
+    """A /proc keyed by path: identities per task base (a list is answered in order, the last one repeats), links,
+    directory listings and unreadable paths."""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        identities: dict[str, list[ProcIdentity | None]],
+        links: dict[str, str],
+        listings: dict[str, list[str]],
+        denied: frozenset[str] = frozenset(),
+    ) -> None:
+        self.identities, self.links, self.listings, self.denied = identities, links, listings, denied
+        monkeypatch.setattr(ProcProcesses, "_identity", staticmethod(self.identity))
+        monkeypatch.setattr(ProcProcesses, "_mapped_files", staticmethod(lambda path: set()))
+        monkeypatch.setattr(os, "readlink", self.readlink)
+        monkeypatch.setattr(os, "listdir", self.listdir)
+
+    def identity(self, base: str) -> ProcIdentity | None:
+        queue = self.identities.get(base, [None])
+        return queue.pop(0) if len(queue) > 1 else queue[0]
+
+    def readlink(self, path: str) -> str:
+        if path in self.links:
+            return self.links[path]
+        raise FileNotFoundError(path)
+
+    def listdir(self, path: str) -> list[str]:
+        if path in self.denied:
+            raise PermissionError(path)
+        if path in self.listings:
+            return self.listings[path]
+        raise FileNotFoundError(path)
+
+
+def _zombie_leader_with_a_live_thread(monkeypatch: pytest.MonkeyPatch, leader: list[ProcIdentity | None]) -> FakeProc:
+    """pid 42's main thread called pthread_exit (it reads Z, its own fd and maps are empty); thread 43 holds the tree."""
+    return FakeProc(
+        monkeypatch,
+        identities={"/proc/42": leader, "/proc/42/task/42": [ZOMBIE], "/proc/42/task/43": [THREAD]},
+        links={
+            "/proc/42/task/43/cwd": "/candidate/work",
+            "/proc/42/task/43/exe": "/usr/bin/python3",
+            "/proc/42/task/43/fd/3": "/candidate/held.lock",
+        },
+        listings={
+            "/proc": ["42"],
+            "/proc/42/fd": [],
+            "/proc/42/task": ["42", "43"],
+            "/proc/42/task/42/fd": [],
+            "/proc/42/task/43/fd": ["3"],
+        },
+    )
+
+
+def test_a_zombie_leader_with_a_live_thread_keeps_what_the_thread_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: 0.14.3 accepted the Z leader as linkless and returned nothing, so the held tree looked unused."""
+    _zombie_leader_with_a_live_thread(monkeypatch, [ZOMBIE])
+    paths = ProcProcesses().open_paths()
+    assert in_use("/candidate", paths)
+    assert "/candidate/held.lock" in paths
+
+
+def test_a_leader_that_exits_during_its_own_read_still_has_its_threads_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The leader is a running task at the first read and a zombie at the last one, with the same start time.
+    _zombie_leader_with_a_live_thread(monkeypatch, [USER, ZOMBIE])
+    assert in_use("/candidate", ProcProcesses().open_paths())
+
+
+def test_a_whole_zombie_process_holds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeProc(
+        monkeypatch,
+        identities={"/proc/42": [ZOMBIE], "/proc/42/task/42": [ZOMBIE]},
+        links={},
+        listings={"/proc": ["42"], "/proc/42/fd": [], "/proc/42/task": ["42"], "/proc/42/task/42/fd": []},
+    )
+    assert ProcProcesses().open_paths() == set()
+
+
+def test_unreadable_threads_of_a_zombie_leader_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeProc(
+        monkeypatch,
+        identities={"/proc/42": [ZOMBIE]},
+        links={},
+        listings={"/proc": ["42"], "/proc/42/fd": []},
+        denied=frozenset({"/proc/42/task"}),
+    )
+    with pytest.raises(IncompleteProcessScanError, match="cannot inspect process threads: /proc/42/task"):
+        ProcProcesses().open_paths()
+
+
+def test_a_live_thread_without_its_links_fails_closed_after_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = _zombie_leader_with_a_live_thread(monkeypatch, [ZOMBIE])
+    proc.links.clear()  # thread 43 is alive (state S) but none of its references can be read
+    with pytest.raises(
+        IncompleteProcessScanError, match=r"process reference vanished while process remains: /proc/42 "
+    ):
+        ProcProcesses().open_paths()
+
+
+def test_a_thread_that_exits_during_the_read_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = _zombie_leader_with_a_live_thread(monkeypatch, [ZOMBIE])
+    proc.identities["/proc/42/task/43"] = [None]
+    assert ProcProcesses().open_paths() == set()
+
+
 def test_attempts_below_one_are_refused() -> None:
     with pytest.raises(ValueError, match="at least 1"):
         ProcProcesses(attempts=0)
