@@ -5,7 +5,7 @@ from __future__ import annotations
 from prometheus_client import CollectorRegistry, Gauge
 
 from drive_health.domain import wording
-from drive_health.domain.models import STATE_TEXT, Drive, IoCounters, ReadFailure
+from drive_health.domain.models import Drive, IoCounters, ReadFailure
 from drive_health.domain.verdict import judge, legacy_status
 
 _LABELS = ("host", "device", "block_device", "model", "serial")
@@ -45,6 +45,8 @@ def render(
     families = _Families(registry)
     families.set("last_run_timestamp_seconds", {"host": host}, now)
     families.set("asleep_drives", {"host": host}, asleep)
+    for text_labels, level in wording.consumer_texts():
+        families.set("text_info", {"host": host, **text_labels}, level)
     if located is not None:
         families.set("location_success", {"host": host}, float(located))
     for failure in failures:
@@ -63,14 +65,14 @@ def render(
             "size": wording.size(drive.capacity_bytes),
             "location": wording.location(drive.locations),
             "disk": wording.identity(host, drive),
-            "state": verdict.state,
+            "state": wording.STATE[verdict.level],
             "reason": verdict.reason,
             "action": verdict.action,
         }
         families.set("verdict", {**labels, **display}, int(verdict.level))
         families.set("status", labels, legacy_status(verdict.level))
         for finding in verdict.findings:
-            finding_labels = {**labels, "state": STATE_TEXT[finding.level], "finding": finding.text}
+            finding_labels = {**labels, "state": wording.STATE[finding.level], "finding": finding.text}
             families.set("finding", finding_labels, int(finding.level))
         defects = [drive.values[key] for key in _DEFECT_KEYS if key in drive.values]
         if defects:
@@ -78,16 +80,6 @@ def render(
         if drive.self_test is not None:
             families.set("selftest_passed", labels, float(drive.self_test.passed))
             families.set("selftest_power_on_hours", labels, drive.self_test.power_on_hours)
-        rating = drive.rating
-        if rating is not None:
-            for key, value in (
-                ("rated_load_cycles", rating.load_cycles),
-                ("rated_read_bytes_per_second", rating.read_bytes_per_second),
-                ("rated_write_bytes_per_second", rating.write_bytes_per_second),
-                ("rated_endurance_bytes", rating.endurance_bytes),
-            ):
-                if value is not None:
-                    families.set(key, labels, value)
         io = counters.get(drive.block_device)
         if io is not None:
             families.set("io_reads_total", labels, io.reads)

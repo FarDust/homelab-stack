@@ -1411,7 +1411,7 @@ groups:
     interval: 5m
     rules:
       - uid: drive_health_replace_now
-        title: Disco - Cambiar ya
+        title: Drive health - level 3
         condition: C
         data:
           - refId: A
@@ -1425,7 +1425,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                max by (host, serial, disk, reason, action) (drive_health_verdict) == 3
+                max by (host, serial, disk, state, reason, action) (drive_health_verdict) == 3
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1462,14 +1462,14 @@ groups:
         execErrState: Error
         for: 5m
         annotations:
-          summary: "Cambiar ya: {{ $labels.disk }}"
+          summary: "{{ $labels.state }}: {{ $labels.disk }}"
           description: "{{ $labels.reason }}. {{ $labels.action }}"
         labels:
           severity: critical
           tier: core
           service: drive-health
       - uid: drive_health_replace_soon
-        title: Disco - Cambiar pronto
+        title: Drive health - level 2
         condition: C
         data:
           - refId: A
@@ -1483,7 +1483,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                max by (host, serial, disk, reason, action) (drive_health_verdict) == 2
+                max by (host, serial, disk, state, reason, action) (drive_health_verdict) == 2
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1520,14 +1520,14 @@ groups:
         execErrState: Error
         for: 10m
         annotations:
-          summary: "Cambiar pronto: {{ $labels.disk }}"
+          summary: "{{ $labels.state }}: {{ $labels.disk }}"
           description: "{{ $labels.reason }}. {{ $labels.action }}"
         labels:
           severity: warning
           tier: core
           service: drive-health
       - uid: drive_health_watch
-        title: Disco - Vigilar
+        title: Drive health - level 1
         condition: C
         data:
           - refId: A
@@ -1541,7 +1541,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                max by (host, serial, disk, reason, action) (drive_health_verdict) == 1
+                max by (host, serial, disk, state, reason, action) (drive_health_verdict) == 1
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1578,14 +1578,14 @@ groups:
         execErrState: Error
         for: 30m
         annotations:
-          summary: "Vigilar: {{ $labels.disk }}"
+          summary: "{{ $labels.state }}: {{ $labels.disk }}"
           description: "{{ $labels.reason }}. {{ $labels.action }}"
         labels:
           severity: warning
           tier: maintenance
           service: drive-health
       - uid: drive_health_errors_growing
-        title: Disco - Empeora
+        title: Drive health - defects growing
         condition: C
         data:
           - refId: A
@@ -1599,8 +1599,10 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                (clamp_min(max by (host, serial) (drive_health_defects) - min by (host, serial) (min_over_time(drive_health_defects[24h])), 0) > 0)
-                * on (host, serial) group_left (disk) (0 * max by (host, serial, disk) (drive_health_verdict) + 1)
+                ((clamp_min(max by (host, serial) (drive_health_defects) - min by (host, serial) (min_over_time(drive_health_defects[24h])), 0) > 0)
+                * on (host, serial) group_left (disk) (0 * max by (host, serial, disk) (drive_health_verdict) + 1))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (last_over_time(drive_health_text_info{key="growing",level="2"}[7d]))) + 1)
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1637,14 +1639,14 @@ groups:
         execErrState: Error
         for: 0s
         annotations:
-          summary: "Empeora: {{ $labels.disk }} sumó {{ $values.A.Value }} defectos en 24 h"
-          description: "Sectores dañados o errores de lectura nuevos; lo normal es que no aumenten. Confirmar el respaldo de sus datos y revisar el panel drive-health."
+          summary: "{{ $labels.state }}: {{ $labels.disk }} (+{{ $values.A.Value }} in 24 h)"
+          description: "{{ $labels.reason }}. {{ $labels.action }}"
         labels:
           severity: warning
           tier: core
           service: drive-health
       - uid: drive_health_latency_degraded
-        title: Disco - Mucho más lento que lo habitual
+        title: Drive health - slower than usual
         condition: C
         data:
           - refId: A
@@ -1658,11 +1660,13 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                (
-                  ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.050 and on (host, block_device) drive_health_info{media="hdd"})
-                  or ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.015 and on (host, block_device) drive_health_info{media!="hdd"})
-                )
-                and on (host, block_device) ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 3 * (quantile_over_time(0.5, (max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[1h]) + rate(node_disk_write_time_seconds_total[1h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[1h]) + rate(node_disk_writes_completed_total[1h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[1h]) + rate(drive_health_io_write_seconds_total[1h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[1h]) + rate(drive_health_io_writes_total[1h])) > 0)))[28d:1h])))
+                ((
+                                  ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.050 and on (host, block_device) drive_health_info{media="hdd"})
+                                  or ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.015 and on (host, block_device) drive_health_info{media!="hdd"})
+                                )
+                                and on (host, block_device) ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 3 * (quantile_over_time(0.5, (max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[1h]) + rate(node_disk_write_time_seconds_total[1h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[1h]) + rate(node_disk_writes_completed_total[1h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[1h]) + rate(drive_health_io_write_seconds_total[1h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[1h]) + rate(drive_health_io_writes_total[1h])) > 0)))[28d:1h]))))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (last_over_time(drive_health_text_info{key="slow",level="1"}[7d]))) + 1)
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1699,14 +1703,14 @@ groups:
         execErrState: Error
         for: 6h
         annotations:
-          summary: "Disco {{ $labels.block_device }} de {{ $labels.host }}: 3 veces más lento que su mediana de 28 días"
-          description: "Tiempo medio por operación de 6 h sobre 3 veces lo habitual del propio disco y sobre el mínimo de su tipo (HDD 50 ms, SSD 15 ms). Revisar primero la carga (HostDiskSaturated) y luego el estado SMART."
+          summary: "{{ $labels.state }}: {{ $labels.host }} {{ $labels.block_device }}"
+          description: "{{ $labels.reason }}. {{ $labels.action }}"
         labels:
           severity: warning
           tier: maintenance
           service: drive-health
       - uid: drive_health_unreadable
-        title: Disco - Sin dato
+        title: Drive health - no data
         condition: C
         data:
           - refId: A
@@ -1720,9 +1724,15 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                label_replace(max by (host, device) (drive_health_collect_success) == 0, "cause", "el disco no entrega su estado SMART o no se pudo leer", "", "")
+                (max by (host, serial, disk, state, reason, action) (drive_health_verdict) == -1)
                 or
-                label_replace(time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600, "cause", "última lectura hace más de 1 h", "", "")
+                (label_join(max by (host, device) (drive_health_collect_success) == 0, "disk", " · ", "host", "device"))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (last_over_time(drive_health_text_info{key="unreadable",level="-1"}[7d]))) + 1)
+                or
+                (label_replace(time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600, "disk", "$1", "host", "(.*)"))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (last_over_time(drive_health_text_info{key="stale",level="-1"}[7d]))) + 1)
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1759,14 +1769,14 @@ groups:
         execErrState: Error
         for: 30m
         annotations:
-          summary: "Sin dato: {{ $labels.host }} {{ $labels.device }}: {{ $labels.cause }}"
-          description: "Revisar drive-health.service (o la tarea de Windows) en el host. Un disco que deja de responder a SMART puede estar fallando."
+          summary: "{{ $labels.state }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}. {{ $labels.action }}"
         labels:
           severity: warning
           tier: core
           service: drive-health
       - uid: drive_health_missing
-        title: Disco - Desapareció
+        title: Drive health - disk disappeared
         condition: C
         data:
           - refId: A
@@ -1780,10 +1790,12 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                (group by (host, model, serial) (max_over_time(drive_health_info[7d]))
+                (label_join((group by (host, model, serial) (max_over_time(drive_health_info[7d]))
                  unless on (host, serial) drive_health_info)
                 and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) < 3600)
-                unless on (host) (max by (host) (drive_health_asleep_drives) > 0)
+                unless on (host) (max by (host) (drive_health_asleep_drives) > 0), "disk", " · ", "host", "model"))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (last_over_time(drive_health_text_info{key="missing",level="-1"}[7d]))) + 1)
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1820,8 +1832,8 @@ groups:
         execErrState: Error
         for: 30m
         annotations:
-          summary: "Desapareció un disco de {{ $labels.host }}: {{ $labels.model }}"
-          description: "El host sigue informando pero un disco visto en los últimos 7 días ya no aparece; lo normal es que estén todos. Si se sacó a propósito, la alerta termina cuando sale de la ventana de 7 días."
+          summary: "{{ $labels.state }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}. {{ $labels.action }}"
         labels:
           severity: critical
           tier: core

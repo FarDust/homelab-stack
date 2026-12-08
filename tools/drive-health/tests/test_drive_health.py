@@ -13,8 +13,8 @@ from drive_health.adapters.smartctl_cli import SmartctlSource
 from drive_health.application.collect import Collector
 from drive_health.domain import smartctl
 from drive_health.domain.models import DriveHealthError, IoCounters, Level
-from drive_health.domain.ratings import load_ratings, rate
 from drive_health.domain.verdict import judge
+from drive_health.domain.wording import STATE
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -24,7 +24,7 @@ def document(name: str) -> dict:
 
 
 def reading(name: str, **kwargs):
-    return rate(smartctl.parse(document(name), **kwargs), load_ratings())
+    return smartctl.parse(document(name), **kwargs)
 
 
 def test_linux_hard_disk_reports_defect_counters_and_nominal_rpm():
@@ -35,21 +35,22 @@ def test_linux_hard_disk_reports_defect_counters_and_nominal_rpm():
     assert drive.values["spin_up_time_ms"] == 2066
     assert drive.values["load_cycles"] == 89544
     verdict = judge(drive)
-    assert verdict.state == "Cambiar ya"
-    assert verdict.reason == "4 sectores ilegibles encontrados por el propio disco; lo normal es 0 (y 1 aviso más)"
-    assert "37 lecturas que el disco no pudo recuperar; lo normal es 0" in [f.text for f in verdict.findings]
-    assert verdict.action.startswith("Copiar hoy lo importante")
+    assert STATE[verdict.level] == "Replace now"
+    assert verdict.reason == "4 unreadable sectors found by the disk's own scan; normal is 0 (and 1 more warning)"
+    assert "37 reads the disk could not recover; normal is 0" in [f.text for f in verdict.findings]
+    assert verdict.action.startswith("Copy what matters to another disk today")
 
 
-def test_windows_hard_disk_takes_rpm_from_the_rating_and_flags_load_cycles():
+def test_windows_hard_disk_is_recognised_without_its_rotation_rate():
     drive = reading("hdd-windows", windows=True)
     assert (drive.media, drive.block_device) == ("hdd", "PhysicalDrive1")
-    assert drive.values["nominal_rotation_rpm"] == 7200
+    assert "nominal_rotation_rpm" not in drive.values  # Windows hides it; no hand-filled table supplies it
     assert drive.values["temperature_celsius"] < 60  # the packed raw attribute is not used
     assert "spin_up_time_ms" not in drive.values  # vendor code, not milliseconds
-    verdict = judge(drive)
-    assert verdict.state == "Vigilar"
-    assert verdict.reason.startswith("El cabezal se ha estacionado 2,1 veces lo que garantiza el fabricante (600.000")
+    assert (
+        drive.values["load_cycles"] > 600_000
+    )  # published as a value; the drive reports no rated limit to judge it by
+    assert judge(drive).level is Level.OK
 
 
 def test_sata_ssd_wear_comes_from_device_statistics():
@@ -58,10 +59,11 @@ def test_sata_ssd_wear_comes_from_device_statistics():
     assert drive.values["endurance_used_percent"] == 100
     assert drive.self_test is not None and drive.self_test.passed
     verdict = judge(drive)
-    assert (verdict.state, verdict.reason) == (
-        "Cambiar pronto",
-        "Vida útil gastada 100 %; el fabricante garantiza hasta 100 %",
+    assert (STATE[verdict.level], verdict.reason) == (
+        "Replace soon",
+        "Has written all the data its maker guarantees (100 % of its rated life). Still working",
     )
+    assert verdict.action.startswith("Still working; keep it on.")
 
 
 def test_nvme_health_log_and_namespace_name():
@@ -71,8 +73,8 @@ def test_nvme_health_log_and_namespace_name():
     assert drive.values["endurance_used_percent"] == 30
     assert drive.values["written_bytes"] > 3e14
     verdict = judge(drive)
-    assert (verdict.level, verdict.state, verdict.action) == (Level.OK, "Bien", "Nada que hacer.")
-    assert verdict.reason == "0 sectores dañados ni errores de lectura; vida útil gastada 30 %"
+    assert (verdict.level, verdict.action) == (Level.OK, "Nothing to do.")
+    assert verdict.reason == "0 bad sectors or read errors; 30 % of its rated life used"
 
 
 def test_failed_self_assessment_and_failed_self_test_are_failures():
@@ -83,8 +85,8 @@ def test_failed_self_assessment_and_failed_self_test_are_failures():
     assert verdict.level is Level.REPLACE_NOW
     texts = [f.text for f in verdict.findings]
     assert texts[:2] == [
-        "El propio disco se declara en falla (SMART); lo normal es que diga que está bien",
-        "La última autoprueba del disco falló; lo normal es que la apruebe",
+        "The disk reports itself as failing (SMART); normal is that it reports passed",
+        "The disk failed its own last self-test; normal is that it passes",
     ]
 
 
@@ -94,8 +96,8 @@ def test_missing_values_stay_absent_and_missing_identity_is_an_error():
     drive = smartctl.parse(raw)
     assert "smart_passed" not in drive.values
     verdict = judge(drive)
-    assert verdict.state == "Sin dato"
-    assert verdict.reason == "El disco no entrega su estado SMART; lo normal es que lo entregue"
+    assert STATE[verdict.level] == "No data"
+    assert verdict.reason == "The disk does not report its SMART health; normal is that it does"
     del raw["serial_number"]
     with pytest.raises(DriveHealthError, match="serial_number"):
         smartctl.parse(raw)
@@ -116,7 +118,7 @@ class FakeSource:
 
 
 def collector(documents, **kwargs):
-    return Collector(FakeSource(documents), load_ratings(), lambda: 1000.0, False, {}, **kwargs)
+    return Collector(FakeSource(documents), lambda: 1000.0, False, {}, **kwargs)
 
 
 def test_one_unreadable_drive_is_reported_and_the_rest_is_published(tmp_path):
@@ -130,7 +132,7 @@ def test_one_unreadable_drive_is_reported_and_the_rest_is_published(tmp_path):
     assert 'drive_health_collect_success{device="sdb",host="node-a"} 0.0' in text
     assert 'drive_health_last_run_timestamp_seconds{host="node-a"} 1000.0' in text
     assert "drive_health_status{" in text
-    assert 'state="Cambiar pronto"' in text and "drive_health_location_success" not in text
+    assert 'state="Replace soon"' in text and "drive_health_location_success" not in text
 
 
 def test_excluded_devices_are_never_read():
@@ -220,43 +222,69 @@ def test_identity_reads_like_the_label_on_the_drive():
     from drive_health.domain import wording
 
     drive = replace(reading("hdd-linux"), locations=("/", "/srv", "/var/lib/data", "/mnt/x"))
-    assert wording.identity("frost-fang", drive) == "frost-fang · / /srv /var/lib/data +1 · WDC WD10EZEX · 1 TB · HDD"
+    assert wording.identity("node-a", drive) == "node-a · / /srv /var/lib/data +1 · WDC WD10EZEX · 1 TB · HDD"
     assert wording.size(120034123776) == "120 GB"
-    assert wording.size(None) == "sin dato"
-    assert wording.location(None) == "sin dato"
-    assert wording.location(()) == "sin montar"
+    assert wording.size(None) == "no data"
+    assert wording.location(None) == "no data"
+    assert wording.location(()) == "not mounted"
+    assert wording.number(2744) == "2,744"
 
 
 @pytest.mark.parametrize(
     ("media", "values", "state", "reason"),
     [
-        ("hdd", {"smart_passed": 1, "pending_sectors": 2}, "Cambiar ya", "2 sectores que no se pueden leer"),
-        ("ssd", {"smart_passed": 1, "pending_sectors": 2}, "Cambiar pronto", "2 sectores que no se pueden leer"),
-        ("nvme", {"smart_passed": 1, "media_errors": 2744}, "Cambiar pronto", "2.744 errores de datos"),
-        ("nvme", {"smart_passed": 1, "critical_warning": 8}, "Cambiar ya", "Alarma crítica del disco: el disco pasó"),
-        ("ssd", {"smart_passed": 1, "endurance_used_percent": 95}, "Vigilar", "Vida útil gastada 95 %"),
-        ("ssd", {"smart_passed": 1, "reallocated_sectors": 2}, "Vigilar", "2 sectores dañados ya reemplazados"),
-        ("hdd", {"smart_passed": 1, "crc_errors": 3}, "Vigilar", "3 errores de transmisión por el cable"),
-        ("hdd", {"smart_passed": 1, "temperature_celsius": 55}, "Vigilar", "Temperatura sobre 50 °C"),
-        ("ssd", {"smart_passed": 1, "temperature_celsius": 55}, "Bien", "Sin errores informados por el disco"),
-        ("hdd", {"smart_passed": 1}, "Bien", "Sin errores informados por el disco"),
-        ("nvme", {"smart_passed": 1, "critical_warning": 2}, "Vigilar", "Alarma de temperatura del propio disco"),
-        ("nvme", {"smart_passed": 1, "critical_warning": 1}, "Cambiar ya", "Alarma crítica del disco: la reserva"),
-        ("nvme", {"smart_passed": 1, "critical_warning": 4}, "Cambiar ya", "Alarma crítica del disco: la fiabilidad"),
-        ("nvme", {"smart_passed": 1, "critical_warning": 0x10}, "Cambiar ya", "Alarma crítica del disco: falló"),
-        ("nvme", {"smart_passed": 1, "critical_warning": 0x20}, "Cambiar ya", "Alarma crítica del disco: aviso no"),
-        ("ssd", {"smart_passed": 1, "endurance_used_percent": 89}, "Bien", "vida útil gastada 89 %"),
-        ("ssd", {"smart_passed": 1, "endurance_used_percent": 100}, "Cambiar pronto", "Vida útil gastada 100 %"),
-        ("nvme", {"smart_passed": 1, "temperature_celsius": 71}, "Vigilar", "Temperatura sobre 70 °C"),
+        ("hdd", {"smart_passed": 1, "pending_sectors": 2}, "Replace now", "2 sectors that cannot be read"),
+        ("ssd", {"smart_passed": 1, "pending_sectors": 2}, "Replace soon", "2 sectors that cannot be read"),
+        ("nvme", {"smart_passed": 1, "media_errors": 2744}, "Replace soon", "2,744 data errors"),
+        (
+            "nvme",
+            {"smart_passed": 1, "critical_warning": 8},
+            "Replace now",
+            "The disk raised a critical alarm: it switched",
+        ),
+        ("ssd", {"smart_passed": 1, "endurance_used_percent": 95}, "Keep an eye on it", "Has written 95 %"),
+        ("ssd", {"smart_passed": 1, "reallocated_sectors": 2}, "Keep an eye on it", "2 bad sectors already swapped"),
+        ("hdd", {"smart_passed": 1, "crc_errors": 3}, "Keep an eye on it", "3 transfer errors on the cable"),
+        ("hdd", {"smart_passed": 1, "temperature_celsius": 55}, "Keep an eye on it", "Temperature above 50 °C"),
+        ("ssd", {"smart_passed": 1, "temperature_celsius": 55}, "Healthy", "The disk reports no errors"),
+        ("hdd", {"smart_passed": 1}, "Healthy", "The disk reports no errors"),
+        (
+            "nvme",
+            {"smart_passed": 1, "critical_warning": 2},
+            "Keep an eye on it",
+            "The disk raised its own temperature",
+        ),
+        ("nvme", {"smart_passed": 1, "critical_warning": 1}, "Replace now", "The disk raised a critical alarm: spare"),
+        (
+            "nvme",
+            {"smart_passed": 1, "critical_warning": 4},
+            "Replace now",
+            "The disk raised a critical alarm: internal",
+        ),
+        (
+            "nvme",
+            {"smart_passed": 1, "critical_warning": 0x10},
+            "Replace now",
+            "The disk raised a critical alarm: its backup",
+        ),
+        (
+            "nvme",
+            {"smart_passed": 1, "critical_warning": 0x20},
+            "Replace now",
+            "The disk raised a critical alarm: an undocumented",
+        ),
+        ("ssd", {"smart_passed": 1, "endurance_used_percent": 89}, "Healthy", "89 % of its rated life used"),
+        ("ssd", {"smart_passed": 1, "endurance_used_percent": 100}, "Replace soon", "Has written all the data"),
+        ("nvme", {"smart_passed": 1, "temperature_celsius": 71}, "Keep an eye on it", "Temperature above 70 °C"),
     ],
 )
 def test_thresholds_give_one_plain_state(media, values, state, reason):
     from drive_health.domain.models import Drive
 
     verdict = judge(Drive("sda", "sda", "M", "S", "F", media, dict(values)))
-    assert verdict.state == state
+    assert STATE[verdict.level] == state
     assert verdict.reason.startswith(reason)
-    assert not any(ch.isdigit() for ch in verdict.state)
+    assert verdict.action  # every state answers what to do
 
 
 def test_published_verdict_carries_every_display_label_and_the_defect_sum():
@@ -265,25 +293,25 @@ def test_published_verdict_carries_every_display_label_and_the_defect_sum():
     from drive_health.domain import metrics
 
     drive = replace(reading("hdd-linux"), locations=("/srv",))
-    text = generate_latest(metrics.render("frost-fang", [drive], [], 1.0, located=True)).decode()
+    text = generate_latest(metrics.render("node-a", [drive], [], 1.0, located=True)).decode()
     verdict = next(line for line in text.splitlines() if line.startswith("drive_health_verdict{"))
     for label in (
-        'state="Cambiar ya"',
+        'state="Replace now"',
         'kind="HDD"',
         'size="1 TB"',
         'location="/srv"',
-        'disk="frost-fang · /srv · WDC WD10EZEX · 1 TB · HDD"',
-        'action="Copiar hoy',
+        'disk="node-a · /srv · WDC WD10EZEX · 1 TB · HDD"',
+        'action="Copy what matters',
     ):
         assert label in verdict
     assert verdict.endswith(" 3.0")
     assert "drive_health_status{" in text and "drive_health_issue" not in text
     assert any(line.startswith("drive_health_defects{") and line.endswith(" 41.0") for line in text.splitlines())
-    assert 'drive_health_location_success{host="frost-fang"} 1.0' in text
+    assert 'drive_health_location_success{host="node-a"} 1.0' in text
     assert text.count("drive_health_finding{") == 2
 
 
-def test_a_failed_location_lookup_keeps_health_and_says_sin_dato(tmp_path):
+def test_a_failed_location_lookup_keeps_health_and_says_no_data(tmp_path):
     def broken():
         raise DriveHealthError("WMI unavailable")
 
@@ -291,7 +319,7 @@ def test_a_failed_location_lookup_keeps_health_and_says_sin_dato(tmp_path):
     result = collector({"/dev/sda": document("ssd-linux")}, locate=broken).publish("n", LocalTextfile(target))
     assert result.location_error == "locations: WMI unavailable"
     text = target.read_text(encoding="utf-8")
-    assert 'location="sin dato"' in text and 'drive_health_location_success{host="n"} 0.0' in text
+    assert 'location="no data"' in text and 'drive_health_location_success{host="n"} 0.0' in text
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX device paths and symlinks")
@@ -343,7 +371,7 @@ def test_windows_letters_come_before_folders_and_unlettered_labels():
     )
     assert {disk: p.locations for disk, p in got.items()} == {
         "PhysicalDrive0": ("C:", "L:", "C:\\Cache"),
-        "PhysicalDrive3": ("datos (sin letra)",),
+        "PhysicalDrive3": ("datos (no letter)",),
         "PhysicalDrive5": (),
     }
     assert got["PhysicalDrive0"].size_bytes == 512 * 10**9
@@ -357,7 +385,6 @@ def test_the_platform_size_fills_a_capacity_smartctl_hid():
     source = {"/dev/sdb": raw}
     found = Collector(
         FakeSource(source),
-        load_ratings(),
         lambda: 1.0,
         True,
         {},
@@ -384,3 +411,78 @@ def test_mount_escapes_and_hidden_paths_match_whole_components():
     assert _unescape("/mnt/música\040x") == "/mnt/música x"
     assert _hidden("/boot/efi") and _hidden("/var/lib/docker/volumes/x")
     assert not _hidden("/bootstrap") and not _hidden("/running") and not _hidden("/")
+
+
+def test_every_level_publishes_its_wording_for_the_consumers():
+    from drive_health.domain import metrics
+
+    text = generate_latest(metrics.render("node-a", [], [], 1.0)).decode()
+    rows = [line for line in text.splitlines() if line.startswith("drive_health_text_info{")]
+    for key in ('key="level"', 'key="vanished"', 'key="stale"', 'key="unreadable"'):
+        assert any(key in row for row in rows)
+    for level in Level:
+        assert any(f'key="level",level="{int(level)}"' in row and STATE[level] in row for row in rows)
+
+
+# Presentation code holds generic rules only: nothing written for one host, drive model or serial.
+_PRESENTATION = ("domain/wording.py", "domain/verdict.py", "domain/metrics.py", "cli.py")
+_REPO = Path(__file__).resolve().parents[3]
+_SPECIFIC = (
+    r"\b(WDC|WD\d|KINGSTON|SKC|SUV\d|SAMSUNG|SEAGATE|ST\d{3,}|TOSHIBA|CRUCIAL|ADATA|PERFECT-|P3-\d|HGST|SANDISK)"
+)
+
+
+def _literals(path: Path) -> list[str]:
+    import ast
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+
+
+def _hosts() -> set[str]:
+    """Hosts to guard against: this machine plus DRIVE_HEALTH_GUARD_HOSTS (comma separated); none is listed here."""
+    import os
+    import socket
+
+    extra = {h.strip() for h in os.environ.get("DRIVE_HEALTH_GUARD_HOSTS", "").split(",") if h.strip()}
+    return {socket.gethostname().split(".")[0].lower(), *extra}
+
+
+def test_presentation_code_names_no_host_model_or_serial():
+    import re
+
+    package = Path(__file__).resolve().parents[1] / "src" / "drive_health"
+    hosts = _hosts()
+    for relative in _PRESENTATION:
+        for literal in _literals(package / relative):
+            assert not re.search(_SPECIFIC, literal, re.IGNORECASE), f"{relative}: drive model literal {literal!r}"
+            serial = r"\b(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{2,}-?[A-Z0-9]*\d{5,}\b"  # letters and a long digit run
+            assert not re.search(serial, literal), f"{relative}: serial-like {literal!r}"
+            named = [host for host in hosts if re.search(rf"\b{re.escape(host)}\b", literal)]
+            assert not named, f"{relative}: host literal {literal!r}"
+
+
+def test_dashboard_and_alerts_hold_no_rule_prose_or_device_literals():
+    import re
+
+    dashboard = (_REPO / "stacks/main/configs/grafana/provisioning/dashboards/custom/drive_health.json").read_text(
+        encoding="utf-8"
+    )
+    alerts = (_REPO / "stacks/main/configs/grafana/provisioning/alerting/behavioral_rules.yml").read_text(
+        encoding="utf-8"
+    )
+    group = alerts[alerts.index("name: Drive health") :]
+    for name, text in (("dashboard", dashboard), ("alerts", group)):
+        assert not re.search(_SPECIFIC, text), f"{name}: drive model literal"
+        for host in _hosts():
+            assert not re.search(rf"\b{re.escape(host)}\b", text), f"{name}: host literal {host}"
+        # the producer's sentences reach these files only through labels
+        for level in Level:
+            assert wording_action(level) not in text, f"{name}: copied action text for {STATE[level]}"
+        assert "rated_" not in text
+
+
+def wording_action(level):
+    from drive_health.domain.wording import ACTION
+
+    return ACTION[level]
