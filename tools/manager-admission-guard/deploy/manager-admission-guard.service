@@ -10,9 +10,13 @@ ExecStart=/opt/manager-admission-guard/.venv/bin/manager-admission-guard run
 User=root
 Restart=always
 RestartSec=5
+# Exit 2 is a settings error: restarting cannot fix it.
+RestartPreventExitStatus=2
 # Act promptly while the host is saturated; the process is idle on the event stream otherwise.
 CPUWeight=500
 MemoryMax=128M
+# No swap: the guard must stay responsive on a host that is swapping.
+MemorySwapMax=0
 StateDirectory=manager-admission-guard
 UMask=0027
 PrivateNetwork=yes
@@ -23,6 +27,12 @@ NoNewPrivileges=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ProtectKernelModules=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
 
 [Install]
 WantedBy=multi-user.target

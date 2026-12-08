@@ -6,10 +6,12 @@ from manager_admission_guard.domain.policy import (
     Caps,
     HostSignals,
     Policy,
+    RunningContainer,
     StartedContainer,
     Verdict,
     counted,
     decide,
+    tighter_caps,
 )
 
 CAPS = Caps(cpu_shares=128, nano_cpus=1_000_000_000, memory_bytes=1 << 30)
@@ -71,5 +73,33 @@ def test_admit_unlimited_job_gets_default_caps():
 
 def test_buildx_builder_is_exempt_and_not_counted():
     policy = Policy(**{**POLICY.__dict__, "exempt_name_patterns": (re.compile(r"^buildx_buildkit_"),)})
-    assert counted(policy, ["buildx_buildkit_x", "silly_nightingale"]) == 1
+    running = [
+        RunningContainer("1", "buildx_buildkit_x", {}),
+        RunningContainer("2", "silly_nightingale", {}),
+        RunningContainer("3", "ops-helper", {EXEMPT_LABEL: "exempt"}),
+        RunningContainer("4", "svc.1.abc", {SWARM_TASK_LABEL: "t"}),
+    ]
+    assert counted(policy, running) == 1
     assert decide(policy, CALM, container("buildx_buildkit_x"), 1).verdict is Verdict.EXEMPT
+
+
+def test_job_cpu_limits_are_not_loosened():
+    job = StartedContainer("i", "n", "img", {}, 0, 0, cpu_shares=64, cpu_quota=25_000, cpu_period=50_000)
+    assert tighter_caps(job, CAPS) == Caps(cpu_shares=64, nano_cpus=0, memory_bytes=1 << 30)
+
+
+def test_job_quota_above_cap_is_tightened():
+    job = StartedContainer("i", "n", "img", {}, 0, 0, cpu_shares=2048, cpu_quota=400_000, cpu_period=100_000)
+    assert tighter_caps(job, CAPS) == CAPS
+
+
+def test_settings_reject_bad_regex_and_tiny_quota():
+    import pydantic
+    import pytest
+
+    from manager_admission_guard.cli import Settings
+
+    with pytest.raises(pydantic.ValidationError):
+        Settings(test_job_patterns=["("])
+    with pytest.raises(pydantic.ValidationError):
+        Settings(cap_cpus_milli=5)

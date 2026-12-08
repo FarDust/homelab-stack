@@ -8,7 +8,7 @@ from time import time
 import typer
 from docker import APIClient
 from docker.errors import DockerException
-from pydantic import PositiveInt, ValidationError
+from pydantic import Field, PositiveInt, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from rich.console import Console
 
@@ -34,10 +34,20 @@ class Settings(BaseSettings):
     test_job_patterns: list[str] = [r"^pgtest-", r"^di-ci-", r"-bench-", r"-pr\d+-pg$", r"^di-web"]
     exempt_name_patterns: list[str] = [r"^buildx_buildkit_"]
     cap_cpu_shares: PositiveInt = 128
-    cap_cpus_milli: PositiveInt = 1000
+    cap_cpus_milli: int = Field(default=1000, ge=10)  # quota >= 1 ms per 100 ms period
     cap_memory_mib: PositiveInt = 1024
     ledger: Path = Path("/var/lib/manager-admission-guard/decisions.jsonl")
     docker_timeout_seconds: PositiveInt = 30
+
+    @field_validator("test_job_patterns", "exempt_name_patterns")
+    @classmethod
+    def require_valid_regex(cls, value: list[str]) -> list[str]:
+        for item in value:
+            try:
+                re.compile(item)
+            except re.error as exc:
+                raise ValueError(f"invalid regular expression {item!r}: {exc}") from exc
+        return value
 
     def policy(self) -> Policy:
         return Policy(
@@ -92,6 +102,9 @@ def run() -> None:
         with APIClient(base_url=LOCAL_DOCKER_SOCKET, version="auto", timeout=settings.docker_timeout_seconds) as api:
             guard = AdmissionGuard(policy, ProcfsSignals(), DockerEngine(api), JsonlLedger(settings.ledger), time)
             guard.run(report)
+    except OSError as exc:  # ledger write failure: a decision that cannot be recorded stops the guard
+        console.print(f"ledger write failed ({type(exc).__name__}: {exc})", markup=False)
+        raise typer.Exit(1) from exc
     except (EngineError, ProcfsError) as exc:
         console.print(str(exc), markup=False)
         raise typer.Exit(1) from exc

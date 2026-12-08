@@ -28,10 +28,16 @@ Two gaps let it happen. Login sessions share the CPU with Swarm on equal terms: 
    - refuse when more than 2 ad-hoc containers run, memory PSI some avg60 is 10 % or more, swap free is under 256 MiB (only near exhaustion: cold swapped pages stay out for days, and active thrash shows in memory PSI), or CPU PSI some avg60 is 85 % or more;
    - otherwise cap it at CPU shares 128 (Swarm tasks have 1024), 1 CPU and 1 GiB with no swap, never loosening a limit the job set itself, so an oversized job fails itself instead of swapping the manager;
    - leave alone containers labelled `io.tralmor.manager-admission=exempt` (for a canonical operation that needs more), the long-lived buildx builder of `cluster-utils` (`^buildx_buildkit_`, also outside the count) and Swarm tasks;
+   - at start-up and after every restart, cap the ad-hoc containers already running (they are not stopped: the guard did not see them start) and follow events from the start time, so a restart gap leaves nothing uncapped;
+   - count against the budget only ad-hoc containers that are not exempt by label or name; in a burst the count is taken when each start event is handled, so the earliest container of a burst can be the one refused;
+   - verify each cap: Engine warnings or limits that do not read back are a failure, not an admit;
    - record each decision with the host signals in `/var/lib/manager-admission-guard/decisions.jsonl` and the journal. A failed stop or update is recorded with its error and reported; it never reads as success.
 3. Alert `ManagerCpuPressureSaturated`: CPU PSI some above 90 % for 5 minutes on `fardustdev`, `critical`. It reuses `node:cpu_psi_some_pct:rate1m` from the `build-node-cpu-pressure` group.
 
 The cap-and-admit path keeps canonical tools working: `cluster-utils` and `node-retention` start short `docker run --rm` helpers on the manager, which fit in 1 CPU and 1 GiB.
+
+- The guard trusts the Swarm task label: a container started with a forged `com.docker.swarm.task.id` label is not checked. The guard stops careless jobs, not hostile ones; the docker socket already grants root to anyone who can use it.
+- The ledger has no rotation yet; at a few rows per job it grows slowly. Rotate it with the node's logrotate when it passes 10 MB.
 
 ## Alternatives
 
@@ -43,7 +49,7 @@ The cap-and-admit path keeps canonical tools working: `cluster-utils` and `node-
 
 ## Consequences
 
-- An agent that starts a test container on the manager sees it stop (exit 143) and finds the reason in the ledger. Agent processes run directly in SSH sessions (pytest, npm) are not stopped; they get the lower weight.
+- An agent that starts a test container on the manager sees it stop (exit 143, or 137 when the process ignores SIGTERM for the 10 s stop timeout) and finds the reason in the ledger. Agent processes run directly in SSH sessions (pytest, npm) are not stopped; they get the lower weight.
 - The 2-ad-hoc budget and thresholds are a stated measure for a 2-vCPU host. Review them when the manager's size changes or by 2027-01-08, with the ledger's refuse and admit counts.
 - The baseline pressure remains: about 70 services on 2 vCPUs, 50 forks/s at idle (healthcheck execs). That is its own investigation.
 

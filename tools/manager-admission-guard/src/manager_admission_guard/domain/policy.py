@@ -4,11 +4,12 @@ Rationale and thresholds: docs/adr/manager_admission_guard_adr.md.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 SWARM_TASK_LABEL = "com.docker.swarm.task.id"
 EXEMPT_LABEL = "io.tralmor.manager-admission"
+NANO_PER_CPU = 1_000_000_000
 
 
 @dataclass(frozen=True)
@@ -19,17 +20,33 @@ class HostSignals:
 
 
 @dataclass(frozen=True)
+class RunningContainer:
+    """A running container as listed by the Engine: enough to count it against the budget."""
+
+    id: str
+    name: str
+    labels: dict[str, str]
+
+
+@dataclass(frozen=True)
 class StartedContainer:
+    """A container as inspected; 0 in a limit field means the Engine default (unlimited)."""
+
     id: str
     name: str
     image: str
     labels: dict[str, str]
     memory_bytes: int
     nano_cpus: int
+    cpu_shares: int = 0
+    cpu_quota: int = 0
+    cpu_period: int = 0
 
 
 @dataclass(frozen=True)
 class Caps:
+    """Limits to apply. nano_cpus == 0 means "leave the job's CPU quota as it is"."""
+
     cpu_shares: int
     nano_cpus: int
     memory_bytes: int
@@ -60,38 +77,39 @@ class Decision:
     caps: Caps | None = None
 
 
-def is_adhoc(container: StartedContainer) -> bool:
-    return SWARM_TASK_LABEL not in container.labels
+def is_adhoc(labels: dict[str, str]) -> bool:
+    return SWARM_TASK_LABEL not in labels
+
+
+def is_exempt(policy: Policy, name: str, labels: dict[str, str]) -> bool:
+    return labels.get(EXEMPT_LABEL) == "exempt" or any(p.search(name) for p in policy.exempt_name_patterns)
+
+
+def counted(policy: Policy, running: list[RunningContainer]) -> int:
+    """Ad-hoc containers that spend the budget; exempt ones (label or long-lived builder name) do not."""
+    return sum(is_adhoc(item.labels) and not is_exempt(policy, item.name, item.labels) for item in running)
 
 
 def tighter_caps(container: StartedContainer, caps: Caps) -> Caps:
-    """Never loosen a limit the job already set for itself.
-
-    Docker reports 0 for "unlimited". A job that set its own NanoCpus keeps it (nano_cpus=0 means "leave"),
-    because the Engine rejects a CPU quota update on a container created with NanoCpus.
-    """
+    """Never loosen a limit the job already set for itself (memory, CPU shares, CPU quota or NanoCpus)."""
     memory = caps.memory_bytes if container.memory_bytes == 0 else min(container.memory_bytes, caps.memory_bytes)
-    nano = caps.nano_cpus if container.nano_cpus == 0 else 0
-    return Caps(cpu_shares=caps.cpu_shares, nano_cpus=nano, memory_bytes=memory)
-
-
-def is_exempt_name(policy: Policy, name: str) -> bool:
-    return any(pattern.search(name) for pattern in policy.exempt_name_patterns)
-
-
-def counted(policy: Policy, running_adhoc_names: list[str]) -> int:
-    """Ad-hoc containers that spend the budget; long-lived exempt helpers (the buildx builder) do not."""
-    return sum(not is_exempt_name(policy, name) for name in running_adhoc_names)
+    shares = caps.cpu_shares if container.cpu_shares == 0 else min(container.cpu_shares, caps.cpu_shares)
+    nano = caps.nano_cpus
+    if container.nano_cpus:
+        nano = 0  # the Engine rejects a quota update on a container created with NanoCpus
+    elif container.cpu_quota > 0 and container.cpu_period > 0:
+        job_nano = container.cpu_quota * NANO_PER_CPU // container.cpu_period
+        if job_nano <= caps.nano_cpus:
+            nano = 0
+    return Caps(cpu_shares=shares, nano_cpus=nano, memory_bytes=memory)
 
 
 def decide(policy: Policy, signals: HostSignals, container: StartedContainer, running_adhoc: int) -> Decision:
     """Decide for one container that just started; running_adhoc is the counted total including it."""
-    if not is_adhoc(container):
+    if not is_adhoc(container.labels):
         return Decision(Verdict.IGNORE, "swarm task")
-    if container.labels.get(EXEMPT_LABEL) == "exempt":
-        return Decision(Verdict.EXEMPT, f"label {EXEMPT_LABEL}=exempt")
-    if is_exempt_name(policy, container.name):
-        return Decision(Verdict.EXEMPT, "exempt name")
+    if is_exempt(policy, container.name, container.labels):
+        return Decision(Verdict.EXEMPT, "exempt label or name")
     for pattern in policy.test_job_patterns:
         if pattern.search(container.name):
             return Decision(Verdict.REFUSE, f"test job name matches {pattern.pattern!r}; run tests on frost-fang")
@@ -109,3 +127,15 @@ def decide(policy: Policy, signals: HostSignals, container: StartedContainer, ru
     if signals.cpu_some_avg60 >= policy.cpu_refuse_pct:
         return Decision(Verdict.REFUSE, f"CPU PSI some avg60 {signals.cpu_some_avg60:.1f} >= {policy.cpu_refuse_pct}")
     return Decision(Verdict.ADMIT, "within budget", tighter_caps(container, policy.caps))
+
+
+def as_running_job(decision: Decision, container: StartedContainer, policy: Policy) -> Decision:
+    """At start-up the guard only caps containers that were already running; it does not stop them."""
+    if decision.verdict is not Verdict.REFUSE:
+        return decision
+    return replace(
+        decision,
+        verdict=Verdict.ADMIT,
+        reason=f"already running when the guard started; capped instead of refused ({decision.reason})",
+        caps=tighter_caps(container, policy.caps),
+    )

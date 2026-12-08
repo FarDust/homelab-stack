@@ -9,15 +9,18 @@ from manager_admission_guard.domain.policy import (
     Decision,
     HostSignals,
     Policy,
+    RunningContainer,
     StartedContainer,
     Verdict,
+    as_running_job,
     counted,
     decide,
+    is_adhoc,
 )
 
 
 class EngineError(RuntimeError):
-    """Raised by an Engine adapter when a Docker call fails."""
+    """Raised by an Engine adapter when a Docker call fails or its result does not hold."""
 
 
 class ActionFailed(RuntimeError):
@@ -29,9 +32,9 @@ class SignalSource(Protocol):
 
 
 class Engine(Protocol):
-    def started_ids(self) -> Iterable[str]: ...
+    def started_ids(self, since: float) -> Iterable[str]: ...
     def describe(self, container_id: str) -> StartedContainer | None: ...
-    def running_adhoc_names(self) -> list[str]: ...
+    def running(self) -> list[RunningContainer]: ...
     def apply_caps(self, container_id: str, caps: Caps) -> None: ...
     def refuse(self, container_id: str) -> None: ...
 
@@ -50,13 +53,14 @@ class AdmissionGuard:
         self._ledger = ledger
         self._clock = clock
 
-    def handle(self, container_id: str) -> Decision | None:
+    def handle(self, container_id: str, *, already_running: bool = False) -> Decision | None:
         container = self._engine.describe(container_id)
         if container is None:  # already gone (short --rm job); nothing to admit
             return None
         signals = self._signals.read()
-        running = counted(self._policy, self._engine.running_adhoc_names())
-        decision = decide(self._policy, signals, container, running)
+        decision = decide(self._policy, signals, container, counted(self._policy, self._engine.running()))
+        if already_running:
+            decision = as_running_job(decision, container, self._policy)
         if decision.verdict is Verdict.IGNORE:
             return decision
         error: str | None = None
@@ -84,9 +88,21 @@ class AdmissionGuard:
             raise ActionFailed(f"{decision.verdict.value} {container.name}: {error}")
         return decision
 
+    def reconcile(self, on_failure: Callable[[Exception], None]) -> None:
+        """Cap ad-hoc containers that started while the guard was not watching (start-up, restart gap)."""
+        for item in self._engine.running():
+            if not is_adhoc(item.labels):
+                continue
+            try:
+                self.handle(item.id, already_running=True)
+            except (ActionFailed, EngineError) as exc:
+                on_failure(exc)
+
     def run(self, on_failure: Callable[[Exception], None]) -> None:
-        """Handle starts until the event stream ends; per-container failures are reported and the loop goes on."""
-        for container_id in self._engine.started_ids():
+        """Reconcile, then handle starts until the event stream ends; per-container failures are reported."""
+        since = self._clock()  # replay starts from this second on, so nothing slips in during reconcile
+        self.reconcile(on_failure)
+        for container_id in self._engine.started_ids(since):
             try:
                 self.handle(container_id)
             except (ActionFailed, EngineError) as exc:

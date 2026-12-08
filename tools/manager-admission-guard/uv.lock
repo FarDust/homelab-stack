@@ -203,11 +203,12 @@ wheels = [
 
 [[package]]
 name = "manager-admission-guard"
-version = "0.1.1"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "docker" },
     { name = "pydantic-settings" },
+    { name = "requests" },
     { name = "rich" },
     { name = "typer" },
 ]
@@ -222,6 +223,7 @@ dev = [
 requires-dist = [
     { name = "docker", specifier = ">=7.1,<8" },
     { name = "pydantic-settings", specifier = ">=2.6,<3" },
+    { name = "requests", specifier = ">=2.32,<3" },
     { name = "rich", specifier = ">=13.9" },
     { name = "typer", specifier = ">=0.12" },
 ]

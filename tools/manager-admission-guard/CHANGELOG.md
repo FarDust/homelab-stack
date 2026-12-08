@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Independent review fixes: requests timeouts and connection errors become explicit Engine errors; start-up reconcile caps ad-hoc containers already running and events replay from the start time; the job's own CPU shares and quota are never loosened; Engine warnings or limits that do not read back fail the admit; label-exempt containers leave the budget count; a 409 on a container that already stopped counts as gone; list rows without Id or Names fail; regex and quota settings are validated; the unit sets `MemorySwapMax=0`, `RestartPreventExitStatus=2` and more sandboxing; CI runs the tests and ruff.
+
 ## 0.1.1
 
 - Refuse on swap only under 256 MiB free (was 1 GiB): the manager keeps cold pages in swap for days, which refused every helper container; active thrash is caught by memory PSI.

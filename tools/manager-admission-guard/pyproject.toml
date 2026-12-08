@@ -1,11 +1,12 @@
 [project]
 name = "manager-admission-guard"
-version = "0.1.1"
+version = "0.2.0"
 description = "Admission control for ad-hoc (non-Swarm) containers on the Swarm manager"
 requires-python = ">=3.12"
 dependencies = [
     "docker>=7.1,<8",
     "pydantic-settings>=2.6,<3",
+    "requests>=2.32,<3",
     "rich>=13.9",
     "typer>=0.12",
 ]
