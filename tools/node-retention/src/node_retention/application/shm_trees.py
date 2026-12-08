@@ -20,6 +20,7 @@ from the root hold").
 from __future__ import annotations
 
 from collections.abc import Callable
+from fnmatch import fnmatch
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -84,6 +85,25 @@ class ShmTreePolicy:
                 if cand is not None:
                     chosen.append(cand)
                     remaining -= cand.size_bytes
+        return chosen + self._strays()
+
+    def _strays(self) -> list[Candidate]:
+        """This user's tmpfs entries outside the job trees: untouched, unused, unnamed by a running job."""
+        s, p = self._s, self._p
+        if s.shm_stray_root is None:
+            return []
+        chosen: list[Candidate] = []
+        for path in p.fs.children(s.shm_stray_root.as_posix()):
+            name = PurePosixPath(path).name
+            if any(fnmatch(name, pattern) for pattern in s.shm_stray_keep_names):
+                continue
+            # A symlink or another user's entry is not this tool's to remove.
+            if p.fs.resolve(path) != path or not p.fs.exists(path) or not p.fs.owned_by_current_user(path):
+                continue
+            reason = f"stray tmpfs entry untouched for {s.shm_stray_hours:g} h and used by no running job"
+            cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_stray_hours * HOUR)
+            if cand is not None:
+                chosen.append(cand)
         return chosen
 
     def _judge(self, path: str, st: TreeStats, known: set[str], active: set[str]) -> tuple[Candidate | None, bool]:

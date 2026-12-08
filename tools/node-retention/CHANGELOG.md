@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0
+
+- The guard no longer repeats a full run every 10 minutes when pruning has nothing to free on the floor's filesystem:
+  it waits `guard_futile_backoff_hours` (6) or a further `guard_futile_drop_mib` (512) drop. `apply` is unchanged.
+- `shm-gc` also collects this user's direct children of `/dev/shm` outside the job trees after `shm_stray_hours` (24),
+  behind the same open-file, mount, socket, running-job and Git custody gates. Symlinks and other users' entries stay.
+
 ## 0.12.0
 
 - Guard and apply run as system unit templates `node-retention-guard@<user>` and `node-retention-apply@<user>` with
