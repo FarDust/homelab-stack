@@ -16,10 +16,10 @@ INSPECT = {
 }
 
 
-def conflict() -> APIError:
+def conflict(status: int = 409) -> APIError:
     response = requests.Response()
-    response.status_code = 409
-    return APIError("removal in progress", response=response)
+    response.status_code = status
+    return APIError("container is marked for removal", response=response)
 
 
 class Api:
@@ -127,6 +127,7 @@ def test_conflict_on_a_finished_container_counts_as_gone():
     stopped = {**INSPECT, "State": {"Running": False}}
     DockerEngine(Api(stopped, update_error=conflict())).apply_caps("abc", Caps(128, 0, 1 << 30))
     DockerEngine(Api(stopped, stop_error=conflict())).refuse("abc")
+    DockerEngine(Api(stopped, update_error=conflict(500))).apply_caps("abc", Caps(128, 0, 1 << 30))
     with pytest.raises(EngineError, match="update"):
         DockerEngine(Api(INSPECT, update_error=conflict())).apply_caps("abc", Caps(128, 0, 1 << 30))
 

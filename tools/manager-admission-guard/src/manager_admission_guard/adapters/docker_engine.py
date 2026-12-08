@@ -113,7 +113,8 @@ class DockerEngine:
         except NotFound:
             return
         except APIError as exc:
-            if exc.status_code == 409 and self._gone(container_id):
+            # A finished --rm job answers 409 or 500 "marked for removal"; only a container still running is a failure.
+            if self._gone(container_id):
                 return
             raise EngineError(f"update {container_id[:12]} failed ({exc})") from exc
         except TRANSPORT_ERRORS as exc:
@@ -147,7 +148,8 @@ class DockerEngine:
         except NotFound:
             return
         except APIError as exc:
-            if exc.status_code == 409 and self._gone(container_id):
+            # A finished --rm job answers 409 or 500 "marked for removal"; only a container still running is a failure.
+            if self._gone(container_id):
                 return
             raise EngineError(f"stop {container_id[:12]} failed ({exc})") from exc
         except TRANSPORT_ERRORS as exc:
