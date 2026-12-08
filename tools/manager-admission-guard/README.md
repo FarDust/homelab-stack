@@ -19,7 +19,7 @@ Run the tests off the manager: `uv run --frozen --project tools/manager-admissio
 ```sh
 set -eu
 install -d -m 0755 /opt/manager-admission-guard
-cp -r pyproject.toml uv.lock .python-version src deploy /opt/manager-admission-guard/
+cp -r pyproject.toml uv.lock .python-version src deploy /opt/manager-admission-guard/   # deploy/ holds the units and the daemon.json fragment
 cd /opt/manager-admission-guard
 UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR=/opt/manager-admission-guard/.python \
   UV_PROJECT_ENVIRONMENT=/opt/manager-admission-guard/.venv \
