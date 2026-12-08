@@ -577,7 +577,8 @@ between retries, creation during the scan, another daemon error, a mixed error, 
 empty stderr, a listing that never settles, an inspect timeout, a listing that exits non-zero, times out or cannot be
 started, and `--type container` on every inspect); on the node, the guard unit result after the deploy. Known gap,
 unchanged: the mount snapshot is taken before removal, so a container created between the scan and the removal is not
-seen; the open-file scan and the running-job ledger check cover that window.
+seen. The running-job ledger check and the open-file scan run before the mount scan, so they protect at their own
+point in time and do not close that window; the race is unchanged by 0.14.1 and 0.14.2.
 
 ## Guard back-off (0.13.0)
 

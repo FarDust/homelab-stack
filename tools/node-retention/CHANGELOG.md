@@ -8,7 +8,9 @@
 - The mount inspect runs with `--type container`, so an id never resolves to an image, network or volume.
 - Tests: an inspect that exits non-zero with empty stderr fails closed; a listing that fails, times out or cannot be
   started raises `MountScanError`; every inspect call carries `--type container`.
-- Docs: the 0.14.1 entry below and the ADR now list exactly which failures raise `MountScanError`.
+- Docs: the 0.14.1 entry below and the ADR now list exactly which failures raise `MountScanError`, and the ADR states
+  that a container created between the mount scan and the removal is still not detected (the earlier ledger and
+  open-file checks do not close that window).
 
 ## 0.14.1
 
