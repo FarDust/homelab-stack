@@ -48,7 +48,8 @@ dotenv path fail closed with sanitized diagnostics. Load dotenv once; child comm
 inherit that resolved environment without loading it again. Unexpected-error tracebacks
 omit locals so auth metadata cannot be dumped. This supersedes the earlier CI-only skip.
 
-The repository's `.python-version` remains 3.10.12 for existing consumers. Invoke the
+The repository's `.python-version` was 3.10.12 when this was decided; it is 3.13 since
+2026-12-08 (root floor `>=3.12`). Invoke the
 guard explicitly with `uv run --python 3.12 --script` from its hook, shebang, examples
 and subprocess tests, matching CI rather than inheriting an incompatible interpreter.
 

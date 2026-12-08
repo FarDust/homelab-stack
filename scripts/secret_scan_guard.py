@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --python 3.12 --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.12"
 # dependencies = [
 #     "click>=8.1,<9",
 #     "ggshield==1.55.0",
