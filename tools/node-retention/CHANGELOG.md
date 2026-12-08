@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1
+
+- Keep stale cache pruning working when a kernel thread changes scheduler state or a process exits during
+  reference enumeration. The scanner rechecks the pinned procfs entry once and skips only a process whose exit
+  and PID vacancy are confirmed. Reused PIDs, inaccessible references and unverified observations still fail closed.
+
 ## 0.12.0
 
 - Guard and apply run as system unit templates `node-retention-guard@<user>` and `node-retention-apply@<user>` with
