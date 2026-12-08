@@ -38,7 +38,9 @@ class SmartctlSource:
         return [(entry["name"], entry["type"]) for entry in document.get("devices", [])]
 
     def read(self, device: str, device_type: str) -> dict[str, Any] | None:
-        code, document = self._json("--xall", "--nocheck", "standby", "--device", device_type, device)
+        # Linux scans list SATA disks as "scsi"; forcing that type skips SAT autodetection and hides every attribute.
+        forced = [] if device_type == "scsi" else ["--device", device_type]
+        code, document = self._json("--xall", "--nocheck", "standby", *forced, device)
         if code & _FATAL_EXIT_BITS:
             messages = " ".join(m["string"] for m in document.get("smartctl", {}).get("messages", []))
             if "STANDBY" in messages or "SLEEP" in messages:

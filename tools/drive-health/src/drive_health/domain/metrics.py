@@ -29,16 +29,19 @@ def render(
     failures: list[ReadFailure],
     now: float,
     io_counters: list[IoCounters] | None = None,
+    asleep: int = 0,
 ) -> CollectorRegistry:
     registry = CollectorRegistry()
     families = _Families(registry)
     families.set("last_run_timestamp_seconds", {"host": host}, now)
+    families.set("asleep_drives", {"host": host}, asleep)
     for failure in failures:
         families.set("collect_success", {"host": host, "device": failure.device}, 0)
     counters = {c.block_device: c for c in io_counters or []}
     for drive in drives:
         labels = dict(zip(_LABELS, (host, drive.device, drive.block_device, drive.model, drive.serial), strict=True))
-        families.set("collect_success", {"host": host, "device": drive.device}, 1)
+        # a document without the SMART verdict means the drive no longer answers health commands
+        families.set("collect_success", {"host": host, "device": drive.device}, float("smart_passed" in drive.values))
         families.set("info", {**labels, "firmware": drive.firmware, "media": drive.media}, 1)
         for key, value in drive.values.items():
             families.set(key, labels, value)

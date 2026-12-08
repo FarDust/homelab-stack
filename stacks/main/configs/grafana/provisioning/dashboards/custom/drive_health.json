@@ -24,7 +24,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "count(max by (host, device, model) (drive_health_status) == 2) or vector(0)",
+          "expr": "count(max by (host, device, model, serial) (drive_health_status) == 2) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -78,7 +78,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "count(max by (host, device, model) (drive_health_status) == 1) or vector(0)",
+          "expr": "count(max by (host, device, model, serial) (drive_health_status) == 1) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -132,7 +132,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "count(max by (host, device, model) (drive_health_status) == 0) or vector(0)",
+          "expr": "count(max by (host, device, model, serial) (drive_health_status) == 0) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -233,7 +233,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_status)",
+          "expr": "max by (host, device, model, serial) (drive_health_status)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -244,7 +244,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_temperature_celsius)",
+          "expr": "max by (host, device, model, serial) (drive_health_temperature_celsius)",
           "refId": "B",
           "instant": true,
           "range": false,
@@ -255,7 +255,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_power_on_hours)",
+          "expr": "max by (host, device, model, serial) (drive_health_power_on_hours)",
           "refId": "C",
           "instant": true,
           "range": false,
@@ -266,7 +266,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_reallocated_sectors)",
+          "expr": "max by (host, device, model, serial) (drive_health_reallocated_sectors)",
           "refId": "D",
           "instant": true,
           "range": false,
@@ -277,7 +277,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_pending_sectors)",
+          "expr": "max by (host, device, model, serial) (drive_health_pending_sectors)",
           "refId": "E",
           "instant": true,
           "range": false,
@@ -288,7 +288,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_offline_uncorrectable_sectors)",
+          "expr": "max by (host, device, model, serial) (drive_health_offline_uncorrectable_sectors)",
           "refId": "F",
           "instant": true,
           "range": false,
@@ -299,7 +299,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_reported_uncorrectable_errors)",
+          "expr": "max by (host, device, model, serial) (drive_health_reported_uncorrectable_errors)",
           "refId": "G",
           "instant": true,
           "range": false,
@@ -310,7 +310,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_media_errors)",
+          "expr": "max by (host, device, model, serial) (drive_health_media_errors)",
           "refId": "H",
           "instant": true,
           "range": false,
@@ -321,7 +321,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_crc_errors)",
+          "expr": "max by (host, device, model, serial) (drive_health_crc_errors)",
           "refId": "I",
           "instant": true,
           "range": false,
@@ -332,7 +332,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_endurance_used_percent)",
+          "expr": "max by (host, device, model, serial) (drive_health_endurance_used_percent)",
           "refId": "J",
           "instant": true,
           "range": false,
@@ -343,7 +343,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_available_spare_percent)",
+          "expr": "max by (host, device, model, serial) (drive_health_available_spare_percent)",
           "refId": "K",
           "instant": true,
           "range": false,
@@ -354,7 +354,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_selftest_passed)",
+          "expr": "max by (host, device, model, serial) (drive_health_selftest_passed)",
           "refId": "L",
           "instant": true,
           "range": false,
@@ -365,7 +365,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_selftest_power_on_hours)",
+          "expr": "max by (host, device, model, serial) (drive_health_selftest_power_on_hours)",
           "refId": "M",
           "instant": true,
           "range": false,
@@ -855,7 +855,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_nominal_rotation_rpm) > 0",
+          "expr": "max by (host, device, model, serial) (drive_health_nominal_rotation_rpm) > 0",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -866,7 +866,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_spin_up_time_ms)",
+          "expr": "max by (host, device, model, serial) (drive_health_spin_up_time_ms)",
           "refId": "B",
           "instant": true,
           "range": false,
@@ -877,7 +877,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_spin_up_time_normalized)",
+          "expr": "max by (host, device, model, serial) (drive_health_spin_up_time_normalized)",
           "refId": "C",
           "instant": true,
           "range": false,
@@ -888,7 +888,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_spin_retries)",
+          "expr": "max by (host, device, model, serial) (drive_health_spin_retries)",
           "refId": "D",
           "instant": true,
           "range": false,
@@ -899,7 +899,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_seek_error_rate_normalized)",
+          "expr": "max by (host, device, model, serial) (drive_health_seek_error_rate_normalized)",
           "refId": "E",
           "instant": true,
           "range": false,
@@ -910,7 +910,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_load_cycles)",
+          "expr": "max by (host, device, model, serial) (drive_health_load_cycles)",
           "refId": "F",
           "instant": true,
           "range": false,
@@ -921,7 +921,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_rated_load_cycles)",
+          "expr": "max by (host, device, model, serial) (drive_health_rated_load_cycles)",
           "refId": "G",
           "instant": true,
           "range": false,
@@ -1189,14 +1189,14 @@
     {
       "type": "table",
       "title": "Throughput: 30 day peak under real load against the rated figure",
-      "description": "Observed peaks depend on what the workload asked for; this is not a benchmark. Linux nodes only.",
+      "description": "Observed peaks depend on what the workload asked for; this is not a benchmark. Windows peaks are 30 minute averages.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "(max_over_time((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) (rate(node_disk_read_bytes_total[5m]) * on (instance) group_left (nodename) node_uname_info), \"host\", \"$1\", \"nodename\", \"(.*)\"), \"block_device\", \"$1\", \"device\", \"(.*)\")))[30d:5m])) * on (host, block_device) group_left (device, model, media) max by (host, block_device, device, model, media) (drive_health_info)",
+          "expr": "(max_over_time((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) (rate(node_disk_read_bytes_total[5m]) * on (instance) group_left (nodename) node_uname_info), \"host\", \"$1\", \"nodename\", \"(.*)\"), \"block_device\", \"$1\", \"device\", \"(.*)\")))[30d:5m]) or max_over_time((sum by (host, block_device) (rate(drive_health_io_read_bytes_total[30m])))[30d:15m])) * on (host, block_device) group_left (device, model, media) max by (host, block_device, device, model, media) (drive_health_info)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -1207,7 +1207,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_rated_read_bytes_per_second)",
+          "expr": "max by (host, device, model, serial) (drive_health_rated_read_bytes_per_second)",
           "refId": "B",
           "instant": true,
           "range": false,
@@ -1218,7 +1218,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "(max_over_time((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) (rate(node_disk_written_bytes_total[5m]) * on (instance) group_left (nodename) node_uname_info), \"host\", \"$1\", \"nodename\", \"(.*)\"), \"block_device\", \"$1\", \"device\", \"(.*)\")))[30d:5m])) * on (host, block_device) group_left (device, model, media) max by (host, block_device, device, model, media) (drive_health_info)",
+          "expr": "(max_over_time((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) (rate(node_disk_written_bytes_total[5m]) * on (instance) group_left (nodename) node_uname_info), \"host\", \"$1\", \"nodename\", \"(.*)\"), \"block_device\", \"$1\", \"device\", \"(.*)\")))[30d:5m]) or max_over_time((sum by (host, block_device) (rate(drive_health_io_written_bytes_total[30m])))[30d:15m])) * on (host, block_device) group_left (device, model, media) max by (host, block_device, device, model, media) (drive_health_info)",
           "refId": "C",
           "instant": true,
           "range": false,
@@ -1229,7 +1229,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_rated_write_bytes_per_second)",
+          "expr": "max by (host, device, model, serial) (drive_health_rated_write_bytes_per_second)",
           "refId": "D",
           "instant": true,
           "range": false,
@@ -1394,7 +1394,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_temperature_celsius)",
+          "expr": "max by (host, device, model, serial) (drive_health_temperature_celsius)",
           "refId": "A",
           "instant": false,
           "range": true,
@@ -1476,7 +1476,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, device, model) (drive_health_endurance_used_percent)",
+          "expr": "max by (host, device, model, serial) (drive_health_endurance_used_percent)",
           "refId": "A",
           "instant": false,
           "range": true,

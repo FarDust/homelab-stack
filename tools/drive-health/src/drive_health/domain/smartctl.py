@@ -106,7 +106,7 @@ def parse(document: dict[str, Any], *, windows: bool = False, nvme_namespaces: d
             failing += 1
     if attributes:
         values["failing_attributes"] = failing
-        if any(attribute["id"] == 3 and attribute["value"] > 0 for attribute in attributes) and media == "ssd":
+        if any(attribute["id"] == 3 and attribute["value"] > 0 for attribute in attributes) and rotation is None:
             media = "hdd"  # only a spinning drive reports Spin_Up_Time; Windows hides the rotation rate
 
     errors = document.get("ata_smart_error_log") or {}

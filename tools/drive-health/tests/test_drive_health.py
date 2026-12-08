@@ -156,3 +156,26 @@ def test_a_stopped_wsl_distro_is_skipped_not_started():
     publisher = WslTextfile("Ubuntu", "/x.prom", 1, runner)
     publisher.publish(__import__("prometheus_client").CollectorRegistry())
     assert publisher.skipped and len(calls) == 1
+
+
+def test_linux_sata_scan_type_is_left_to_autodetection():
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"{}", b"")
+
+    source = SmartctlSource("smartctl", 1, runner)
+    source.read("/dev/sda", "scsi")
+    source.read("/dev/nvme0", "nvme")
+    assert "--device" not in calls[0]
+    assert calls[1][-3:] == ["--device", "nvme", "/dev/nvme0"]
+
+
+def test_a_drive_without_a_smart_verdict_counts_as_unreadable():
+    from drive_health.domain import metrics
+
+    raw = document("hdd-linux")
+    del raw["smart_status"]
+    text = generate_latest(metrics.render("n", [smartctl.parse(raw)], [], 1.0)).decode()
+    assert 'drive_health_collect_success{device="sdc",host="n"} 0.0' in text

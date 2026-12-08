@@ -65,5 +65,7 @@ class Collector:
     def publish(self, host: str, publisher: Publisher) -> Collection:
         collection = self.collect()
         counters = self.io_counters() if self.io_counters else None
-        publisher.publish(metrics.render(host, collection.drives, collection.failures, self.clock(), counters))
+        publisher.publish(
+            metrics.render(host, collection.drives, collection.failures, self.clock(), counters, len(collection.asleep))
+        )
         return collection
