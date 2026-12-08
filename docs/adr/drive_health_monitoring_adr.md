@@ -63,3 +63,7 @@ deploying the previous commit with a new version.
 
 Verification: `uv run --project tools/drive-health pytest`, `drive-health show` on the host, then query
 `drive_health_status` in Prometheus and open the dashboard.
+
+## Amendment 2026-12-08: Windows I/O time unit
+
+psutil 7.2.2 and earlier return `read_time` and `write_time` in seconds on Windows although they document milliseconds (upstream issue giampaolo/psutil#3002, fixed on master). 0.1.0 divided by 1000. 0.1.1 uses the value as seconds and caps psutil at 7.2.2; raising the cap requires converting from milliseconds in the same change. Verified by `test_windows_io_times_are_seconds`.

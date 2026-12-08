@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: `tools/drive-health` 0.1.1 reports Windows disk I/O time in seconds; 0.1.0 divided psutil's seconds by 1000, so gabriel-pc latency read 1000 times too low. See `docs/adr/drive_health_monitoring_adr.md`.
 - Add `tools/drive-health` 0.1.0, the Grafana dashboard `drive-health` and the alert group `Drive health`: SMART health, wear, error growth and latency against each drive's own baseline for every physical drive. See `docs/adr/drive_health_monitoring_adr.md`.
 - Scope Android signing key custody to create and read in OpenBao. See docs/adr/openbao_android_signing_custody_adr.md.
 - Add Swarm replica alerts for sustained deficits, incomplete replica counts, and unavailable telemetry. Roll out the new Prometheus rules under their own config revision. See `docs/adr/swarm_replica_deficit_monitoring_adr.md`.

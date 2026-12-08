@@ -179,3 +179,20 @@ def test_a_drive_without_a_smart_verdict_counts_as_unreadable():
     del raw["smart_status"]
     text = generate_latest(metrics.render("n", [smartctl.parse(raw)], [], 1.0)).decode()
     assert 'drive_health_collect_success{device="sdc",host="n"} 0.0' in text
+
+
+def test_windows_io_times_are_seconds(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from drive_health.adapters import platform
+
+    io = SimpleNamespace(
+        read_count=1000, write_count=0, read_time=17, write_time=0, read_bytes=1, write_bytes=0
+    )
+    fake = SimpleNamespace(disk_io_counters=lambda perdisk: {"PhysicalDrive1": io})
+    monkeypatch.setitem(sys.modules, "psutil", fake)
+
+    (counters,) = platform.windows_io_counters()
+
+    assert counters.read_seconds == 17.0
