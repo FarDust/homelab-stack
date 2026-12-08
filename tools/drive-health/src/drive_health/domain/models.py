@@ -11,35 +11,13 @@ class DriveHealthError(Exception):
 
 
 class Level(IntEnum):
-    """How bad a drive is; ordered so `max` gives the worst. Shown to people only as `STATE_TEXT`."""
+    """How bad a drive is; ordered so `max` gives the worst. Shown to people only as `wording.STATE`."""
 
     UNKNOWN = -1
     OK = 0
     WATCH = 1
     REPLACE_SOON = 2
     REPLACE_NOW = 3
-
-
-STATE_TEXT = {
-    Level.UNKNOWN: "Sin dato",
-    Level.OK: "Bien",
-    Level.WATCH: "Vigilar",
-    Level.REPLACE_SOON: "Cambiar pronto",
-    Level.REPLACE_NOW: "Cambiar ya",
-}
-
-
-@dataclass(frozen=True)
-class Rating:
-    """Manufacturer figures for one model, with the page they come from."""
-
-    model_prefix: str
-    source: str
-    rotation_rpm: int | None = None
-    load_cycles: int | None = None
-    read_bytes_per_second: float | None = None
-    write_bytes_per_second: float | None = None
-    endurance_bytes: float | None = None
 
 
 @dataclass(frozen=True)
@@ -58,7 +36,6 @@ class Drive:
     media: str  # hdd | ssd | nvme
     values: dict[str, float] = field(default_factory=dict)
     self_test: SelfTest | None = None
-    rating: Rating | None = None
     capacity_bytes: int | None = None
     locations: tuple[str, ...] | None = None  # None: the platform could not say where the drive is mounted
 
@@ -73,7 +50,7 @@ class Placement:
 
 @dataclass(frozen=True)
 class Finding:
-    """One observation in plain Spanish: what is wrong with the number and what normal is, and what to do."""
+    """One observation in plain words: what is wrong with the number and what normal is, and what to do."""
 
     level: Level
     text: str
@@ -86,10 +63,6 @@ class Verdict:
     findings: tuple[Finding, ...]  # worst first
     reason: str
     action: str
-
-    @property
-    def state(self) -> str:
-        return STATE_TEXT[self.level]
 
 
 @dataclass(frozen=True)

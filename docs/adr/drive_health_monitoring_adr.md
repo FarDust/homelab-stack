@@ -16,7 +16,7 @@ nothing for the Windows host under the WSL node, and no alert used any of it.
 - It computes one verdict per drive (`drive_health_status`: 0 ok, 1 watch, 2 fail) so the dashboard, the alerts and the
   host console cannot disagree. A value a drive does not expose stays absent; it is never 0.
 - Latency comes from node-exporter disk counters (Windows: psutil counters published by the tool) and is compared with
-  the drive's own 28 day median of hourly averages. Rated figures live in `ratings.toml`, only from manufacturer sheets.
+  the drive's own 28 day median of hourly averages. Rated figures lived in `ratings.toml` until 0.3.0 (removed; see the 0.3.0 amendment).
 - Dashboard `drive-health` and the `Drive health` alert group are provisioned from this repository. Alerts: failed drive
   and growing defect counters and unreadable drives (core); latency above 3x baseline for 6 h with a floor of 50 ms
   (HDD) or 15 ms (SSD), temperature, endurance at 90 % (maintenance). Free space on game disks stays out of scope.
@@ -69,6 +69,9 @@ Verification: `uv run --project tools/drive-health pytest`, `drive-health show` 
 psutil 7.2.2 and earlier return `read_time` and `write_time` in seconds on Windows although they document milliseconds (upstream issue giampaolo/psutil#3002, fixed on master). 0.1.0 divided by 1000. 0.1.1 uses the value as seconds and caps psutil at 7.2.2; raising the cap requires converting from milliseconds in the same change. Verified by `test_windows_io_times_are_seconds`.
 
 ## Amendment 2026-12-08: plain-Spanish verdicts (drive-health 0.2.0)
+
+Superseded in part by the next amendment (0.3.0): the words are now English, generic and published once for every
+consumer, and `ratings.toml` is gone. The structure, thresholds and stale/missing rules below still apply.
 
 ### Context
 
@@ -147,3 +150,86 @@ drives were named by device ids (`sdc`, `PhysicalDrive3`).
 
 `uv run --project tools/drive-health pytest` (state per threshold, labels, location lookup on Linux and Windows
 shapes, failed lookup), `drive-health show` on each host, then `drive_health_verdict` in Prometheus and the dashboard.
+
+## Amendment 2026-12-08: plain-language verdicts, one source of wording (drive-health 0.3.0)
+
+### Context
+
+Gabriel corrected two things about 0.2.0 (verbatim). On language: "nunca te dije que los discos estuvieran en
+español. Te dije que las palabras que estabas usando no significaban mucho. Que es distinto." Interfaces are English.
+On meaning: "¿qué significa que el... wear... sea alto? ¿Qué tengo que hacer con eso? ¿Compro un disco? ¿Lo miro? ¿Lo
+apago?". On hardcoding: "quiero que evites cualquier texto hardcodeado ... no quiero que tú tengas que hacer un
+análisis y guardar el texto para que se ponga lo que tiene que aparecer en el panel ... y si necesitas algún contexto
+dinámico, puedes usar LLM, pero esa wea hace que el panel tenga dependencia con... el clúster".
+
+### Decision
+
+- States in English: **Replace now** (3), **Replace soon** (2), **Keep an eye on it** (1), **Healthy** (0),
+  **No data** (-1). Each state's action answers buy, watch or turn off, for example Replace soon: "Still working; keep
+  it on. Check that its data is backed up and buy a replacement in the next few weeks." No bare jargon: "wear" is
+  "Has written all the data its maker guarantees (100 % of its rated life). Still working".
+- Every sentence lives in `tools/drive-health/src/drive_health/domain/wording.py`, written as generic rules filled
+  with the drive's measured values and the limits the drive reports about itself. Nothing names a host, model, serial
+  or incident.
+- Consumers keep no wording. The verdict labels cover live drives, and `drive_health_text_info{key, level, state,
+  reason, action}` (value = level) covers what a consumer derives itself: `level` (the state name and action per
+  level), `stale`, `vanished`, `unreadable`, `missing`, `growing` and `slow`. The dashboard rows, the tiles, the "What
+  each state means for you" table, every alert summary and description, and cluster-console all join these labels.
+  Grafana keeps only UI chrome: titles, column headers and units. Alert titles name only the urgency ("Drive health
+  - urgent", "- soon", "- watch") because Grafana rule titles cannot be templated; the notification text comes from
+  labels.
+- Consumers read the wording as an instant vector, not over a window. Every host's textfile carries the same rows, so
+  after a wording change the old variant is gone with the next scrape instead of alternating with the new one.
+- While no host publishes `drive_health_text_info` (before the first 0.3.0 run), every dashboard row, tile and alert
+  still appears and fires, without the producer's sentences: each join has an `or (... unless on () text)` branch.
+  Roll out the producer on every host before Grafana and the console so that window stays short.
+- A disk that was fine and disappeared is shown as gone only when its host still reports; when the host itself is
+  quiet or down, the row uses the `stale` text instead, as the disappeared-disk alert does.
+- Rendering needs nothing beyond the metrics already scraped. No LLM and no other cluster service writes text, so the
+  panel can still explain a drive while the cluster is degraded. `drive-health show` explains a drive with no cluster
+  at all.
+- `ratings.toml` (manufacturer figures typed in per model) and the `drive_health_rated_*` series are removed. A
+  comparison is kept only when the drive reports its own limit.
+- Guards: `test_presentation_code_names_no_host_model_or_serial` checks the string literals of `wording.py`,
+  `verdict.py`, `metrics.py` and `cli.py` against vendor and model patterns, serial-like tokens, and the host names
+  given in `DRIVE_HEALTH_GUARD_HOSTS` plus the local host. `test_dashboard_and_alerts_hold_no_rule_prose_or_device_literals`
+  checks the dashboard JSON and the alert group for model literals, host names, copied state names, copied producer
+  sentences and `rated_` series. CI sets `DRIVE_HEALTH_GUARD_HOSTS`, and the test fails under CI when it is empty.
+
+### Comparisons lost with `ratings.toml`
+
+- Head load/unload cycles against the rating on the maker's sheet. The count stays published
+  (`drive_health_load_cycles`) and is shown under technical detail, but it no longer sets a state.
+- Peak read and write throughput against the maker's rated speed. The measured 30-day peaks stay.
+- Rated endurance in bytes. The drive-reported percentage (`drive_health_endurance_used_percent`) still drives the
+  life-used rule.
+- Nominal rpm for a Windows hard disk that hides its rotation rate. The disk is still recognised as HDD from its
+  Spin_Up_Time attribute.
+
+### Alternatives
+
+- Keep the per-model table, with every sheet linked: rejected, because it is hand-written, per-disk data.
+- Have an LLM generate the explanations: rejected, because the panel would depend on a cluster service.
+- Copy the generic sentences into the Grafana JSON and the console: rejected, because the three would drift.
+- Grafana i18n: not needed; there is one language.
+
+### Consequences
+
+- `drive_health_text_info` adds 15 small series per host.
+- Until the first host runs 0.3.0, rows a consumer derives itself (stale, vanished, unreadable) have no text: the
+  dashboard shows the state column empty and the console shows the bare level with "no text from drive-health". Live
+  rows show whatever language their producer publishes, so a host still on 0.2.0 shows Spanish until it is upgraded.
+- Query cost: the rows query repeats the 7-day `max_over_time` and the `timestamp(...)[7d:15m]` subquery in each
+  vanished branch, and the five tiles run it again. For eight drives this is cheap; when the drive count or the
+  dashboard refresh grows, move the vanished-disk set into a recording rule and point the rows query at it.
+- While an alert fires through a fallback branch (no wording published yet), its summary reads "Drive health: <disk>"
+  and its description is empty.
+- The temperature reason names the limit, not the live reading, so the label does not change every run; the reading
+  is in the technical detail.
+- `drive_health_status` is still published, as in 0.2.0.
+
+### Verification
+
+`uv run --project tools/drive-health pytest`, including both literal guards; promtool parse check of every dashboard
+and alert query; `drive-health show` on each host; `drive_health_verdict` and `drive_health_text_info` in Prometheus;
+rendered dashboard and the console on fardustdev tty1.

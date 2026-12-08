@@ -91,5 +91,7 @@ done < "$work/stale"
 # 5. Docker's own prunes; tagged images are never dangling. Both run even if one fails.
 rc=0
 docker system prune -f --filter "until=${RELEASE_AFTER_HOURS}h" 2>&1 || { rc=$?; log "system prune failed"; }
-docker builder prune -af 2>&1 || { rc=$?; log "builder prune failed"; }
+# DOCKER_BUILDKIT=0 keeps the Engine endpoint /build/prune: buildx prune uses /grpc, which the manager refuses
+# (docs/adr/manager_build_refusal_adr.md).
+DOCKER_BUILDKIT=0 docker builder prune -af 2>&1 || { rc=$?; log "builder prune failed"; }
 exit "$rc"

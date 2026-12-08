@@ -17,7 +17,6 @@ from drive_health.application.collect import Collection, Collector
 from drive_health.config import Settings
 from drive_health.domain import wording
 from drive_health.domain.models import DriveHealthError
-from drive_health.domain.ratings import load_ratings
 from drive_health.domain.verdict import judge
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
@@ -35,7 +34,6 @@ def _collector(settings: Settings) -> Collector:
     windows = sys.platform == "win32"
     return Collector(
         source=SmartctlSource(settings.smartctl, settings.timeout_s),
-        ratings=load_ratings(),
         clock=time.time,
         windows=windows,
         nvme_namespaces=platform.nvme_namespaces(),
@@ -53,7 +51,7 @@ def _report(collection: Collection) -> None:
                 {
                     "device": drive.device,
                     "disk": wording.identity(None, drive),
-                    "state": verdict.state,
+                    "state": wording.STATE[verdict.level],
                     "reason": verdict.reason,
                     "action": verdict.action,
                     "findings": [f.text for f in verdict.findings],
@@ -62,7 +60,7 @@ def _report(collection: Collection) -> None:
             )
         )
     if collection.location_error is not None:
-        errors.print(f"{collection.location_error}; drives are published with location 'sin dato'", markup=False)
+        errors.print(f"{collection.location_error}; drives are published with location 'no data'", markup=False)
     for device in collection.asleep:
         errors.print(f"{device}: in standby, left asleep", markup=False)
     for failure in collection.failures:

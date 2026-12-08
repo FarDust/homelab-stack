@@ -2,7 +2,7 @@
 mount points on Linux.
 
 Keys are the names under which `Drive.block_device` is published (`sda`, `nvme0n1`, `PhysicalDrive3`).
-Every failure becomes `DriveHealthError`, so the collector publishes "sin dato" instead of stopping the run.
+Every failure becomes `DriveHealthError`, so the collector publishes "no data" instead of stopping the run.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from drive_health.domain import wording
 from drive_health.domain.models import DriveHealthError, Placement
 
 Placements = dict[str, Placement]
@@ -103,7 +104,7 @@ def windows_layout(volumes: Iterable[Volume], sizes: dict[int, int] | None = Non
                 letters[disk].append(volume.letter)
             others[disk].extend(volume.folders)
             if not volume.letter and not volume.folders and volume.label and volume.size_bytes >= _MIN_UNLETTERED_BYTES:
-                others[disk].append(f"{volume.label} (sin letra)")
+                others[disk].append(wording.unlettered_volume(volume.label))
     sizes = sizes or {}
     return {
         f"PhysicalDrive{disk}": Placement(tuple(sorted(letters[disk]) + others[disk]), sizes.get(disk))

@@ -9,8 +9,7 @@ from typing import Any, Protocol
 from prometheus_client import CollectorRegistry
 
 from drive_health.domain import metrics, smartctl
-from drive_health.domain.models import Drive, DriveHealthError, IoCounters, Placement, Rating, ReadFailure
-from drive_health.domain.ratings import rate
+from drive_health.domain.models import Drive, DriveHealthError, IoCounters, Placement, ReadFailure
 
 
 class SmartSource(Protocol):
@@ -36,7 +35,6 @@ class Collection:
 @dataclass
 class Collector:
     source: SmartSource
-    ratings: tuple[Rating, ...]
     clock: Callable[[], float]
     windows: bool
     nvme_namespaces: dict[str, str]
@@ -59,7 +57,7 @@ class Collector:
                     asleep.append(short)
                     continue
                 drive = smartctl.parse(document, windows=self.windows, nvme_namespaces=self.nvme_namespaces)
-                drives.append(rate(drive, self.ratings))
+                drives.append(drive)
             except (DriveHealthError, KeyError, TypeError, ValueError) as exc:
                 failures.append(ReadFailure(short, f"{type(exc).__name__}: {exc}"))
         if self.locate is None:
