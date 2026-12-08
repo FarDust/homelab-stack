@@ -19,11 +19,11 @@ from node_retention.adapters.git_custody import GitCustody
 from node_retention.adapters.local import (
     JsonlLedger,
     LocalFileSystem,
-    ProcProcesses,
     SystemClock,
 )
 from node_retention.adapters.lsof_scan import LsofCommand, UnverifiedNamespace
 from node_retention.adapters.open_prs import OpenPrsFile
+from node_retention.adapters.proc_processes import ProcProcesses
 from node_retention.adapters.textfile import TextfilePublisher
 from node_retention.adapters.tree_provenance import WalkTreeProvenance
 from node_retention.application import guard_backoff, skip_summary
