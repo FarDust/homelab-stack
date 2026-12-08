@@ -8,8 +8,8 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, unquote, urlsplit
 
-# Optional API version prefix, as in /v1.56/build.
-_VERSION = r"(?:/v\d+(?:\.\d+)?)?"
+# Optional API version prefix, as in /v1.56/build; the Engine router accepts any /v[0-9.]+.
+_VERSION = r"(?:/v[0-9.]+)?"
 # Classic builds (/build) and BuildKit through the Engine (/session for the client session,
 # /grpc for the build controller). /build/prune and /build/cancel stay allowed.
 _BUILD_ENDPOINTS = re.compile(rf"^{_VERSION}/(?:build|session|grpc)$")
@@ -77,9 +77,10 @@ def _create_image(body: bytes | None) -> object:
 
 def decide_build(policy: BuildPolicy, request: EngineRequest) -> BuildDecision:
     """Refuse build endpoints and buildx builder containers; allow every other request."""
-    if not request.method or not request.uri.startswith("/"):
-        raise MalformedRequest(f"request method {request.method!r} or URI {request.uri!r} is not an Engine request")
     parts = urlsplit(request.uri)
+    if not request.method or not request.uri.startswith("/"):
+        # Path only: query strings can carry build arguments.
+        raise MalformedRequest(f"request method {request.method!r} or path {parts.path!r} is not an Engine request")
     path = unquote(parts.path)
     method = request.method.upper()
 

@@ -123,14 +123,21 @@ def authz() -> None:
     if os.environ.get("LISTEN_FDS") != "1" or os.environ.get("LISTEN_PID") != str(os.getpid()):
         console.print("expected exactly one socket from systemd (manager-build-refusal.socket)", markup=False)
         raise typer.Exit(2)
+    # The socket is ours now; children must not inherit the activation variables (as sd_listen_fds(1)).
+    del os.environ["LISTEN_FDS"], os.environ["LISTEN_PID"]
+    os.environ.pop("LISTEN_FDNAMES", None)
 
     def record(row: dict[str, object]) -> None:
         print(json.dumps({"ts": time(), **row}), flush=True)
 
     policy = BuildPolicy(manager=settings.manager, build_node=settings.build_node)
     config = uvicorn.Config(create_app(policy, record), fd=SYSTEMD_FIRST_FD, access_log=False, lifespan="off")
-    uvicorn.Server(config).run()
-    raise typer.Exit(1)  # the server only returns when it stops
+    server = uvicorn.Server(config)
+    server.run()
+    if not server.started:
+        console.print("plugin server failed to start", markup=False)
+        raise typer.Exit(1)
+    # A normal stop (SIGTERM from systemctl stop) exits 0.
 
 
 @app.command()

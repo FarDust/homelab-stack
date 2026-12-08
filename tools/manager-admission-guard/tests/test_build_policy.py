@@ -24,6 +24,10 @@ def decide(method: str, uri: str, body: dict[str, object] | None = None):
         "/build?version=2",  # unversioned client
         "/v1.56/session",  # BuildKit client session
         "/v1.56/grpc",  # BuildKit controller (buildx docker driver)
+        "/v1.56.0/build",  # the Engine router accepts any /v[0-9.]+ prefix
+        "/v1.56.0/session",
+        "/v1/grpc",
+        "/v1.56/%62uild",  # percent-encoded path
     ],
 )
 def test_build_endpoints_are_refused_with_a_message_naming_the_build_node(uri):
@@ -70,6 +74,26 @@ def test_buildx_builder_containers_are_refused(uri, body):
     decision = decide("POST", uri, body)
     assert not decision.allow
     assert "frost-fang" in decision.message
+
+
+def test_lowercase_method_is_refused_like_uppercase():
+    assert not decide("post", "/v1.56/build").allow
+    assert not decide("post", "/v1.56/containers/buildx_buildkit_b0/exec", {"Cmd": ["x"]}).allow
+
+
+def test_exec_on_a_builder_by_id_is_left_to_the_guard():
+    # The plugin does not resolve container IDs; the guard stops buildx_buildkit_* containers on start.
+    assert decide("POST", "/v1.56/containers/0123456789ab/exec", {"Cmd": ["buildctl"]}).allow
+
+
+def test_non_json_body_outside_container_create_is_not_parsed():
+    assert decide_build(POLICY, EngineRequest("POST", "/v1.56/images/load", b"\x00tar")).allow
+
+
+def test_malformed_uri_error_omits_the_query_string():
+    with pytest.raises(MalformedRequest) as caught:
+        decide_build(POLICY, EngineRequest("", "/v1.56/build?buildargs=secret", None))
+    assert "secret" not in str(caught.value)
 
 
 def test_unreadable_create_body_is_an_explicit_error():

@@ -93,3 +93,14 @@ def test_authz_command_requires_the_systemd_socket(monkeypatch):
     monkeypatch.delenv("LISTEN_FDS", raising=False)
     result = CliRunner().invoke(app, ["authz"])
     assert result.exit_code == 2
+
+
+def test_authz_command_refuses_a_socket_meant_for_another_process(monkeypatch):
+    from typer.testing import CliRunner
+
+    from manager_admission_guard.cli import app
+
+    monkeypatch.setenv("LISTEN_FDS", "1")
+    monkeypatch.setenv("LISTEN_PID", "1")  # systemd passed the socket to a different PID
+    result = CliRunner().invoke(app, ["authz"])
+    assert result.exit_code == 2

@@ -3,6 +3,8 @@ Description=Docker authorization plugin that refuses image builds on the Swarm m
 Documentation=https://github.com/FarDust/homelab-stack/blob/main/docs/adr/manager_build_refusal_adr.md
 Requires=manager-build-refusal.socket
 After=manager-build-refusal.socket
+# Restart without a limit: while it is down every Docker API call on the manager waits or fails.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -11,8 +13,6 @@ ExecStart=/opt/manager-admission-guard/.venv/bin/manager-admission-guard authz
 DynamicUser=yes
 Restart=always
 RestartSec=1
-# Restart without a limit: while it is down every Docker API call on the manager waits or fails.
-StartLimitIntervalSec=0
 # Exit 2 is a settings or socket error: restarting cannot fix it.
 RestartPreventExitStatus=2
 # It sits in the path of every Engine API call; answer promptly while the host is saturated.

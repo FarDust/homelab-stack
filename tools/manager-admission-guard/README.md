@@ -42,14 +42,23 @@ systemctl enable --now manager-build-refusal.socket
 # The plugin must answer before the Engine uses it.
 curl -sf --unix-socket /run/docker/plugins/manager-build-refusal.sock -X POST http://plugin/Plugin.Activate   # {"Implements":["authz"]}
 cp -p /etc/docker/daemon.json /etc/docker/daemon.json.pre-build-refusal-$(date -u +%Y%m%dT%H%M%SZ)
-jq -s '.[0] * .[1]' /etc/docker/daemon.json deploy/daemon.authorization-plugins.json > /etc/docker/daemon.json.new
+jq -s '.[0] * .[1]' /etc/docker/daemon.json /opt/manager-admission-guard/deploy/daemon.authorization-plugins.json > /etc/docker/daemon.json.new
 mv /etc/docker/daemon.json.new /etc/docker/daemon.json
 systemctl reload docker
 journalctl -u docker --since -1min | grep -i -E 'reload|authz|authorization'
 ```
 
-Verify: `printf 'FROM scratch
-' | docker build -` must fail with `authorization denied by plugin manager-build-refusal` and name frost-fang; `docker info`, `docker service ls` and `docker pull alpine:3.22` must still work.
+Verify, as an unprivileged user:
+
+```sh
+printf 'FROM scratch\n' | docker build -                     # refused: "authorization denied by plugin manager-build-refusal ... frost-fang"
+docker buildx create --name refusal-probe --driver docker-container --bootstrap   # refused
+docker info >/dev/null && docker service ls >/dev/null && docker pull -q alpine:3.22
+timeout 10 docker events --since 10m --until 1s | head -1     # streaming responses still pass
+docker run --rm alpine:3.22 true                              # helper containers still run
+docker exec "$(docker ps -q | head -1)" true                  # hijacked exec still works
+DOCKER_BUILDKIT=0 docker builder prune -f --filter until=100000h   # Engine cache prune stays allowed
+```
 
 Verify with a throwaway container: `docker run --rm --name pgtest-guard-check alpine sleep 60` must stop within seconds and leave a `refuse` row; `docker run -d --name guard-cap-check alpine sleep 60` must show `HostConfig.Memory=1073741824` and an `admit` row.
 
