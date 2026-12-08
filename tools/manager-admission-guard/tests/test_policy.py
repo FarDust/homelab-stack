@@ -40,7 +40,7 @@ def test_exempt_label_is_left_alone():
 
 
 def test_test_job_name_is_refused_on_a_calm_host():
-    decision = decide(POLICY, CALM, container("pgtest-topicdeliv-1796733540"), 1)
+    decision = decide(POLICY, CALM, container("pgtest-topicdeliv-7"), 1)
     assert decision.verdict is Verdict.REFUSE
     assert "frost-fang" in decision.reason
 
