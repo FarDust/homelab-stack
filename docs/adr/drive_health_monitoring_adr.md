@@ -100,8 +100,9 @@ drives were named by device ids (`sdc`, `PhysicalDrive3`).
   create a new series, and an alert keeps its identity until the reason really changes (a growing defect count does
   change it; the state alerts wait 5 min, 10 min and 30 min so they still fire on a drive that keeps degrading).
 - Stale and missing data, the same in the dashboard and cluster-console: a host whose last run is older than one hour
-  keeps a bad state and turns "Bien" into "Sin dato"; a drive seen in the last 7 days that no longer reports keeps its
-  last bad state with "el disco dejó de aparecer", or shows "Sin dato"; a drive that answers no SMART read shows
+  keeps a bad state and turns "Bien" into "Sin dato"; a drive seen in the last 7 days that no longer reports keeps the
+  worst state of its last 7 days with "el disco dejó de aparecer" (a reason change starts a new series, so the worse
+  one wins), or shows "Sin dato"; a drive that answers no SMART read shows
   "Sin dato". The five tiles count the same rows as the table.
 - Alerts follow the states: `drive_health_replace_now` (Cambiar ya, critical), `drive_health_replace_soon`
   (Cambiar pronto, warning), `drive_health_watch` (Vigilar, maintenance), `drive_health_errors_growing` (Empeora),
