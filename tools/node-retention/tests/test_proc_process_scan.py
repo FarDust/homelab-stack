@@ -283,7 +283,9 @@ def test_unreadable_threads_of_a_zombie_leader_fail_closed(monkeypatch: pytest.M
 def test_a_live_thread_without_its_links_fails_closed_after_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     proc = _zombie_leader_with_a_live_thread(monkeypatch, [ZOMBIE])
     proc.links.clear()  # thread 43 is alive (state S) but none of its references can be read
-    with pytest.raises(IncompleteProcessScanError, match=r"process reference vanished while process remains: /proc/42 "):
+    with pytest.raises(
+        IncompleteProcessScanError, match=r"process reference vanished while process remains: /proc/42 "
+    ):
         ProcProcesses().open_paths()
 
 
