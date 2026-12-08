@@ -1,16 +1,21 @@
 # Changelog
 
-## 0.13.1
+## 0.14.0
+
+MINOR, not PATCH: besides the fix, every run prints a new grouped skip-reason summary (a backward-compatible
+addition to the human output; `--json` is unchanged).
 
 - Fix: the collector's own reads no longer reset a tree's idle clock. The source custody check hashed every tracked
   file with a plain open and ran git, which reads `.git` and every `.gitignore`; on a `relatime` tmpfs that refreshed
   their atimes, so after any run that judged a tree without removing it (a dry run, a `plan`, a tree kept for another
   reason) every later run saw it as "used 0.0 h ago" and the 24 h and 48 h rules stopped firing for another window.
   Hashing now opens with `O_NOATIME` (a plain open only on EPERM for another user's file), and `stats` counts Git
-  metadata (below `.git`, `.gitignore`, `.gitattributes`, `.gitmodules`) by mtime only. Every keep rule is unchanged:
+  metadata (below `.git`, the `.git` file of a linked worktree or submodule, `.gitignore`, `.gitattributes`,
+  `.gitmodules`) by mtime only. Every keep rule is unchanged:
   open file or cwd, container mount, socket, running job of the ledger, recent write or work-tree read, Git custody.
-- Every `plan`, `apply` and `shm-gc` run prints its skip reasons grouped with counts and an example path, so the
-  journal says why entries were kept instead of only how many.
+- Every `plan`, `apply` and `shm-gc` run prints its skip reasons grouped with counts and an example path (the ten
+  largest groups, then an "N more groups" line), so the journal says why entries were kept instead of only how many.
+- The self-read regression tests fail instead of skipping when `CI` is set and no filesystem records reads.
 
 ## 0.13.0
 

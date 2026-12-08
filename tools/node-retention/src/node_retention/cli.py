@@ -104,10 +104,15 @@ def _render(plan: Plan) -> None:
         f"[bold]plan frees up to {_gib(plan.total_bytes)}[/] in {len(plan.candidates)} entries "
         f"({_gib(plan.root_reclaimable_bytes)} on the floor's filesystem); {len(plan.skipped)} skipped"
     )
-    for count, size, reason, example in skip_summary.summarize(plan.skipped):
+    summary = skip_summary.summarize(plan.skipped)
+    for group in summary.groups:
         err.print(
-            f"  skipped {count} ({_gib(size)}): {escape(reason)} [dim](e.g. {escape(example)})[/]", highlight=False
+            f"  skipped {group.count} ({_gib(group.size_bytes)}): {escape(group.reason)} "
+            f"[dim](e.g. {escape(group.example)})[/]",
+            highlight=False,
         )
+    if summary.more_groups:
+        err.print(f"  ... {summary.more_groups} more groups ({summary.more_entries} entries)", highlight=False)
     if plan.floor_step_days is not None:
         err.print(f"[yellow]root floor step-down used, smallest age gate {plan.floor_step_days:g} days[/]")
     if plan.floor_unmet_reason:

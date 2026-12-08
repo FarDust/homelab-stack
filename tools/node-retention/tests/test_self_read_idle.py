@@ -61,7 +61,10 @@ def atime_dir(tmp_path: Path) -> Iterator[Path]:
             shutil.rmtree(directory, ignore_errors=True)
             return
         shutil.rmtree(directory, ignore_errors=True)
-    pytest.skip("no writable filesystem here records reads in atime")
+    message = "no writable filesystem here records reads in atime"
+    if os.environ.get("CI"):
+        pytest.fail(f"{message}: the self-read regression tests cannot run, so CI would pass without them")
+    pytest.skip(message)
 
 
 def _age_everything(root: Path, seconds: float) -> None:
@@ -93,6 +96,47 @@ def _pushed_job_tree(base: Path, name: str) -> Path:
     return tree
 
 
+def _tree_with_linked_worktree(base: Path) -> Path:
+    """A pushed clone plus a detached linked worktree inside the same tree: the worktree's `.git` is a file."""
+    tree = _pushed_job_tree(base, "lane-wt")
+    _git(tree / "src", "worktree", "add", "-q", "--detach", str(tree / "wt"))
+    assert (tree / "wt" / ".git").is_file()
+    _age_everything(tree, OLD)
+    return tree
+
+
+def _tree_with_submodule(base: Path) -> Path:
+    """A pushed superproject checkout whose submodule's `.git` is a file pointing into `.git/modules`."""
+    sub_tree = _pushed_job_tree(base, "lane-subsrc")
+    sub_remote = base / "lane-subsrc-remote.git"
+    remote = base / "lane-sm-remote.git"
+    _git(base, "init", "--bare", "-q", str(remote))
+    seed = base / "lane-sm-seed"
+    seed.mkdir()
+    _git(seed, "init", "-q")
+    _git(seed, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "-b", "main", str(sub_remote), "sub")
+    _git(seed, "commit", "-q", "-m", "sub")
+    _git(seed, "push", "-q", str(remote), "HEAD:refs/heads/main")
+    tree = base / "agent-jobs" / "lane-sm"
+    tree.mkdir(parents=True)
+    _git(
+        tree,
+        "-c",
+        "protocol.file.allow=always",
+        "clone",
+        "-q",
+        "--recurse-submodules",
+        "--branch",
+        "main",
+        str(remote),
+        "src",
+    )
+    assert (tree / "src" / "sub" / ".git").is_file()
+    shutil.rmtree(sub_tree)
+    _age_everything(tree, OLD)
+    return tree
+
+
 # -- adapters ---------------------------------------------------------------------------------------------------
 
 
@@ -100,11 +144,12 @@ def _pushed_job_tree(base: Path, name: str) -> Path:
 def test_stats_count_git_metadata_by_mtime_only(tmp_path: Path) -> None:
     tree = tmp_path / "t"
     (tree / "src" / ".git" / "objects").mkdir(parents=True)
-    for rel in ("src/a.txt", "src/.gitignore", "src/.git/index", "src/.git/objects/ab"):
+    (tree / "wt").mkdir()
+    for rel in ("src/a.txt", "src/.gitignore", "src/.git/index", "src/.git/objects/ab", "wt/.git"):
         (tree / rel).write_text("x")
     _age_everything(tree, OLD)
     now = time.time()
-    for rel in ("src/.gitignore", "src/.git/index", "src/.git/objects/ab"):
+    for rel in ("src/.gitignore", "src/.git/index", "src/.git/objects/ab", "wt/.git"):
         os.utime(tree / rel, (now, now - OLD))  # read just now, written long ago
     stats = LocalFileSystem().stats(str(tree))
     assert now - stats.newest_ts > OLD - 60  # reads of Git metadata are not a use
@@ -179,6 +224,20 @@ def test_a_custody_check_leaves_the_idle_clock_where_it_was(atime_dir: Path) -> 
     before = fs.stats(str(tree)).newest_ts
     assert GitCustody().unpreserved_work(str(tree)) is None
     assert fs.stats(str(tree)).newest_ts == pytest.approx(before, abs=1.0)
+
+
+@linux_only
+@needs_git
+@pytest.mark.parametrize("build", [_tree_with_linked_worktree, _tree_with_submodule], ids=["worktree", "submodule"])
+def test_a_gitfile_read_by_the_custody_check_leaves_the_idle_clock_where_it_was(atime_dir: Path, build) -> None:
+    tree = build(atime_dir)
+    fs = LocalFileSystem()
+    before = fs.stats(str(tree)).newest_ts
+    assert time.time() - before > OLD - 60
+    assert GitCustody().unpreserved_work(str(tree)) is None
+    assert fs.stats(str(tree)).newest_ts == pytest.approx(before, abs=1.0)
+    plan = _planner(atime_dir, _ports()).build_shm()
+    assert str(tree) in [c.path for c in plan.candidates], {s.path: s.reason for s in plan.skipped}
 
 
 # -- the skip rule, end to end with the real filesystem and custody adapters ------------------------------------
@@ -272,7 +331,18 @@ def test_custody_unknown_is_not_hidden_by_the_summary() -> None:
         ),
     ]
     assert reason_class("used 3.5 h ago, gate 24 h") == "used N h ago, gate N h"
-    assert summarize(skipped) == [
+    assert reason_class('git ls-files in "/dev/shm/x y/r" failed') == "git ls-files in <path> failed"
+    summary = summarize(skipped)
+    assert [(g.count, g.size_bytes, g.reason, g.example) for g in summary.groups] == [
         (2, 15, "used N h ago, gate N h", "/dev/shm/agent-jobs/a"),
         (1, 1, "source custody unknown: git ls-files in <path> failed", "/dev/shm/x"),
     ]
+    assert (summary.more_groups, summary.more_entries) == (0, 0)
+
+
+def test_groups_past_the_limit_are_counted_not_dropped() -> None:
+    skipped = [Skipped(path=f"/p/{i}", size_bytes=1, reason=f"rule {chr(97 + i)}") for i in range(12)]
+    skipped.append(Skipped(path="/p/x", size_bytes=1, reason="rule a"))
+    summary = summarize(skipped, limit=10)
+    assert len(summary.groups) == 10 and summary.groups[0].reason == "rule a"
+    assert (summary.more_groups, summary.more_entries) == (2, 2)

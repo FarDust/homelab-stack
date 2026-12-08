@@ -26,8 +26,9 @@ from node_retention.domain.rules import in_use
 _OCTAL = re.compile(r"\\([0-7]{3})")
 # The row's own timestamp, readable even when the rest of the line is not JSON.
 _ROW_TS = re.compile(r'^\{"ts":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"')
-# Work-tree files that git itself reads (`ls-files --others --exclude-standard` reads every `.gitignore`).
-GIT_METADATA_FILES = frozenset({".gitignore", ".gitattributes", ".gitmodules"})
+# Work-tree files that git itself reads: a `.git` file (linked worktree, submodule) on every command, and every
+# `.gitignore` for `ls-files --others --exclude-standard`.
+GIT_METADATA_FILES = frozenset({".git", ".gitignore", ".gitattributes", ".gitmodules"})
 
 
 class LocalFileSystem:
@@ -106,7 +107,8 @@ class LocalFileSystem:
 
         Only regular files contribute an atime: listing a directory or following a symlink updates those
         timestamps, so counting them would make the scan itself look like a recent use. Git metadata (files below
-        a `.git` directory, `.gitignore`, `.gitattributes`, `.gitmodules`) contributes its mtime only: every git
+        a `.git` directory, a `.git` file of a linked worktree or submodule, `.gitignore`, `.gitattributes`,
+        `.gitmodules`) contributes its mtime only: every git
         command reads it, the source custody check included, so its atime records the collector's own check rather
         than a use of the tree (docs/adr/node_disk_retention_adr.md, "Idle time ignores the collector's own reads").
         Hardlinked files are counted once (uv and npm caches hardlink heavily).
