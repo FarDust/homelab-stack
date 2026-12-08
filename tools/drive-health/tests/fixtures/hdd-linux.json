@@ -6,6 +6,10 @@
  "serial_number": "FIXTURE-HDD-LINUX",
  "model_name": "WDC WD10EZEX-60WN4A0",
  "firmware_version": "01.01A01",
+ "user_capacity": {
+  "blocks": 1953525168,
+  "bytes": 1000204886016
+ },
  "rotation_rate": 7200,
  "smart_status": {
   "passed": true

@@ -136,7 +136,18 @@ def parse(document: dict[str, Any], *, windows: bool = False, nvme_namespaces: d
         media=media,
         values=values,
         self_test=_self_test(document),
+        capacity_bytes=_capacity(document),
     )
+
+
+def _capacity(document: dict[str, Any]) -> int | None:
+    """Size in bytes; optional because some USB bridges hide it."""
+    capacity = document.get("user_capacity") or {}
+    if "bytes" in capacity:
+        return int(capacity["bytes"])
+    if "nvme_total_capacity" in document:
+        return int(document["nvme_total_capacity"])
+    return None
 
 
 def _self_test(document: dict[str, Any]) -> SelfTest | None:

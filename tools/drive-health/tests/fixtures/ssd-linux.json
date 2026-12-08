@@ -6,6 +6,10 @@
  "serial_number": "FIXTURE-SSD-LINUX",
  "model_name": "KINGSTON SUV400S37120G",
  "firmware_version": "0C3FD6SD",
+ "user_capacity": {
+  "blocks": 234441648,
+  "bytes": 120034123776
+ },
  "rotation_rate": 0,
  "smart_status": {
   "passed": true

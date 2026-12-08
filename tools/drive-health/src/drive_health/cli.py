@@ -10,14 +10,15 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
-from drive_health.adapters import platform
+from drive_health.adapters import locations, platform
 from drive_health.adapters.publishers import LocalTextfile, WslTextfile
 from drive_health.adapters.smartctl_cli import SmartctlSource
 from drive_health.application.collect import Collection, Collector
 from drive_health.config import Settings
-from drive_health.domain.assessment import assess
+from drive_health.domain import wording
 from drive_health.domain.models import DriveHealthError
 from drive_health.domain.ratings import load_ratings
+from drive_health.domain.verdict import judge
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
 errors = Console(stderr=True)
@@ -40,23 +41,28 @@ def _collector(settings: Settings) -> Collector:
         nvme_namespaces=platform.nvme_namespaces(),
         exclude=frozenset(settings.exclude),
         io_counters=platform.windows_io_counters if windows else None,
+        locate=locations.windows_locations if windows else locations.linux_locations,
     )
 
 
 def _report(collection: Collection) -> None:
     for drive in collection.drives:
-        verdict = assess(drive)
+        verdict = judge(drive)
         typer.echo(
             json.dumps(
                 {
                     "device": drive.device,
-                    "model": drive.model,
-                    "media": drive.media,
-                    "status": verdict.status.name,
-                    "issues": verdict.issues,
-                }
+                    "disk": wording.identity(None, drive),
+                    "state": verdict.state,
+                    "reason": verdict.reason,
+                    "action": verdict.action,
+                    "findings": [f.text for f in verdict.findings],
+                },
+                ensure_ascii=False,
             )
         )
+    if collection.location_error is not None:
+        errors.print(f"{collection.location_error}; drives are published with location 'sin dato'", markup=False)
     for device in collection.asleep:
         errors.print(f"{device}: in standby, left asleep", markup=False)
     for failure in collection.failures:
