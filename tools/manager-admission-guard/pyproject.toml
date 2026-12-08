@@ -1,12 +1,14 @@
 [project]
 name = "manager-admission-guard"
-version = "0.2.0"
-description = "Admission control for ad-hoc (non-Swarm) containers on the Swarm manager"
+version = "0.3.0"
+description = "Admission control for ad-hoc containers and image builds on the Swarm manager"
 requires-python = ">=3.12"
 dependencies = [
     "docker>=7.1,<8",
     "pydantic-settings>=2.6,<3",
     "requests>=2.32,<3",
+    "starlette>=0.40,<1",
+    "uvicorn>=0.32,<1",
     "urllib3>=2,<3",
     "rich>=13.9",
     "typer>=0.12",
@@ -16,7 +18,7 @@ dependencies = [
 manager-admission-guard = "manager_admission_guard.cli:app"
 
 [dependency-groups]
-dev = ["pytest>=8.3", "ruff>=0.8"]
+dev = ["httpx>=0.27", "pytest>=8.3", "ruff>=0.8"]
 
 [build-system]
 requires = ["hatchling"]

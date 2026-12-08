@@ -1,0 +1,16 @@
+[Unit]
+Description=Docker authorization plugin socket that refuses image builds on the Swarm manager
+Documentation=https://github.com/FarDust/homelab-stack/blob/main/docs/adr/manager_build_refusal_adr.md
+# The Engine finds plugin sockets here; systemd holds it so requests queue while the service restarts.
+Before=docker.service
+
+[Socket]
+ListenStream=/run/docker/plugins/manager-build-refusal.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0700
+Accept=no
+
+[Install]
+WantedBy=sockets.target

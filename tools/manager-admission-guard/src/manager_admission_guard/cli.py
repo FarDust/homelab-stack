@@ -1,21 +1,25 @@
 """Composition root: settings, adapters and the guard loop."""
 
 import json
+import os
 import re
 from pathlib import Path
 from time import time
 
 import typer
+import uvicorn
 from docker import APIClient
 from docker.errors import DockerException
 from pydantic import Field, PositiveInt, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from rich.console import Console
 
+from manager_admission_guard.adapters.authz_api import create_app
 from manager_admission_guard.adapters.docker_engine import DockerEngine
 from manager_admission_guard.adapters.ledger import JsonlLedger, LedgerError
 from manager_admission_guard.adapters.procfs import ProcfsError, ProcfsSignals
 from manager_admission_guard.application.guard import AdmissionGuard, EngineError
+from manager_admission_guard.domain.build_policy import BuildPolicy
 from manager_admission_guard.domain.policy import Caps, Policy
 
 app = typer.Typer(no_args_is_help=True)
@@ -31,8 +35,16 @@ class Settings(BaseSettings):
     cpu_refuse_pct: float = 85.0
     memory_refuse_pct: float = 10.0
     min_swap_free_mib: PositiveInt = 256
-    test_job_patterns: list[str] = [r"^pgtest-", r"^di-ci-", r"-bench-", r"-pr\d+-pg$", r"^di-web"]
-    exempt_name_patterns: list[str] = [r"^buildx_buildkit_"]
+    # buildx builders are refused too: builds run on frost-fang (docs/adr/manager_build_refusal_adr.md).
+    test_job_patterns: list[str] = [
+        r"^pgtest-",
+        r"^di-ci-",
+        r"-bench-",
+        r"-pr\d+-pg$",
+        r"^di-web",
+        r"^buildx_buildkit_",
+    ]
+    exempt_name_patterns: list[str] = []
     cap_cpu_shares: PositiveInt = 128
     cap_cpus_milli: int = Field(default=1000, ge=10)  # quota >= 1 ms per 100 ms period
     cap_memory_mib: PositiveInt = 1024
@@ -87,6 +99,38 @@ def signals() -> None:
         console.print(str(exc), markup=False)
         raise typer.Exit(1) from exc
     print(json.dumps(reading.__dict__))
+
+
+class AuthzSettings(BaseSettings):
+    """Build refusal plugin; see docs/adr/manager_build_refusal_adr.md."""
+
+    model_config = SettingsConfigDict(env_prefix="MANAGER_BUILD_REFUSAL_")
+    manager: str = Field(default="fardustdev", min_length=1)
+    build_node: str = Field(default="frost-fang", min_length=1)
+
+
+SYSTEMD_FIRST_FD = 3
+
+
+@app.command()
+def authz() -> None:
+    """Serve the Docker authorization plugin that refuses image builds, on the systemd-activated socket."""
+    try:
+        settings = AuthzSettings()
+    except ValidationError as exc:
+        console.print("Invalid MANAGER_BUILD_REFUSAL settings", markup=False)
+        raise typer.Exit(2) from exc
+    if os.environ.get("LISTEN_FDS") != "1" or os.environ.get("LISTEN_PID") != str(os.getpid()):
+        console.print("expected exactly one socket from systemd (manager-build-refusal.socket)", markup=False)
+        raise typer.Exit(2)
+
+    def record(row: dict[str, object]) -> None:
+        print(json.dumps({"ts": time(), **row}), flush=True)
+
+    policy = BuildPolicy(manager=settings.manager, build_node=settings.build_node)
+    config = uvicorn.Config(create_app(policy, record), fd=SYSTEMD_FIRST_FD, access_log=False, lifespan="off")
+    uvicorn.Server(config).run()
+    raise typer.Exit(1)  # the server only returns when it stops
 
 
 @app.command()

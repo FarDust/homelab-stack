@@ -27,7 +27,7 @@ Two gaps let it happen. Login sessions share the CPU with Swarm on equal terms: 
    - refuse (stop within 10 s) when the name matches a test-job pattern (`^pgtest-`, `^di-ci-`, `-bench-`, `-pr<N>-pg$`, `^di-web`): tests run on `frost-fang` through `lane-run.sh`;
    - refuse when more than 2 ad-hoc containers run, memory PSI some avg60 is 10 % or more, swap free is under 256 MiB (only near exhaustion: cold swapped pages stay out for days, and active thrash shows in memory PSI), or CPU PSI some avg60 is 85 % or more;
    - otherwise cap it at CPU shares 128 (Swarm tasks have 1024), 1 CPU and 1 GiB with no swap, never loosening a limit the job set itself, so an oversized job fails itself instead of swapping the manager;
-   - leave alone containers labelled `io.tralmor.manager-admission=exempt` (for a canonical operation that needs more), the long-lived buildx builder of `cluster-utils` (`^buildx_buildkit_`, also outside the count) and Swarm tasks;
+   - leave alone containers labelled `io.tralmor.manager-admission=exempt` (for a canonical operation that needs more), and Swarm tasks; buildx builders (`^buildx_buildkit_`) were exempt until 0.3.0 and are refused since, see [manager_build_refusal_adr.md](manager_build_refusal_adr.md);
    - at start-up and after every restart, cap the ad-hoc containers already running (they are not stopped: the guard did not see them start) and follow events from the start time, so a restart gap leaves nothing uncapped;
    - count against the budget only ad-hoc containers that are not exempt by label or name; in a burst the count is taken when each start event is handled, so the earliest container of a burst can be the one refused;
    - verify each cap: Engine warnings or limits that do not read back are a failure, not an admit;
@@ -41,7 +41,7 @@ The cap-and-admit path keeps canonical tools working: `cluster-utils` and `node-
 
 ## Alternatives
 
-- Docker authorization plugin to refuse at create time: needs a daemon configuration change and restart of the only manager; rejected under the no-daemon-restart rule. The start-event guard reaches the same outcome within seconds.
+- Docker authorization plugin to refuse at create time: rejected here on the assumption that it needs a daemon restart. That assumption was wrong (`authorization-plugins` reloads with SIGHUP); superseded for builds by [manager_build_refusal_adr.md](manager_build_refusal_adr.md). Containers stay with the start-event guard, which also applies the pressure budget and caps.
 - `cgroup-parent` for all ad-hoc containers: also a daemon setting.
 - A wrapper around the `docker` CLI for the login account: advisory, bypassed by any SDK or absolute path.
 - Raising healthcheck timeouts: hides the starvation and lengthens real outages.

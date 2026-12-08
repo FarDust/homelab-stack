@@ -1,0 +1,3 @@
+{
+  "authorization-plugins": ["manager-build-refusal"]
+}

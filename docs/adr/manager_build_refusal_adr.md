@@ -1,0 +1,50 @@
+# Refuse image builds on the Swarm manager at the Engine API
+
+Status: accepted, 2026-12-08. Amends the alternatives of [manager_admission_guard_adr.md](manager_admission_guard_adr.md).
+
+## Context
+
+`fardustdev` is the only Swarm manager (2 vCPUs). Builds and tests on it starve the Swarm services and raft (see the guard ADR for the 2026-12-08 incident). The rule is that builds and tests run on `frost-fang`.
+
+The admission guard follows container start events, so it sees containers that tests start, but a build does not start a container: `docker build`, `docker compose build` and `docker buildx build` with the default `docker` driver run inside dockerd through `POST /build`, `POST /session` and `POST /grpc`. A buildx `docker-container` builder is a long-lived `buildx_buildkit_*` container that receives each build through `POST /containers/{name}/exec`. Many scripts in several repositories could still build on the manager this way (deploy helpers, release runbooks, CI fallbacks, mod builders). Patching each one leaves the next one open; the control belongs at the one point every build passes through, the Engine API of the manager.
+
+The production needs of the manager were checked on 2026-12-08: Swarm deploys (`docker stack deploy`, service create and update), image pulls, `docker run --rm` helpers of `cluster-utils` and the node retention jobs, and the guard's own Engine calls. None of them builds. The only build path in production tooling was `cluster-utils deploy build-service` (the trust-agent image, published to the registry by tag); it now targets the build node by default. The manager-only `main-cluster-utils-mcp:latest` image was last built on 2026-04-01; its next build runs on the build node and is pushed to the registry.
+
+## Decision
+
+1. A Docker [authorization plugin](https://docs.docker.com/engine/extend/plugins_authorization/) on the manager refuses image builds. It is the `authz` command of `tools/manager-admission-guard` (Starlette on uvicorn), on a socket that systemd holds at `/run/docker/plugins/manager-build-refusal.sock`. It refuses:
+   - `/build`, `/session` and `/grpc` with any API version prefix (classic builder, BuildKit session and controller); `/build/prune` and `/build/cancel` stay allowed;
+   - container create named `buildx_buildkit_*` or from a `buildkit` image (any registry, tag or digest);
+   - `start` and `exec` on containers named `buildx_buildkit_*`.
+   Every other request is allowed; responses are not inspected. The refusal reaches the client as `Error response from daemon: authorization denied by plugin manager-build-refusal: ... Build on frost-fang instead ...`.
+2. The Engine loads the plugin through `"authorization-plugins": ["manager-build-refusal"]` in `/etc/docker/daemon.json` and a configuration reload (`systemctl reload docker`, SIGHUP). `authorization-plugins` is one of the options the Engine documents as reloadable without restarting the daemon ([configuration reload behavior](https://docs.docker.com/reference/cli/dockerd/#configuration-reload-behavior)); containers, Swarm tasks and raft are not touched. The guard ADR rejected an authorization plugin because it assumed a restart; that assumption was wrong.
+3. The guard refuses containers named `^buildx_buildkit_` (it exempted them before), so a builder that is started by container ID, which the plugin does not resolve, is stopped within seconds.
+4. An unreadable authorization request (missing method or URI, body that is not base64, a container create body that is not a JSON object) is answered with `Err`: the Engine denies it and shows the error. It never reads as an allow.
+5. systemd socket activation: the socket unit holds the listening socket before `docker.service`, so Engine calls queue while the service restarts instead of failing. The service runs as a dynamic user with no network, no Docker socket and no state; refusals and errors go to the journal as JSON lines without query strings or bodies.
+
+## Alternatives
+
+- [opa-docker-authz](https://github.com/open-policy-agent/opa-docker-authz) (Open Policy Agent project, CNCF graduated; 110 stars on 2026-12-08, OPA itself 12.5k; Apache-2.0): meets the library bar and is the general-purpose choice. Its deny message is fixed (`request rejected by administrative policy`), so a refused build cannot say where to build instead, and a Rego policy plus a managed plugin image is more machinery than three path rules. Rejected for the message; it remains the choice if the policy grows past path and name rules.
+- `docker/go-plugins-helpers` (the Engine's own Go SDK) in a new Go binary: the protocol is three JSON endpoints, and the repository's tools are Python or Rust. The Python adapter uses Starlette (12.9k stars on 2026-12-08, BSD-3-Clause) and uvicorn (11.3k stars, BSD-3-Clause), both above the 1,000-star bar.
+- Extending the start-event guard only: it cannot see `/build`, `/session` or `/grpc`, which start no container.
+- A wrapper around the `docker` CLI or a buildx configuration on the manager: advisory, bypassed by an absolute path, the Engine SDK or `DOCKER_HOST` from another machine.
+- BuildKit configuration (`buildkitd.toml`, worker limits): bounds a build instead of refusing it; the manager should run none.
+
+## Consequences
+
+- Every Engine API call on the manager now makes two extra local calls (request and response). Measured after rollout (see Verification). If the plugin service is down the socket still accepts and systemd restarts the service; if it cannot start at all, Engine API calls on the manager fail. Swarm tasks keep running, because the orchestrator does not use the API; Traefik and other API consumers keep their last state. Rollback restores the API in one reload.
+- A legitimate manager build would need the rollback. None exists today; a future need is a new decision in this ADR, not an exemption header (headers are set by any client).
+- `cluster-utils deploy build-service` from the manager fails until the manager has SSH access to the build node; run it from a machine that has it, or on the build node.
+- The plugin trusts the Engine's request. Anyone with the Docker socket is root and can remove the plugin; like the guard, it stops careless jobs, not hostile ones.
+
+## Rollout and rollback
+
+Install as in the tool README: install the package, `systemctl enable --now manager-build-refusal.socket`, check that the socket answers `Plugin.Activate`, merge `deploy/daemon.authorization-plugins.json` into `/etc/docker/daemon.json` (keep a dated copy), `systemctl reload docker`, and verify.
+
+Rollback: restore the dated `daemon.json` copy, `systemctl reload docker`, then `systemctl disable --now manager-build-refusal.socket manager-build-refusal.service`. The order matters: disable the socket only after the Engine has stopped using the plugin.
+
+## Verification
+
+- Off the manager: `uv run --frozen --project tools/manager-admission-guard pytest tools/manager-admission-guard/tests` (policy table for refused and allowed endpoints, protocol adapter, malformed input, CLI socket check).
+- On the manager, the smallest probe: a `docker build` of a one-line Dockerfile from stdin is refused with the message naming `frost-fang`; `docker buildx create --driver docker-container` is refused; `docker pull`, `docker service ls`, a `docker run --rm alpine true` helper and a service update still work; `docker info` latency before and after.
+- Review date: 2027-01-08, with the journal count of refusals and errors.

@@ -4,10 +4,13 @@ Runs on the Swarm manager. For every container that starts without a Swarm task 
 
 - refuses (stops) it when its name matches a test-job pattern, when more than `max_adhoc` ad-hoc containers run, or when memory PSI, swap headroom or CPU PSI are past their thresholds;
 - otherwise caps it at CPU shares 128, 1 CPU and 1 GiB with no swap, never loosening a limit the job set itself;
-- leaves alone Swarm tasks, the long-lived buildx builder (`^buildx_buildkit_`, outside the budget count) and containers labelled `io.tralmor.manager-admission=exempt`;
+- refuses buildx builder containers (`^buildx_buildkit_`): builds run on frost-fang;
+- leaves alone Swarm tasks and containers labelled `io.tralmor.manager-admission=exempt`;
 - writes each decision to `/var/lib/manager-admission-guard/decisions.jsonl` and the journal.
 
 The [ADR](../../docs/adr/manager_admission_guard_adr.md) gives the reasons and thresholds. Settings use the `MANAGER_ADMISSION_GUARD_` prefix (see `cli.py`).
+
+The `authz` command is a Docker authorization plugin that refuses image builds on the manager (`/build`, `/session`, `/grpc` and buildx builder containers) with a message that points to the build node. It runs on the systemd socket `/run/docker/plugins/manager-build-refusal.sock`; settings use the `MANAGER_BUILD_REFUSAL_` prefix (`manager`, `build_node`). Decision: [manager_build_refusal_adr.md](../../docs/adr/manager_build_refusal_adr.md).
 
 Run the tests off the manager: `uv run --frozen --project tools/manager-admission-guard pytest tools/manager-admission-guard/tests`.
 
@@ -22,16 +25,45 @@ UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR=/opt/manager-admission-guard/.python \
   UV_PROJECT_ENVIRONMENT=/opt/manager-admission-guard/.venv \
   uv sync --frozen --reinstall --no-dev --python 3.13 --managed-python
 install -m 0644 deploy/manager-admission-guard.service /etc/systemd/system/manager-admission-guard.service
+install -m 0644 deploy/manager-build-refusal.socket deploy/manager-build-refusal.service /etc/systemd/system/
 install -d -m 0755 /etc/systemd/system/user.slice.d
 install -m 0644 deploy/user-slice-weight.conf /etc/systemd/system/user.slice.d/50-manager-cpu-weight.conf
 systemctl daemon-reload
 systemctl enable --now manager-admission-guard.service
+systemctl restart manager-admission-guard.service   # pick up a new version
 cat /sys/fs/cgroup/user.slice/cpu.weight   # expect 20
 ```
+
+Enable the build refusal plugin (once; a configuration reload, not a daemon restart):
+
+```sh
+set -eu
+systemctl enable --now manager-build-refusal.socket
+# The plugin must answer before the Engine uses it.
+curl -sf --unix-socket /run/docker/plugins/manager-build-refusal.sock -X POST http://plugin/Plugin.Activate   # {"Implements":["authz"]}
+cp -p /etc/docker/daemon.json /etc/docker/daemon.json.pre-build-refusal-$(date -u +%Y%m%dT%H%M%SZ)
+jq -s '.[0] * .[1]' /etc/docker/daemon.json deploy/daemon.authorization-plugins.json > /etc/docker/daemon.json.new
+mv /etc/docker/daemon.json.new /etc/docker/daemon.json
+systemctl reload docker
+journalctl -u docker --since -1min | grep -i -E 'reload|authz|authorization'
+```
+
+Verify: `printf 'FROM scratch
+' | docker build -` must fail with `authorization denied by plugin manager-build-refusal` and name frost-fang; `docker info`, `docker service ls` and `docker pull alpine:3.22` must still work.
 
 Verify with a throwaway container: `docker run --rm --name pgtest-guard-check alpine sleep 60` must stop within seconds and leave a `refuse` row; `docker run -d --name guard-cap-check alpine sleep 60` must show `HostConfig.Memory=1073741824` and an `admit` row.
 
 ## Rollback
+
+Build refusal first, in this order (the Engine must stop using the plugin before its socket goes):
+
+```sh
+cp -p /etc/docker/daemon.json.pre-build-refusal-<stamp> /etc/docker/daemon.json
+systemctl reload docker
+systemctl disable --now manager-build-refusal.socket manager-build-refusal.service
+```
+
+Guard:
 
 ```sh
 systemctl disable --now manager-admission-guard.service
