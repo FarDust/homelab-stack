@@ -553,3 +553,57 @@ groups:
       summary: "Swarm manager {{ $labels.nodename }} CPU saturated: {{ $value | printf \"%.0f\" }} % of time some task waited for a CPU (PSI some > 90 % for 5 min)"
       description: "Healthchecks time out and Swarm restarts services at this level. Read the manager-admission-guard ledger (/var/lib/manager-admission-guard/decisions.jsonl) and the user.slice processes (agent test runs, builds) before touching services."
       runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/manager_admission_guard_adr.md"
+
+# Finance Compass scheduled Firefly sync (apps-finance-compass_sync, twice daily in America/Santiago).
+# Decision: FarDust/finance-compass docs/adr/private_deployment_adr.md ("Scheduled Firefly sync in the cluster").
+- name: finance-compass-sync
+  rules:
+  - alert: FinanceCompassSyncFailed
+    expr: finance_compass_source_sync_ok == 0
+    for: 30m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "Finance Compass: latest Firefly sync failed (connection {{ $labels.connection }})"
+      description: "The latest scheduled sync recorded an error; GET /api/v1/sources shows its error_code. Last good facts stay published with their own age."
+  - alert: FinanceCompassSyncNoRecentSuccess
+    expr: time() - finance_compass_source_last_success_timestamp_seconds > 30 * 3600
+    for: 15m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "Finance Compass: no successful Firefly sync for 30 hours (connection {{ $labels.connection }})"
+      description: "Two scheduled runs a day are expected. Check the apps-finance-compass_sync logs and the source run records."
+  - alert: FinanceCompassDataCutoffStale
+    # A successful sync whose 30-day window has no movement exports no cut-off; that is stale too.
+    expr: >-
+      (time() - finance_compass_source_data_as_of_timestamp_seconds > 14 * 86400)
+      or (finance_compass_source_sync_ok == 1
+        unless on(instance, connection) finance_compass_source_data_as_of_timestamp_seconds)
+    for: 1h
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "Finance Compass: latest Firefly movement is older than 14 days (connection {{ $labels.connection }})"
+      description: "Syncs succeed but the ledger has no movement in the last 14 days (or none in the 30-day window); statements or reconciliation have not been imported into Firefly."
+  - alert: FinanceCompassSyncSchedulerStale
+    expr: time() - finance_compass_sync_scheduler_heartbeat_timestamp_seconds > 900
+    for: 10m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "Finance Compass sync scheduler heartbeat is stale"
+      description: "The scheduler refreshes status every five minutes; a stale heartbeat means the process or its database access is stuck."
+  - alert: FinanceCompassSyncMetricsMissing
+    expr: absent(finance_compass_bound_sources) or finance_compass_bound_sources < 1
+    for: 15m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "Finance Compass sync metrics are missing or no source is bound"
+      description: "Prometheus has no finance_compass_bound_sources series (service down or not scraped) or no Firefly source is bound."

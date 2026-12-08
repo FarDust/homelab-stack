@@ -26,6 +26,9 @@ from node_retention.domain.rules import in_use
 _OCTAL = re.compile(r"\\([0-7]{3})")
 # The row's own timestamp, readable even when the rest of the line is not JSON.
 _ROW_TS = re.compile(r'^\{"ts":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"')
+# Work-tree files that git itself reads: a `.git` file (linked worktree, submodule) on every command, and every
+# `.gitignore` for `ls-files --others --exclude-standard`.
+GIT_METADATA_FILES = frozenset({".git", ".gitignore", ".gitattributes", ".gitmodules"})
 
 
 class LocalFileSystem:
@@ -103,14 +106,18 @@ class LocalFileSystem:
         """Allocated size plus newest mtime and atime.
 
         Only regular files contribute an atime: listing a directory or following a symlink updates those
-        timestamps, so counting them would make the scan itself look like a recent use. Hardlinked files
-        are counted once (uv and npm caches hardlink heavily).
+        timestamps, so counting them would make the scan itself look like a recent use. Git metadata (files below
+        a `.git` directory, a `.git` file of a linked worktree or submodule, `.gitignore`, `.gitattributes`,
+        `.gitmodules`) contributes its mtime only: every git
+        command reads it, the source custody check included, so its atime records the collector's own check rather
+        than a use of the tree (docs/adr/node_disk_retention_adr.md, "Idle time ignores the collector's own reads").
+        Hardlinked files are counted once (uv and npm caches hardlink heavily).
         """
         size, newest_m, newest_a, has_socket = 0, 0.0, 0.0, False
         seen: set[tuple[int, int]] = set()
-        stack = [path]
+        stack: list[tuple[str, bool]] = [(path, False)]
         while stack:
-            current = stack.pop()
+            current, in_git_dir = stack.pop()
             try:
                 st = os.lstat(current)
             except (FileNotFoundError, PermissionError) as exc:
@@ -119,7 +126,8 @@ class LocalFileSystem:
             newest_m = max(newest_m, st.st_mtime)
             has_socket = has_socket or stat.S_ISSOCK(st.st_mode)
             if stat.S_ISREG(st.st_mode):
-                newest_a = max(newest_a, st.st_atime)
+                if not in_git_dir and os.path.basename(current) not in GIT_METADATA_FILES:
+                    newest_a = max(newest_a, st.st_atime)
                 if st.st_nlink > 1:
                     if (st.st_dev, st.st_ino) in seen:
                         continue
@@ -128,7 +136,8 @@ class LocalFileSystem:
             if is_dir:
                 try:
                     with os.scandir(current) as it:
-                        stack.extend(entry.path for entry in it)
+                        below_git = in_git_dir or (current != path and os.path.basename(current) == ".git")
+                        stack.extend((entry.path, below_git) for entry in it)
                 except (PermissionError, FileNotFoundError) as exc:
                     raise IncompleteTreeError(f"cannot list candidate tree directory: {current}") from exc
         return TreeStats(size_bytes=size, newest_mtime=newest_m, newest_atime=newest_a, has_socket=has_socket)

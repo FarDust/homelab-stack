@@ -158,6 +158,14 @@ scrape_configs:
         type: "A"
         port: 4242
 
+  - job_name: "finance-compass-sync"
+    scrape_interval: 60s
+    dns_sd_configs:
+      - names:
+          - "tasks.apps-finance-compass_sync"
+        type: "A"
+        port: 9464
+
   - job_name: "postgres-exporter"
     scrape_interval: 15s
     dns_sd_configs:

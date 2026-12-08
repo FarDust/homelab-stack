@@ -11,6 +11,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from node_retention.adapters.docker_cli import DockerCli
@@ -25,7 +26,7 @@ from node_retention.adapters.lsof_scan import LsofCommand, UnverifiedNamespace
 from node_retention.adapters.open_prs import OpenPrsFile
 from node_retention.adapters.textfile import TextfilePublisher
 from node_retention.adapters.tree_provenance import WalkTreeProvenance
-from node_retention.application import guard_backoff
+from node_retention.application import guard_backoff, skip_summary
 from node_retention.application.applying import Applier
 from node_retention.application.handle_scan import HandleScanner, HandleStatus
 from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
@@ -103,6 +104,15 @@ def _render(plan: Plan) -> None:
         f"[bold]plan frees up to {_gib(plan.total_bytes)}[/] in {len(plan.candidates)} entries "
         f"({_gib(plan.root_reclaimable_bytes)} on the floor's filesystem); {len(plan.skipped)} skipped"
     )
+    summary = skip_summary.summarize(plan.skipped)
+    for group in summary.groups:
+        err.print(
+            f"  skipped {group.count} ({_gib(group.size_bytes)}): {escape(group.reason)} "
+            f"[dim](e.g. {escape(group.example)})[/]",
+            highlight=False,
+        )
+    if summary.more_groups:
+        err.print(f"  ... {summary.more_groups} more groups ({summary.more_entries} entries)", highlight=False)
     if plan.floor_step_days is not None:
         err.print(f"[yellow]root floor step-down used, smallest age gate {plan.floor_step_days:g} days[/]")
     if plan.floor_unmet_reason:

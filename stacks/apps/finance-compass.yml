@@ -7,7 +7,13 @@ version: '3.9'
 # Environment (.env): FINANCE_COMPASS_IMAGE (image with digest), LOCAL_DOMAIN.
 # Swarm secret: finance_compass_db_dsn_v<N> = DSN of the read-only API role, fetched from the trust-agent
 # postgres-dsn route and streamed into the secret (never written to the repository).
-# Schema migrations run as a one-shot job with the owner role; this service never changes the schema.
+# Schema migrations run as a one-shot job with the owner role; the api service never changes the schema.
+# sync service: `finance-compass sync-schedule` (APScheduler cron, America/Santiago) syncs every bound Firefly
+# source and publishes its report. Swarm secrets: finance_compass_owner_dsn_v<N> (owner role: recording runs and
+# publishing are writes) and finance_compass_firefly_token_v<N> (existing Firefly token, piped from Secret Manager
+# on the manager). Prometheus scrapes :9464; alerts FinanceCompassSync* are in stacks/main/configs/prometheus/alert.rules.
+# The source binding must reference the mounted secret before the first run:
+#   finance-compass connect-firefly ... --secret-resource swarm-secret:finance_compass_firefly_token --replace
 services:
   api:
     image: ${FINANCE_COMPASS_IMAGE?err}
@@ -78,7 +84,68 @@ services:
         - traefik.http.routers.finance-compass.middlewares=finance-compass-rate@swarm
         - traefik.http.middlewares.finance-compass-rate.ratelimit.average=30
         - traefik.http.middlewares.finance-compass-rate.ratelimit.burst=60
+  sync:
+    image: ${FINANCE_COMPASS_IMAGE?err}
+    command: [finance-compass, sync-schedule]
+    # tini forwards SIGTERM; the scheduler finishes the in-flight run before exiting.
+    init: true
+    stop_grace_period: 90s
+    user: '65532:65532'
+    networks: [default, prometheus]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - finance_compass_snapshots:/var/lib/finance-compass/snapshots
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 16777216
+    secrets:
+      - source: finance_compass_owner_dsn
+        target: finance_owner_dsn
+        uid: '65532'
+        gid: '65532'
+        mode: 0400
+      - source: finance_compass_firefly_token
+        target: finance_compass_firefly_token
+        uid: '65532'
+        gid: '65532'
+        mode: 0400
+    environment:
+      FINANCE_DATABASE_URL_FILE: /run/secrets/finance_owner_dsn
+      FINANCE_SYNC_CRON: ${FINANCE_COMPASS_SYNC_CRON:-15 6,18 * * *}
+      FINANCE_SYNC_WINDOW_DAYS: '30'
+      FINANCE_SYNC_SNAPSHOT_ROOT: /var/lib/finance-compass/snapshots
+      FINANCE_SYNC_METRICS_PORT: '9464'
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          # Stateful, node-local snapshot volume: storage-manager class, off the control-plane
+          # leader (one node), never ephemeral.
+          - node.labels.storage.manager == true
+          - node.labels.swarm.leader != true
+          - node.labels.node.ephemeral != true
+      resources:
+        reservations:
+          memory: 96M
+        limits:
+          memory: 384M
+          cpus: '0.5'
+      restart_policy:
+        condition: on-failure
+        delay: 30s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
 networks:
+  default:
+    driver: overlay
+  prometheus:
+    external: true
   traefik:
     external: true
   traefik-public:
@@ -87,3 +154,14 @@ secrets:
   finance_compass_db_dsn:
     external: true
     name: finance_compass_db_dsn_v${FINANCE_COMPASS_DB_SECRET_VERSION:-1}
+  finance_compass_owner_dsn:
+    external: true
+    name: finance_compass_owner_dsn_v${FINANCE_COMPASS_OWNER_DSN_SECRET_VERSION:-1}
+  finance_compass_firefly_token:
+    external: true
+    name: finance_compass_firefly_token_v${FINANCE_COMPASS_FIREFLY_TOKEN_SECRET_VERSION:-1}
+volumes:
+  finance_compass_snapshots:
+    driver: local
+    labels:
+      owner: finance-compass
