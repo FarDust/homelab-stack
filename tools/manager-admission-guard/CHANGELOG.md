@@ -2,7 +2,7 @@
 
 ## 0.3.0
 
-- `authz` command: a Docker authorization plugin on a systemd socket that refuses image builds on the manager (`/build`, `/session`, `/grpc`, buildx builder containers by name or `buildkit` image) with a message naming the build node; unreadable requests are explicit errors. Units `deploy/manager-build-refusal.{socket,service}` and the `daemon.json` fragment.
+- `authz` command: a Docker authorization plugin on a systemd socket that refuses image builds on the manager (`/build`, `/session`, `/grpc`, buildx builder containers by name or `buildkit` image) with a message naming the build node; unreadable requests are explicit errors. Units `deploy/manager-build-refusal.{socket,service}`; the README appends it to `authorization-plugins` in `daemon.json`.
 - The guard refuses buildx builder containers (`^buildx_buildkit_`) instead of exempting them.
 
 ## 0.2.0
