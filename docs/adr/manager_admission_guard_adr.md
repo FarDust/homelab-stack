@@ -27,7 +27,7 @@ Two gaps let it happen. Login sessions share the CPU with Swarm on equal terms: 
    - refuse (stop within 10 s) when the name matches a test-job pattern (`^pgtest-`, `^di-ci-`, `-bench-`, `-pr<N>-pg$`, `^di-web`): tests run on `frost-fang` through `lane-run.sh`;
    - refuse when more than 2 ad-hoc containers run, memory PSI some avg60 is 10 % or more, swap free is under 1 GiB, or CPU PSI some avg60 is 85 % or more;
    - otherwise cap it at CPU shares 128 (Swarm tasks have 1024), 1 CPU and 1 GiB with no swap, never loosening a limit the job set itself, so an oversized job fails itself instead of swapping the manager;
-   - leave alone containers labelled `io.tralmor.manager-admission=exempt` (for a canonical operation that needs more) and Swarm tasks;
+   - leave alone containers labelled `io.tralmor.manager-admission=exempt` (for a canonical operation that needs more), the long-lived buildx builder of `cluster-utils` (`^buildx_buildkit_`, also outside the count) and Swarm tasks;
    - record each decision with the host signals in `/var/lib/manager-admission-guard/decisions.jsonl` and the journal. A failed stop or update is recorded with its error and reported; it never reads as success.
 3. Alert `ManagerCpuPressureSaturated`: CPU PSI some above 90 % for 5 minutes on `fardustdev`, `critical`. It reuses `node:cpu_psi_some_pct:rate1m` from the `build-node-cpu-pressure` group.
 

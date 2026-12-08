@@ -43,6 +43,7 @@ class Policy:
     min_swap_free_bytes: int
     test_job_patterns: tuple[re.Pattern[str], ...]
     caps: Caps
+    exempt_name_patterns: tuple[re.Pattern[str], ...] = ()
 
 
 class Verdict(StrEnum):
@@ -74,12 +75,23 @@ def tighter_caps(container: StartedContainer, caps: Caps) -> Caps:
     return Caps(cpu_shares=caps.cpu_shares, nano_cpus=nano, memory_bytes=memory)
 
 
+def is_exempt_name(policy: Policy, name: str) -> bool:
+    return any(pattern.search(name) for pattern in policy.exempt_name_patterns)
+
+
+def counted(policy: Policy, running_adhoc_names: list[str]) -> int:
+    """Ad-hoc containers that spend the budget; long-lived exempt helpers (the buildx builder) do not."""
+    return sum(not is_exempt_name(policy, name) for name in running_adhoc_names)
+
+
 def decide(policy: Policy, signals: HostSignals, container: StartedContainer, running_adhoc: int) -> Decision:
-    """Decide for one container that just started; running_adhoc includes it."""
+    """Decide for one container that just started; running_adhoc is the counted total including it."""
     if not is_adhoc(container):
         return Decision(Verdict.IGNORE, "swarm task")
     if container.labels.get(EXEMPT_LABEL) == "exempt":
         return Decision(Verdict.EXEMPT, f"label {EXEMPT_LABEL}=exempt")
+    if is_exempt_name(policy, container.name):
+        return Decision(Verdict.EXEMPT, "exempt name")
     for pattern in policy.test_job_patterns:
         if pattern.search(container.name):
             return Decision(Verdict.REFUSE, f"test job name matches {pattern.pattern!r}; run tests on frost-fang")

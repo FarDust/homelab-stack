@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     memory_refuse_pct: float = 10.0
     min_swap_free_mib: PositiveInt = 1024
     test_job_patterns: list[str] = [r"^pgtest-", r"^di-ci-", r"-bench-", r"-pr\d+-pg$", r"^di-web"]
+    exempt_name_patterns: list[str] = [r"^buildx_buildkit_"]
     cap_cpu_shares: PositiveInt = 128
     cap_cpus_milli: PositiveInt = 1000
     cap_memory_mib: PositiveInt = 1024
@@ -45,6 +46,7 @@ class Settings(BaseSettings):
             memory_refuse_pct=self.memory_refuse_pct,
             min_swap_free_bytes=self.min_swap_free_mib << 20,
             test_job_patterns=tuple(re.compile(item) for item in self.test_job_patterns),
+            exempt_name_patterns=tuple(re.compile(item) for item in self.exempt_name_patterns),
             caps=Caps(
                 cpu_shares=self.cap_cpu_shares,
                 nano_cpus=self.cap_cpus_milli * 1_000_000,

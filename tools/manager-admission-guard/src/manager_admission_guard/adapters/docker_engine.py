@@ -19,6 +19,15 @@ class DockerApi(Protocol):
     def stop(self, container: str, timeout: int) -> None: ...
 
 
+def _event_container_id(event: dict[str, object]) -> str:
+    """Engine API 1.52 dropped the legacy top-level ``id``; ``Actor.ID`` is present in every version."""
+    actor = event.get("Actor")
+    container_id = actor.get("ID") if isinstance(actor, dict) else None
+    if not isinstance(container_id, str) or not container_id:
+        raise EngineError("container start event without Actor.ID")
+    return container_id
+
+
 class DockerEngine:
     def __init__(self, api: DockerApi, stop_timeout_s: int = 10) -> None:
         self._api = api
@@ -27,10 +36,7 @@ class DockerEngine:
     def started_ids(self) -> Iterator[str]:
         try:
             for event in self._api.events(decode=True, filters={"type": "container", "event": "start"}):
-                container_id = event.get("id")
-                if not isinstance(container_id, str) or not container_id:
-                    raise EngineError("container start event without an id")
-                yield container_id
+                yield _event_container_id(event)
         except DockerException as exc:
             raise EngineError(f"Docker event stream failed ({type(exc).__name__})") from exc
 
@@ -55,19 +61,20 @@ class DockerEngine:
         except (KeyError, TypeError, ValueError) as exc:
             raise EngineError(f"inspect {container_id[:12]} returned an unexpected shape ({exc!r})") from exc
 
-    def running_adhoc_count(self) -> int:
+    def running_adhoc_names(self) -> list[str]:
         try:
             rows = self._api.containers(filters={"status": "running"})
         except DockerException as exc:
             raise EngineError(f"container list failed ({type(exc).__name__})") from exc
-        count = 0
+        names: list[str] = []
         for row in rows:
             labels = row.get("Labels") or {}
             if not isinstance(labels, dict):
                 raise EngineError("container list row has non-mapping Labels")
-            probe = StartedContainer("", "", "", labels, 0, 0)
-            count += is_adhoc(probe)
-        return count
+            if is_adhoc(StartedContainer("", "", "", labels, 0, 0)):
+                raw = row.get("Names") or [""]
+                names.append(str(raw[0]).lstrip("/") if isinstance(raw, list) and raw else "")
+        return names
 
     def apply_caps(self, container_id: str, caps: Caps) -> None:
         kwargs: dict[str, int] = {

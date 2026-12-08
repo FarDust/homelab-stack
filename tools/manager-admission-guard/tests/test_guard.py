@@ -30,8 +30,8 @@ class Engine:
     def describe(self, container_id):
         return self.containers.get(container_id)
 
-    def running_adhoc_count(self):
-        return self.running
+    def running_adhoc_names(self):
+        return [f"job{i}" for i in range(self.running)]
 
     def apply_caps(self, container_id, caps):
         if self.fail:

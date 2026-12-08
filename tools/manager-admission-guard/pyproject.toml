@@ -1,6 +1,6 @@
 [project]
 name = "manager-admission-guard"
-version = "0.1.0"
+version = "0.1.1"
 description = "Admission control for ad-hoc (non-Swarm) containers on the Swarm manager"
 requires-python = ">=3.12"
 dependencies = [

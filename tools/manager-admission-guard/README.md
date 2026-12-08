@@ -4,7 +4,7 @@ Runs on the Swarm manager. For every container that starts without a Swarm task 
 
 - refuses (stops) it when its name matches a test-job pattern, when more than `max_adhoc` ad-hoc containers run, or when memory PSI, swap headroom or CPU PSI are past their thresholds;
 - otherwise caps it at CPU shares 128, 1 CPU and 1 GiB with no swap, never loosening a limit the job set itself;
-- leaves alone Swarm tasks and containers labelled `io.tralmor.manager-admission=exempt`;
+- leaves alone Swarm tasks, the long-lived buildx builder (`^buildx_buildkit_`, outside the budget count) and containers labelled `io.tralmor.manager-admission=exempt`;
 - writes each decision to `/var/lib/manager-admission-guard/decisions.jsonl` and the journal.
 
 The [ADR](../../docs/adr/manager_admission_guard_adr.md) gives the reasons and thresholds. Settings use the `MANAGER_ADMISSION_GUARD_` prefix (see `cli.py`).

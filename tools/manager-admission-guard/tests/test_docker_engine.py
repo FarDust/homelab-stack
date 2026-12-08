@@ -12,7 +12,7 @@ class Api:
         self.updates = []
 
     def events(self, *, decode, filters):
-        yield {"id": "abc", "Action": "start"}
+        yield {"Type": "container", "Action": "start", "Actor": {"ID": "abc", "Attributes": {}}}
 
     def inspect_container(self, container):
         if self.inspect is None:
@@ -20,7 +20,11 @@ class Api:
         return self.inspect
 
     def containers(self, *, filters):
-        return [{"Labels": {"com.docker.swarm.task.id": "t"}}, {"Labels": {}}, {"Labels": None}]
+        return [
+            {"Labels": {"com.docker.swarm.task.id": "t"}, "Names": ["/svc"]},
+            {"Labels": {}, "Names": ["/a"]},
+            {"Labels": None, "Names": ["/b"]},
+        ]
 
     def update_container(self, container, **kwargs):
         self.updates.append(kwargs)
@@ -40,7 +44,7 @@ INSPECT = {
 def test_describe_and_count():
     engine = DockerEngine(Api(INSPECT))
     assert engine.describe("abc").name == "pgtest-1"
-    assert engine.running_adhoc_count() == 2
+    assert engine.running_adhoc_names() == ["a", "b"]
     assert list(engine.started_ids()) == ["abc"]
 
 
@@ -63,3 +67,12 @@ def test_caps_translate_to_quota_and_no_swap():
     ]
     DockerEngine(api).apply_caps("abc", Caps(128, 0, 1 << 30))
     assert "cpu_quota" not in api.updates[1]
+
+
+def test_event_without_actor_id_fails():
+    class NoId(Api):
+        def events(self, *, decode, filters):
+            yield {"id": "legacy-only", "Action": "start"}
+
+    with pytest.raises(EngineError, match=r"Actor.ID"):
+        list(DockerEngine(NoId(INSPECT)).started_ids())

@@ -11,6 +11,7 @@ from manager_admission_guard.domain.policy import (
     Policy,
     StartedContainer,
     Verdict,
+    counted,
     decide,
 )
 
@@ -30,7 +31,7 @@ class SignalSource(Protocol):
 class Engine(Protocol):
     def started_ids(self) -> Iterable[str]: ...
     def describe(self, container_id: str) -> StartedContainer | None: ...
-    def running_adhoc_count(self) -> int: ...
+    def running_adhoc_names(self) -> list[str]: ...
     def apply_caps(self, container_id: str, caps: Caps) -> None: ...
     def refuse(self, container_id: str) -> None: ...
 
@@ -54,7 +55,8 @@ class AdmissionGuard:
         if container is None:  # already gone (short --rm job); nothing to admit
             return None
         signals = self._signals.read()
-        decision = decide(self._policy, signals, container, self._engine.running_adhoc_count())
+        running = counted(self._policy, self._engine.running_adhoc_names())
+        decision = decide(self._policy, signals, container, running)
         if decision.verdict is Verdict.IGNORE:
             return decision
         error: str | None = None

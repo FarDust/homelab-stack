@@ -8,6 +8,7 @@ from manager_admission_guard.domain.policy import (
     Policy,
     StartedContainer,
     Verdict,
+    counted,
     decide,
 )
 
@@ -66,3 +67,9 @@ def test_admit_applies_caps_without_loosening_job_limits():
 
 def test_admit_unlimited_job_gets_default_caps():
     assert decide(POLICY, CALM, container(), 2).caps == CAPS
+
+
+def test_buildx_builder_is_exempt_and_not_counted():
+    policy = Policy(**{**POLICY.__dict__, "exempt_name_patterns": (re.compile(r"^buildx_buildkit_"),)})
+    assert counted(policy, ["buildx_buildkit_x", "silly_nightingale"]) == 1
+    assert decide(policy, CALM, container("buildx_buildkit_x"), 1).verdict is Verdict.EXEMPT
