@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Raise the repository Python floor to 3.12 (`requires-python = ">=3.12"`, `uv.lock` re-resolved) and pin 3.13 in `.python-version`; no host may run Python 3.10 or 3.11. The change was found uncommitted in the manager checkout on 2026-12-08 and moved here so the checkout can follow `origin/main`.
 - Add `tools/manager-admission-guard` 0.2.0, the `user.slice` CPU/IO weight 20 drop-in and alert `ManagerCpuPressureSaturated`: ad-hoc containers on the Swarm manager are refused (test-job names, over budget, under pressure) or capped at CPU shares 128, 1 CPU and 1 GiB without swap, after agent jobs drove the manager to 99 % CPU PSI and a healthcheck restart loop on 2026-12-08. See `docs/adr/manager_admission_guard_adr.md`.
 - Fix: `tools/drive-health` 0.1.1 reports Windows disk I/O time in seconds; 0.1.0 divided psutil's seconds by 1000, so gabriel-pc latency read 1000 times too low. See `docs/adr/drive_health_monitoring_adr.md`.
 - Add `tools/drive-health` 0.1.0, the Grafana dashboard `drive-health` and the alert group `Drive health`: SMART health, wear, error growth and latency against each drive's own baseline for every physical drive. See `docs/adr/drive_health_monitoring_adr.md`.
