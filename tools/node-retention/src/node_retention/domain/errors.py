@@ -35,6 +35,7 @@ class PartialPruneError(IncompleteTreeError):
         self.freed_bytes = freed_bytes
         self.removed_path_bytes_hex = tuple(removed_path_bytes_hex)
 
+
 class SourceCustodyUnknownError(RetentionError):
     """Whether a tree holds source work kept nowhere else could not be determined: keep the tree."""
 
@@ -53,6 +54,10 @@ class ProtectedImageError(RetentionError):
 
 class ImageLookupError(RetentionError):
     """The state of an image could not be determined (daemon error, empty or malformed answer): fail closed."""
+
+
+class MountScanError(RetentionError):
+    """The container mounts could not be read completely (daemon error, or containers kept changing): fail closed."""
 
 
 class UnsafeRootError(RetentionError, ValueError):

@@ -546,6 +546,33 @@ judged by one run is still a candidate on the next; and with the real filesystem
 stays kept for a live process, a container mount, a recent write or work-tree read, a running job's ledger row and
 unpushed work). On the node: the grouped skip reasons of the timer runs no longer list idle trees as "used 0.0 h ago".
 
+## Container mount scan races (0.14.1)
+
+Context: the mount scan ran `docker ps -aq` and then one `docker inspect` over every id. On a build worker where short
+job containers start and stop all the time, a container removed between the two calls made the daemon answer
+`error: no such object: <id>` and the whole inspect exit 1, although it still printed the other containers' mounts.
+The scan raised, the apply entry failed and the guard unit failed on consecutive runs; nothing was deleted, but nothing
+was collected either.
+
+Decision: a removed container mounts nothing, so that one answer is tolerated, and nothing else. When `docker inspect`
+exits non-zero and every stderr line is "no such object/container" for an id the scan asked about (current and older
+CLI wordings), those ids are dropped and the remaining ids are inspected again on their own; the output of the failed
+call is not used. The scan then lists containers again and inspects any id it has not seen, until a listing brings
+nothing new, so a container created during the scan is read too. Any other stderr line, an id the scan did not ask
+about, a timeout or a failure to run docker, or a listing that still changes after 5 rounds raises `MountScanError`,
+and the run fails closed as before.
+
+Alternatives: ignoring the exit status and using whatever stdout printed (a daemon error would read as "no mounts",
+which would make mounted paths deletable); inspecting one container per call (one process per container on every run,
+and the same error handling is still needed); `docker events` to follow changes (a long-lived subscription for a
+10-minute timer).
+
+Consequences: the guard and apply runs no longer fail because a job container finished during the scan. A container
+removed during the scan is not protected, which is correct because its mounts no longer exist. Verification:
+`tools/node-retention/tests/test_docker_mount_scan.py` (removal before the inspect in three CLI wordings, removal
+between retries, creation during the scan, another daemon error, a mixed error, an unknown id, a listing that never
+settles, a timeout); on the node, the guard unit result after the deploy.
+
 ## Guard back-off (0.13.0)
 
 Context: with the root floor violated and nothing to free on that filesystem, the 10-minute guard repeated a full

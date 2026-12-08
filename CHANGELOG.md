@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: `tools/node-retention` 0.14.1 tolerates a container removed during the mount scan (only "no such object/container" for an id it asked about) instead of failing the whole run, re-inspects the rest and re-lists until stable; every other daemon error still fails closed. See `docs/adr/node_disk_retention_adr.md`, "Container mount scan races".
 - Fix: `tools/node-retention` 0.14.0 stops its own source custody reads (work-tree hashing, git reading `.git` directories and files and `.gitignore`) from counting as a use of a tmpfs tree, which kept idle job trees and stray directories "used 0.0 h ago" indefinitely; runs also print grouped skip reasons. See `docs/adr/node_disk_retention_adr.md`, "Idle time ignores the collector's own reads".
 - Add the manager build refusal: `tools/manager-admission-guard` 0.3.1 `authz` is a Docker authorization plugin on the Swarm manager that refuses image builds (`/build`, `/session`, `/grpc`, buildx builder containers) and names the build node, loaded with a `daemon.json` reload and live on the manager since 2026-12-08 16:26 UTC (0.3.0 read the documented `RequestURI` instead of the wire `RequestUri` and denied every Engine call for about 11 s before rollback); the guard refuses `buildx_buildkit_*` containers; the daily builder prune keeps the Engine endpoint with `DOCKER_BUILDKIT=0`. See `docs/adr/manager_build_refusal_adr.md`.
 - Fix: `uv.lock` records the nested `cluster-utils` at 0.6.0, whose `deploy build-service` builds on the build node by default.

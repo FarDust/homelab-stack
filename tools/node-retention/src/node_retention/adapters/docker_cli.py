@@ -6,11 +6,19 @@ import json
 import re
 import subprocess
 
-from node_retention.domain.errors import ImageLookupError
+from node_retention.domain.errors import ImageLookupError, MountScanError
 from node_retention.domain.rules import IMAGE_ID
 
 _UNITS = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4, "KIB": 1024, "MIB": 1024**2, "GIB": 1024**3}
 _SIZE = re.compile(r"(?P<num>\d+(?:\.\d+)?)\s*(?P<unit>[KMGT]?i?B)", re.IGNORECASE)
+
+_MOUNTS_FORMAT = '{{range .Mounts}}{{.Source}}{{"\\n"}}{{end}}'
+_MOUNT_SCAN_ROUNDS = 5
+# Current CLIs print "error: no such object: <id>"; older ones "Error: No such object: <id>" or the daemon's
+# "Error response from daemon: No such container: <id>".
+_NO_SUCH_CONTAINER = re.compile(
+    r"^(?:error|error response from daemon): no such (?:object|container): (?P<id>\S+)$", re.IGNORECASE
+)
 
 _FORBIDDEN_LONG_FLAGS = frozenset({"--all", "--volumes"})
 _SHORT_FLAGS = re.compile(r"^-[A-Za-z]+(?:=.*)?$")
@@ -31,6 +39,19 @@ def forbidden_prune_flag(args: tuple[str, ...]) -> str | None:
         if _SHORT_FLAGS.match(arg) and "a" in arg.split("=", 1)[0][1:].lower():
             return arg
     return None
+
+
+def _gone_ids(stderr: str, asked: list[str]) -> set[str] | None:
+    """The asked ids that the daemon reported as missing, or None when stderr says anything else."""
+    gone: set[str] = set()
+    for line in stderr.splitlines():
+        if not line.strip():
+            continue
+        match = _NO_SUCH_CONTAINER.match(line.strip())
+        if match is None or match.group("id") not in asked:
+            return None
+        gone.add(match.group("id"))
+    return gone
 
 
 def parse_size(text: str) -> int:
@@ -59,11 +80,46 @@ class DockerCli:
         return done.stdout
 
     def mount_sources(self) -> set[str]:
-        ids = self._run("ps", "-aq").split()
-        if not ids:
-            return set()
-        out = self._run("inspect", "--format", '{{range .Mounts}}{{.Source}}{{"\\n"}}{{end}}', *ids)
-        return {line for line in out.splitlines() if line.startswith("/")}
+        """Host paths mounted into any container, read until a container listing shows nothing new.
+
+        A container removed between the listing and `docker inspect` is gone, so it mounts nothing: only that answer
+        ("no such object/container" for an id this scan asked about) is tolerated, and the remaining ids are inspected
+        again. A container created meanwhile appears in the next listing. Any other daemon error, or a listing that
+        keeps changing for `_MOUNT_SCAN_ROUNDS` rounds, raises `MountScanError`, because an unknown mount state never
+        makes a path safe to delete (docs/adr/node_disk_retention_adr.md, "Container mount scan races").
+        """
+        sources: set[str] = set()
+        inspected: set[str] = set()
+        for _ in range(_MOUNT_SCAN_ROUNDS):
+            listed = self._run("ps", "-aq").split()
+            new = [cid for cid in listed if cid not in inspected]
+            if not new:
+                return sources
+            sources |= self._inspect_mounts(new)
+            inspected.update(new)
+        raise MountScanError(f"containers kept appearing for {_MOUNT_SCAN_ROUNDS} listings; mounts unknown")
+
+    def _inspect_mounts(self, ids: list[str]) -> set[str]:
+        remaining = list(ids)
+        while remaining:
+            try:
+                done = subprocess.run(
+                    [self._bin, "inspect", "--format", _MOUNTS_FORMAT, *remaining],
+                    capture_output=True,
+                    text=True,
+                    timeout=self._timeout,
+                    check=False,
+                )
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                raise MountScanError(f"docker inspect could not run: {type(exc).__name__}: {exc}") from exc
+            if done.returncode == 0:
+                return {line for line in done.stdout.splitlines() if line.startswith("/")}
+            gone = _gone_ids(done.stderr, remaining)
+            if gone is None or not gone:
+                raise MountScanError(f"docker inspect failed ({done.returncode}): {done.stderr.strip()[-300:]}")
+            # The answer for the survivors is not trusted from a failed call: inspect them again on their own.
+            remaining = [cid for cid in remaining if cid not in gone]
+        return set()
 
     def data_root(self) -> str:
         root = self._run("info", "--format", "{{.DockerRootDir}}").strip()
