@@ -110,6 +110,7 @@ def test_reconcile_caps_running_jobs_instead_of_refusing():
     AdmissionGuard(POLICY, Signals(CALM), engine, ledger, lambda: 1.0).reconcile(lambda exc: None)
     assert engine.stopped == [] and engine.capped == [("c6", POLICY.caps)]
     assert ledger.rows[0]["verdict"] == "admit" and "already running" in ledger.rows[0]["reason"]
+    assert ledger.rows[0]["source"] == "reconcile"
 
 
 def test_run_reconciles_then_follows_events_from_start_time():

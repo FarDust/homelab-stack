@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-- Independent review fixes: requests timeouts and connection errors become explicit Engine errors; start-up reconcile caps ad-hoc containers already running and events replay from the start time; the job's own CPU shares and quota are never loosened; Engine warnings or limits that do not read back fail the admit; label-exempt containers leave the budget count; an Engine error (409, or 500 "marked for removal") on a container that already stopped counts as gone; list rows without Id or Names fail; regex and quota settings are validated; the unit sets `MemorySwapMax=0`, `RestartPreventExitStatus=2` and more sandboxing; CI runs the tests and ruff.
+- Independent review fixes: requests timeouts and connection errors become explicit Engine errors; start-up reconcile caps ad-hoc containers already running and events replay from the start time; the job's own CPU shares and quota are never loosened; Engine warnings or limits that do not read back fail the admit; label-exempt containers leave the budget count; an Engine error (409, or 500 "marked for removal") on a container that already stopped counts as gone; list rows without Id or Names fail; regex and quota settings are validated; the unit sets `MemorySwapMax=0`, `RestartPreventExitStatus=2` and more sandboxing; CI runs the tests and ruff. Second review: a quota without a period uses the 100 ms default, `State.Running` is required, a cut event stream is an Engine error, ledger failures are their own error, reconcile rows carry `source: reconcile`, and blocked syscalls return EPERM.
 
 ## 0.1.1
 

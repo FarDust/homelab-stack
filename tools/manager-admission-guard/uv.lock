@@ -211,6 +211,7 @@ dependencies = [
     { name = "requests" },
     { name = "rich" },
     { name = "typer" },
+    { name = "urllib3" },
 ]
 
 [package.dev-dependencies]
@@ -226,6 +227,7 @@ requires-dist = [
     { name = "requests", specifier = ">=2.32,<3" },
     { name = "rich", specifier = ">=13.9" },
     { name = "typer", specifier = ">=0.12" },
+    { name = "urllib3", specifier = ">=2,<3" },
 ]
 
 [package.metadata.requires-dev]

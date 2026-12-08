@@ -33,6 +33,8 @@ RestrictNamespaces=yes
 LockPersonality=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+# A blocked call returns EPERM (visible in the journal) instead of killing the guard.
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

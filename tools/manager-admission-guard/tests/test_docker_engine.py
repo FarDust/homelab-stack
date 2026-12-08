@@ -139,3 +139,21 @@ def test_event_without_actor_id_fails():
 
     with pytest.raises(EngineError, match=r"Actor\.ID"):
         list(DockerEngine(NoId(INSPECT)).started_ids(0))
+
+
+def test_gone_requires_state_running():
+    broken = {**INSPECT, "State": {}}
+    with pytest.raises(EngineError, match=r"State\.Running"):
+        DockerEngine(Api(broken, update_error=conflict())).apply_caps("abc", Caps(128, 0, 1 << 30))
+
+
+def test_cut_event_stream_becomes_engine_error():
+    from urllib3.exceptions import ProtocolError
+
+    class Cut(Api):
+        def events(self, *, since, decode, filters):
+            raise ProtocolError("connection broken")
+            yield {}
+
+    with pytest.raises(EngineError, match="event stream"):
+        list(DockerEngine(Cut(INSPECT)).started_ids(0))

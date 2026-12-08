@@ -13,7 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from rich.console import Console
 
 from manager_admission_guard.adapters.docker_engine import DockerEngine
-from manager_admission_guard.adapters.ledger import JsonlLedger
+from manager_admission_guard.adapters.ledger import JsonlLedger, LedgerError
 from manager_admission_guard.adapters.procfs import ProcfsError, ProcfsSignals
 from manager_admission_guard.application.guard import AdmissionGuard, EngineError
 from manager_admission_guard.domain.policy import Caps, Policy
@@ -102,8 +102,8 @@ def run() -> None:
         with APIClient(base_url=LOCAL_DOCKER_SOCKET, version="auto", timeout=settings.docker_timeout_seconds) as api:
             guard = AdmissionGuard(policy, ProcfsSignals(), DockerEngine(api), JsonlLedger(settings.ledger), time)
             guard.run(report)
-    except OSError as exc:  # ledger write failure: a decision that cannot be recorded stops the guard
-        console.print(f"ledger write failed ({type(exc).__name__}: {exc})", markup=False)
+    except LedgerError as exc:  # a decision that cannot be recorded stops the guard
+        console.print(f"ledger write failed ({exc})", markup=False)
         raise typer.Exit(1) from exc
     except (EngineError, ProcfsError) as exc:
         console.print(str(exc), markup=False)

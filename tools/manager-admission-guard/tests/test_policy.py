@@ -103,3 +103,8 @@ def test_settings_reject_bad_regex_and_tiny_quota():
         Settings(test_job_patterns=["("])
     with pytest.raises(pydantic.ValidationError):
         Settings(cap_cpus_milli=5)
+
+
+def test_quota_without_period_uses_the_kernel_default_period():
+    job = StartedContainer("i", "n", "img", {}, 0, 0, cpu_quota=50_000, cpu_period=0)
+    assert tighter_caps(job, CAPS).nano_cpus == 0

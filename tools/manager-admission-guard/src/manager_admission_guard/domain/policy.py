@@ -10,6 +10,7 @@ from enum import StrEnum
 SWARM_TASK_LABEL = "com.docker.swarm.task.id"
 EXEMPT_LABEL = "io.tralmor.manager-admission"
 NANO_PER_CPU = 1_000_000_000
+DEFAULT_CPU_PERIOD_US = 100_000
 
 
 @dataclass(frozen=True)
@@ -97,8 +98,9 @@ def tighter_caps(container: StartedContainer, caps: Caps) -> Caps:
     nano = caps.nano_cpus
     if container.nano_cpus:
         nano = 0  # the Engine rejects a quota update on a container created with NanoCpus
-    elif container.cpu_quota > 0 and container.cpu_period > 0:
-        job_nano = container.cpu_quota * NANO_PER_CPU // container.cpu_period
+    elif container.cpu_quota > 0:
+        period = container.cpu_period or DEFAULT_CPU_PERIOD_US  # 0 means the kernel default of 100 ms
+        job_nano = container.cpu_quota * NANO_PER_CPU // period
         if job_nano <= caps.nano_cpus:
             nano = 0
     return Caps(cpu_shares=shares, nano_cpus=nano, memory_bytes=memory)

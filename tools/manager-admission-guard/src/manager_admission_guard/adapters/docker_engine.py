@@ -5,6 +5,7 @@ from typing import Protocol
 
 from docker.errors import APIError, DockerException, NotFound
 from requests import RequestException
+from urllib3.exceptions import HTTPError as Urllib3Error
 
 from manager_admission_guard.application.guard import EngineError
 from manager_admission_guard.domain.policy import Caps, RunningContainer, StartedContainer
@@ -49,7 +50,7 @@ class DockerEngine:
             stream = self._api.events(since=int(since), decode=True, filters={"type": "container", "event": "start"})
             for event in stream:
                 yield _event_container_id(event)
-        except TRANSPORT_ERRORS as exc:
+        except (*TRANSPORT_ERRORS, Urllib3Error, ValueError) as exc:  # a cut or truncated stream (dockerd restart)
             raise EngineError(f"Docker event stream failed ({type(exc).__name__})") from exc
 
     def _inspect(self, container_id: str) -> dict[str, object] | None:
@@ -97,7 +98,12 @@ class DockerEngine:
 
     def _gone(self, container_id: str) -> bool:
         data = self._inspect(container_id)
-        return data is None or not bool(data.get("State", {}).get("Running"))
+        if data is None:
+            return True
+        state = data.get("State")
+        if not isinstance(state, dict) or not isinstance(state.get("Running"), bool):
+            raise EngineError(f"inspect {container_id[:12]}: State.Running missing")
+        return not state["Running"]
 
     def apply_caps(self, container_id: str, caps: Caps) -> None:
         kwargs: dict[str, int] = {

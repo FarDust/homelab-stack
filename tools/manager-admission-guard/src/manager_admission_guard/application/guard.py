@@ -82,6 +82,7 @@ class AdmissionGuard:
                 "caps": asdict(decision.caps) if decision.caps else None,
                 "signals": asdict(signals),
                 "error": error,
+                "source": "reconcile" if already_running else "event",
             }
         )
         if error is not None:
