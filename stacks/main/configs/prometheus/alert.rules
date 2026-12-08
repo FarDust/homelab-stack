@@ -502,6 +502,24 @@ groups:
       description: "{{ $labels.instance }} for service {{ $labels.service }} has blackbox duration above 3 seconds for more than 5 minutes."
 
 # Build-node CPU pressure (frost-fang CPU RCA, 2026-12-03). node_pressure_cpu_waiting_seconds_total is the node-exporter counter of
+# One statement holding a sustained share of the shared PostgreSQL's backend time. On 2026-12-08 a recurring
+# anti-join over a growing mailbox table held about 0.28 s/s, roughly 75 % of all statement time.
+# See docs/adr/postgres_hot_statement_alert_adr.md.
+- name: postgres-statement-load
+  rules:
+  - record: pg:statement_seconds:rate30m
+    expr: sum by (datname, user, queryid) (rate(pg_stat_statements_seconds_total[30m]))
+  - alert: PostgreSQLStatementHot
+    expr: pg:statement_seconds:rate30m > 0.1
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "PostgreSQL statement {{ $labels.queryid }} in {{ $labels.datname }} uses {{ $value | printf \"%.2f\" }} backend-seconds per second (above 0.1 for 30 min)"
+      description: "One statement of {{ $labels.user }}@{{ $labels.datname }} keeps a backend busy at least 10 % of the time. Read its text and mean time in pg_stat_statements (installed in a database that has the extension) by queryid, then fix the query or its index in the owning application before changing this threshold."
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/postgres_hot_statement_alert_adr.md"
+
 # /proc/pressure/cpu "some"; its 1 m rate x 100 is the percentage of time some task waited for a CPU (PSI some avg60 as a percentage).
 # The node is selected by node_uname_info{nodename}, not by scrape address. See docs/adr/build_node_cpu_pressure_alert_adr.md.
 - name: build-node-cpu-pressure
