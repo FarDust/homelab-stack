@@ -2,6 +2,13 @@ apiVersion: 1
 
 # The tar archive job (loki-backup) was replaced by loki-sync on 2026-10-13; see docs/adr/loki_local_primary_backup_adr.md
 deleteRules:
+  # Drive health 0.1 rules replaced by the plain-Spanish states; see docs/adr/drive_health_monitoring_adr.md
+  - orgId: 1
+    uid: drive_health_failed
+  - orgId: 1
+    uid: drive_health_temperature_high
+  - orgId: 1
+    uid: drive_health_endurance_exhausted
   - orgId: 1
     uid: loki_backup_stale
 
@@ -1403,8 +1410,8 @@ groups:
     folder: Behavioral
     interval: 5m
     rules:
-      - uid: drive_health_failed
-        title: Drive Health Failed
+      - uid: drive_health_replace_now
+        title: Disco - Cambiar ya
         condition: C
         data:
           - refId: A
@@ -1418,7 +1425,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                max by (host, device, model, serial) (drive_health_status) == 2
+                max by (host, serial, disk, reason, action) (drive_health_verdict) == 3
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1455,14 +1462,14 @@ groups:
         execErrState: Error
         for: 5m
         annotations:
-          summary: "Drive failing: {{ $labels.model }} ({{ $labels.device }}) on {{ $labels.host }}"
-          description: "SMART self-assessment, NVMe critical warning, spare, a threshold attribute or a self-test reports failure. Copy the data off and replace the drive; see the drive-health dashboard."
+          summary: "Cambiar ya: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}. {{ $labels.action }}"
         labels:
           severity: critical
           tier: core
           service: drive-health
-      - uid: drive_health_errors_growing
-        title: Drive Defect Counter Growing
+      - uid: drive_health_replace_soon
+        title: Disco - Cambiar pronto
         condition: C
         data:
           - refId: A
@@ -1476,17 +1483,124 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                label_replace((max by (host, device, model, serial) (drive_health_reallocated_sectors) - min_over_time((max by (host, device, model, serial) (drive_health_reallocated_sectors))[24h:15m])) > 0, "counter", "reallocated sectors", "", "")
-                or
-                label_replace((max by (host, device, model, serial) (drive_health_pending_sectors) - min_over_time((max by (host, device, model, serial) (drive_health_pending_sectors))[24h:15m])) > 0, "counter", "pending sectors", "", "")
-                or
-                label_replace((max by (host, device, model, serial) (drive_health_offline_uncorrectable_sectors) - min_over_time((max by (host, device, model, serial) (drive_health_offline_uncorrectable_sectors))[24h:15m])) > 0, "counter", "offline uncorrectable sectors", "", "")
-                or
-                label_replace((max by (host, device, model, serial) (drive_health_reported_uncorrectable_errors) - min_over_time((max by (host, device, model, serial) (drive_health_reported_uncorrectable_errors))[24h:15m])) > 0, "counter", "reported uncorrectable errors", "", "")
-                or
-                label_replace((max by (host, device, model, serial) (drive_health_media_errors) - min_over_time((max by (host, device, model, serial) (drive_health_media_errors))[24h:15m])) > 0, "counter", "media errors", "", "")
-                or
-                label_replace((max by (host, device, model, serial) (drive_health_crc_errors) - min_over_time((max by (host, device, model, serial) (drive_health_crc_errors))[24h:15m])) > 0, "counter", "interface CRC errors", "", "")
+                max by (host, serial, disk, reason, action) (drive_health_verdict) == 2
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "Cambiar pronto: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}. {{ $labels.action }}"
+        labels:
+          severity: warning
+          tier: core
+          service: drive-health
+      - uid: drive_health_watch
+        title: Disco - Vigilar
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                max by (host, serial, disk, reason, action) (drive_health_verdict) == 1
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        annotations:
+          summary: "Vigilar: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}. {{ $labels.action }}"
+        labels:
+          severity: warning
+          tier: maintenance
+          service: drive-health
+      - uid: drive_health_errors_growing
+        title: Disco - Empeora
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (clamp_min(max by (host, serial) (drive_health_defects) - min by (host, serial) (min_over_time(drive_health_defects[24h])), 0) > 0)
+                * on (host, serial) group_left (disk) (0 * max by (host, serial, disk) (drive_health_verdict) + 1)
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1523,14 +1637,14 @@ groups:
         execErrState: Error
         for: 0s
         annotations:
-          summary: "{{ $labels.model }} ({{ $labels.device }}) on {{ $labels.host }}: {{ $labels.counter }} grew in the last 24 h"
-          description: "The drive is developing defects (or, for CRC errors, the cable or port is). Check the backup of its data and plan the replacement."
+          summary: "Empeora: {{ $labels.disk }} sumó {{ $values.A.Value }} defectos en 24 h"
+          description: "Sectores dañados o errores de lectura nuevos; lo normal es que no aumenten. Confirmar el respaldo de sus datos y revisar el panel drive-health."
         labels:
           severity: warning
           tier: core
           service: drive-health
       - uid: drive_health_latency_degraded
-        title: Drive Latency Far Above Its Baseline
+        title: Disco - Mucho más lento que lo habitual
         condition: C
         data:
           - refId: A
@@ -1585,132 +1699,14 @@ groups:
         execErrState: Error
         for: 6h
         annotations:
-          summary: "Drive {{ $labels.block_device }} on {{ $labels.host }} is 3x slower than its own 28 day median"
-          description: "6 h average I/O latency is over three times the drive's 28 day median and over the floor for its type. Check the load first (HostDiskSaturated), then SMART."
-        labels:
-          severity: warning
-          tier: maintenance
-          service: drive-health
-      - uid: drive_health_temperature_high
-        title: Drive Temperature High
-        condition: C
-        data:
-          - refId: A
-            datasourceUid: PBFA97CFB590B2093
-            relativeTimeRange:
-              from: 900
-              to: 0
-            model:
-              datasource:
-                type: prometheus
-                uid: PBFA97CFB590B2093
-              editorMode: code
-              expr: |-
-                (max by (host, device, model, serial) (drive_health_temperature_celsius) > 50 and on (host, device) drive_health_info{media="hdd"})
-                or
-                (max by (host, device, model, serial) (drive_health_temperature_celsius) > 70)
-              instant: true
-              intervalMs: 60000
-              maxDataPoints: 43200
-              range: false
-              refId: A
-          - refId: C
-            datasourceUid: __expr__
-            relativeTimeRange:
-              from: 0
-              to: 0
-            model:
-              conditions:
-                - evaluator:
-                    params:
-                      - -1
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    params:
-                      - C
-                  reducer:
-                    type: last
-                  type: query
-              datasource:
-                type: __expr__
-                uid: __expr__
-              expression: A
-              intervalMs: 1000
-              maxDataPoints: 43200
-              refId: C
-              type: threshold
-        noDataState: OK
-        execErrState: Error
-        for: 30m
-        annotations:
-          summary: "{{ $labels.model }} ({{ $labels.device }}) on {{ $labels.host }} is at {{ $values.A.Value }} C"
-          description: "Check airflow around the drive."
-        labels:
-          severity: warning
-          tier: maintenance
-          service: drive-health
-      - uid: drive_health_endurance_exhausted
-        title: Drive Endurance Nearly Used
-        condition: C
-        data:
-          - refId: A
-            datasourceUid: PBFA97CFB590B2093
-            relativeTimeRange:
-              from: 900
-              to: 0
-            model:
-              datasource:
-                type: prometheus
-                uid: PBFA97CFB590B2093
-              editorMode: code
-              expr: |-
-                max by (host, device, model, serial) (drive_health_endurance_used_percent) >= 90
-              instant: true
-              intervalMs: 60000
-              maxDataPoints: 43200
-              range: false
-              refId: A
-          - refId: C
-            datasourceUid: __expr__
-            relativeTimeRange:
-              from: 0
-              to: 0
-            model:
-              conditions:
-                - evaluator:
-                    params:
-                      - -1
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    params:
-                      - C
-                  reducer:
-                    type: last
-                  type: query
-              datasource:
-                type: __expr__
-                uid: __expr__
-              expression: A
-              intervalMs: 1000
-              maxDataPoints: 43200
-              refId: C
-              type: threshold
-        noDataState: OK
-        execErrState: Error
-        for: 1h
-        annotations:
-          summary: "{{ $labels.model }} ({{ $labels.device }}) on {{ $labels.host }} has used {{ $values.A.Value }} percent of its rated endurance"
-          description: "Plan the replacement; the drive may keep working past the rating."
+          summary: "Disco {{ $labels.block_device }} de {{ $labels.host }}: 3 veces más lento que su mediana de 28 días"
+          description: "Tiempo medio por operación de 6 h sobre 3 veces lo habitual del propio disco y sobre el mínimo de su tipo (HDD 50 ms, SSD 15 ms). Revisar primero la carga (HostDiskSaturated) y luego el estado SMART."
         labels:
           severity: warning
           tier: maintenance
           service: drive-health
       - uid: drive_health_unreadable
-        title: Drive Health Not Readable
+        title: Disco - Sin dato
         condition: C
         data:
           - refId: A
@@ -1724,9 +1720,9 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                max by (host, device) (drive_health_collect_success) == 0
+                label_replace(max by (host, device) (drive_health_collect_success) == 0, "cause", "el disco no entrega su estado SMART o no se pudo leer", "", "")
                 or
-                time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600
+                label_replace(time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600, "cause", "última lectura hace más de 1 h", "", "")
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1763,14 +1759,14 @@ groups:
         execErrState: Error
         for: 30m
         annotations:
-          summary: "Drive health of {{ $labels.host }} {{ $labels.device }} is not being read"
-          description: "Check drive-health.service (or the Windows task) on the host. A drive that stops answering SMART can be failing."
+          summary: "Sin dato: {{ $labels.host }} {{ $labels.device }}: {{ $labels.cause }}"
+          description: "Revisar drive-health.service (o la tarea de Windows) en el host. Un disco que deja de responder a SMART puede estar fallando."
         labels:
           severity: warning
           tier: core
           service: drive-health
       - uid: drive_health_missing
-        title: Drive Disappeared
+        title: Disco - Desapareció
         condition: C
         data:
           - refId: A
@@ -1824,8 +1820,8 @@ groups:
         execErrState: Error
         for: 30m
         annotations:
-          summary: "Drive {{ $labels.model }} on {{ $labels.host }} is no longer detected"
-          description: "The host reports, but a drive seen in the last 7 days is gone. If it was removed on purpose, the alert ends when it leaves the 7 day window."
+          summary: "Desapareció un disco de {{ $labels.host }}: {{ $labels.model }}"
+          description: "El host sigue informando pero un disco visto en los últimos 7 días ya no aparece; lo normal es que estén todos. Si se sacó a propósito, la alerta termina cuando sale de la ventana de 7 días."
         labels:
           severity: critical
           tier: core
