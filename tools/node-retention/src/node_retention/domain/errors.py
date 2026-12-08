@@ -27,6 +27,10 @@ class IncompleteTreeError(RetentionError):
     """A candidate tree could not be completely observed; its age and size are unknown."""
 
 
+class TreeChangedError(IncompleteTreeError):
+    """An entry below the tree vanished while it was read: something is working in the tree, so it is in use."""
+
+
 class PartialPruneError(IncompleteTreeError):
     """A stale-file prune stopped after recording its completed unlinks."""
 

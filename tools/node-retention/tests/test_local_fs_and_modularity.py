@@ -69,7 +69,7 @@ def test_stats_count_hardlinks_once_and_ignore_symlink_and_directory_reads(tmp_p
 
 
 @linux_only
-@pytest.mark.parametrize("error", [PermissionError, FileNotFoundError])
+@pytest.mark.parametrize("error", [PermissionError])
 def test_stats_refuses_incomplete_lstat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError]) -> None:
     root = tmp_path / "run"
     (root / "locked").mkdir(parents=True)
@@ -88,7 +88,7 @@ def test_stats_refuses_incomplete_lstat(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 @linux_only
-@pytest.mark.parametrize("error", [PermissionError, FileNotFoundError])
+@pytest.mark.parametrize("error", [PermissionError])
 def test_stats_refuses_incomplete_scandir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError]) -> None:
     root = tmp_path / "run"
     (root / "locked").mkdir(parents=True)

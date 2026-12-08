@@ -24,6 +24,7 @@ from fnmatch import fnmatch
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
 from node_retention.domain.models import Candidate, Category, Skipped, TreeStats
@@ -64,13 +65,20 @@ class ShmTreePolicy:
         trees: list[tuple[str, TreeStats]] = []
         for path in p.fs.children(s.shm_jobs_root.as_posix()):
             if p.fs.exists(path):
-                trees.append((path, p.fs.stats(path)))
+                try:
+                    trees.append((path, p.fs.stats(path)))
+                except IncompleteTreeError as exc:
+                    self._keep_unobserved(path, exc)
         total = sum(st.size_bytes for _, st in trees)
         chosen: list[Candidate] = []
         self._kept_for_lane = kept_for_lane = set()
         waiting: list[tuple[str, TreeStats]] = []  # not collectable by rules 1-3, still eligible for rule 4
         for path, st in trees:
-            cand, evictable = self._judge(path, st, known, active)
+            try:
+                cand, evictable = self._judge(path, st, known, active)
+            except IncompleteTreeError as exc:
+                self._keep_unobserved(path, exc)
+                continue
             if cand is not None:
                 chosen.append(cand)
             elif evictable:
@@ -81,7 +89,11 @@ class ShmTreePolicy:
             for path, _ in sorted(waiting, key=lambda item: (item[0] in kept_for_lane, item[1].newest_ts)):
                 if remaining <= s.shm_cap_bytes:
                     break
-                cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_cap_min_idle_minutes * MINUTE)
+                try:
+                    cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_cap_min_idle_minutes * MINUTE)
+                except IncompleteTreeError as exc:
+                    self._keep_unobserved(path, exc)
+                    continue
                 if cand is not None:
                     chosen.append(cand)
                     remaining -= cand.size_bytes
@@ -112,12 +124,14 @@ class ShmTreePolicy:
                     continue
                 cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_stray_hours * HOUR)
             except IncompleteTreeError as exc:
-                # A tree that changes while it is read is in use; it must not stop the rest of the run.
-                self._skipped.append(Skipped(path=path, size_bytes=0, reason=f"unreadable while judged: {exc}"))
+                self._keep_unobserved(path, exc)
                 continue
             if cand is not None:
                 chosen.append(cand)
         return chosen
+
+    def _keep_unobserved(self, path: str, exc: IncompleteTreeError) -> None:
+        self._skipped.append(unobserved_skip(path, exc))
 
     def _judge(self, path: str, st: TreeStats, known: set[str], active: set[str]) -> tuple[Candidate | None, bool]:
         """(candidate, evictable by the cap). A tree in use or owned by a live pid is never evictable."""

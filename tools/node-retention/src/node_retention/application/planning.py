@@ -9,8 +9,9 @@ from node_retention.application.floor_step_down import FloorStepDown
 from node_retention.application.pytest_scratch import PytestScratchPolicy
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.application.shm_trees import ShmTreePolicy
+from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
-from node_retention.domain.errors import SourceCustodyUnknownError
+from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
 from node_retention.domain.models import Candidate, Category, OwnerNotice, Plan, Skipped, TreeProvenance
 from node_retention.domain.ports import (
     Clock,
@@ -199,7 +200,12 @@ class Planner:
         if not p.fs.exists(path):
             return None
         idle_gate = s.idle_hours * HOUR if idle_s is None else idle_s
-        st = p.fs.stats(path)
+        try:
+            st = p.fs.stats(path)
+        except IncompleteTreeError as exc:
+            # One tree that cannot be read completely is kept; the rest of the plan goes on.
+            self.skipped.append(unobserved_skip(path, exc))
+            return None
         age = max(0.0, self._now - st.newest_mtime)
         idle = max(0.0, self._now - st.newest_ts)
         if matches_any(path, s.protected_globs):
