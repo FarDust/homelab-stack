@@ -1,0 +1,38 @@
+[project]
+name = "drive-health"
+version = "0.1.0"
+description = "Physical drive health (smartctl JSON) as node-exporter textfile metrics, on Linux nodes and on a Windows host with a WSL node."
+requires-python = ">=3.12"
+dependencies = [
+    "prometheus-client>=0.21,<1",
+    "psutil>=6.1; sys_platform == 'win32'",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.6,<3",
+    "rich>=13.9",
+    "typer>=0.12",
+]
+
+[project.scripts]
+drive-health = "drive_health.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/drive_health"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.toml" }]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "RUF"]

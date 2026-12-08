@@ -1,0 +1,38 @@
+# Manufacturer figures per model, read from the linked sheets on 2026-12-08. A model that is not listed has no rating;
+# add one only with a manufacturer sheet. MB/s = 1e6 bytes, TB = 1e12 bytes.
+
+[[rating]]
+model_prefix = "WDC WD10EZEX"
+source = "https://documents.westerndigital.com/content/dam/doc-library/en_us/assets/public/western-digital/product/internal-drives/wd-blue-hdd/product-brief-western-digital-wd-blue-pc-hdd.pdf"
+rotation_rpm = 7200
+load_cycles = 300000
+read_bytes_per_second = 150e6
+write_bytes_per_second = 150e6
+
+[[rating]]
+# WD Black 2.5-inch family sheet; it lists the successor model numbers of the same family.
+model_prefix = "WDC WD10JPLX"
+source = "https://www.farnell.com/datasheets/2895512.pdf"
+rotation_rpm = 7200
+load_cycles = 600000
+
+[[rating]]
+model_prefix = "KINGSTON SUV400S37120G"
+source = "https://www.kingston.com/datasheets/SUV400S3_us.pdf"
+read_bytes_per_second = 550e6
+write_bytes_per_second = 350e6
+endurance_bytes = 50e12
+
+[[rating]]
+model_prefix = "KINGSTON SKC600"
+source = "https://www.kingston.com/datasheets/KC600_en.pdf"
+read_bytes_per_second = 550e6
+write_bytes_per_second = 520e6
+endurance_bytes = 300e12
+
+[[rating]]
+model_prefix = "KINGSTON SKC3000S1024G"
+source = "https://www.kingston.com/datasheets/KC3000_en.pdf"
+read_bytes_per_second = 7000e6
+write_bytes_per_second = 6000e6
+endurance_bytes = 800e12
