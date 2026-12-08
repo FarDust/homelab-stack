@@ -619,6 +619,34 @@ pass, pid reuse reading the new process and dropping the old one's paths, a pid 
 the bound, a live user task without links failing closed, stat parsing including a non-ASCII command name); on the
 node, the shm-gc and guard unit results after the deploy.
 
+## Zombie thread-group leaders (0.14.4)
+
+Context: when a process's main thread calls `pthread_exit` while other threads keep running, the leader's
+`/proc/<pid>/stat` reads `Z`. Its cwd and exe links are gone, its `fd` directory lists nothing and its `maps` is empty,
+because the leader released its own file table, filesystem context and address space; the threads still hold theirs.
+The scan accepted such a leader as a linkless zombie and returned no paths for the whole process, so a tree held open
+only by a surviving thread looked unused and could be removed while in use. This predates the 0.14.3 change; the 0.14.3
+review found it.
+
+Decision: when a pid's last read in a pass shows a zombie (not a kernel thread), the scan lists `/proc/<pid>/task` and
+reads every thread's cwd, exe, descriptors and mappings with the same rules as a process: a thread that is gone or a
+zombie holds nothing, a thread that changes under the read rereads the whole pid within the same bound, and a live
+thread whose references cannot be read keeps the pid unsettled until the scan fails closed. An unreadable `task`
+directory fails closed at once. The check uses the last read, so a leader that exits while its own references are being
+read still has its threads read. A whole zombie process (every task `Z`) holds nothing, as before.
+
+Alternatives: read `/proc/<pid>/task/*` for every process (complete, but it multiplies the scan cost on a build worker
+with thousands of threads for no gain: live leaders share the file table and address space of their threads); treat a
+zombie leader as unknown and fail closed (correct but would fail every run while such a process exists, which some
+runtimes do on purpose).
+
+Consequences: a process whose leader exited keeps its trees protected through its threads. Threads created with a
+private file table (`clone` without `CLONE_FILES`) are covered too, since each thread's own `fd` directory is read.
+Verification: `tools/node-retention/tests/test_proc_process_scan.py` (a zombie leader with a live thread holding a path,
+a leader that exits during its own read, a whole zombie process, an unreadable `task` directory, a live thread whose
+references cannot be read, a thread that exits during the read) and, on the node, a probe whose main thread calls
+`pthread_exit` while a second thread holds a file, scanned with the unit's capability set.
+
 ## Guard back-off (0.13.0)
 
 Context: with the root floor violated and nothing to free on that filesystem, the 10-minute guard repeated a full
