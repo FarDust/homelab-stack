@@ -476,6 +476,15 @@ variables:
   default: '1'
   description: Version suffix of the Swarm secret finance_compass_db_dsn_v<N> (read-only API role DSN from the trust-agent).
   example: '1'
+- name: FINANCE_COMPASS_FIREFLY_TOKEN_SECRET_VERSION
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret finance_compass_firefly_token_v<N> (existing Firefly token for the scheduled sync).
+  example: '1'
 - name: FINANCE_COMPASS_IMAGE
   kind: literal
   owner: apps/finance-compass
@@ -484,6 +493,24 @@ variables:
   required: true
   description: Finance Compass API image (tag and digest), built and pushed by the application's release process.
   example: your_finance_compass_image_reference
+- name: FINANCE_COMPASS_OWNER_DSN_SECRET_VERSION
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret finance_compass_owner_dsn_v<N> (owner role DSN for the scheduled sync, from the trust-agent).
+  example: '1'
+- name: FINANCE_COMPASS_SYNC_CRON
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '15 6,18 * * *'
+  description: Crontab (America/Santiago) of the scheduled Firefly sync.
+  example: '15 6,18 * * *'
 - name: FIRECRAWL_API_REPLICAS
   kind: literal
   owner: retrieval/web
