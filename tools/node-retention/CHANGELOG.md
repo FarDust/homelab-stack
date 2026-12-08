@@ -1,13 +1,25 @@
 # Changelog
 
+## 0.14.2
+
+- Fix: a container listing (`docker ps -aq`) that exits non-zero, times out or cannot be started now raises
+  `MountScanError` like the inspect does; 0.14.1 let `CalledProcessError` or `TimeoutExpired` through (still fail
+  closed, but not the documented type).
+- The mount inspect runs with `--type container`, so an id never resolves to an image, network or volume.
+- Tests: an inspect that exits non-zero with empty stderr fails closed; a listing that fails, times out or cannot be
+  started raises `MountScanError`; every inspect call carries `--type container`.
+- Docs: the 0.14.1 entry below and the ADR now list exactly which failures raise `MountScanError`.
+
 ## 0.14.1
 
 - Fix: a container removed between `docker ps -aq` and `docker inspect` made the whole inspect exit 1, so the mount
   scan raised and every `guard`/`apply` run (and its tmpfs collection) failed while short-lived job containers came and
   went. The scan now treats only "no such object/container" for an id it asked about as gone, inspects the survivors
   again on their own, and re-lists until no new container appears (a container created during the scan is read too).
-  Any other daemon error, a timeout, or a listing that keeps changing for 5 rounds raises `MountScanError`: an unknown
-  mount state still never makes a path deletable.
+  Any other inspect error (other stderr, empty stderr, an id it did not ask about), an inspect that times out or cannot
+  be started, or a listing that keeps changing for 5 rounds raises `MountScanError`; a failing or timed-out listing
+  itself still raised `CalledProcessError` or `TimeoutExpired` (fixed in 0.14.2). Either way an unknown mount state
+  never makes a path deletable.
 
 ## 0.14.0
 

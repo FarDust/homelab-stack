@@ -546,7 +546,7 @@ judged by one run is still a candidate on the next; and with the real filesystem
 stays kept for a live process, a container mount, a recent write or work-tree read, a running job's ledger row and
 unpushed work). On the node: the grouped skip reasons of the timer runs no longer list idle trees as "used 0.0 h ago".
 
-## Container mount scan races (0.14.1)
+## Container mount scan races (0.14.1, wording and hardening 0.14.2)
 
 Context: the mount scan ran `docker ps -aq` and then one `docker inspect` over every id. On a build worker where short
 job containers start and stop all the time, a container removed between the two calls made the daemon answer
@@ -558,9 +558,12 @@ Decision: a removed container mounts nothing, so that one answer is tolerated, a
 exits non-zero and every stderr line is "no such object/container" for an id the scan asked about (current and older
 CLI wordings), those ids are dropped and the remaining ids are inspected again on their own; the output of the failed
 call is not used. The scan then lists containers again and inspects any id it has not seen, until a listing brings
-nothing new, so a container created during the scan is read too. Any other stderr line, an id the scan did not ask
-about, a timeout or a failure to run docker, or a listing that still changes after 5 rounds raises `MountScanError`,
-and the run fails closed as before.
+nothing new, so a container created during the scan is read too. The inspect runs with `--type container`, so an id
+can never resolve to an image, network or volume. `MountScanError` is raised, and the run fails closed as before, for:
+an inspect that exits non-zero with any other stderr line, with empty stderr, or naming an id the scan did not ask
+about; a listing (`docker ps -aq`) that exits non-zero; a listing or inspect that times out or cannot be started; and
+a listing that still brings new ids after 5 rounds. (In 0.14.1 a failing or timed-out listing still raised the raw
+`CalledProcessError` or `TimeoutExpired`; it failed closed, but not with this type. 0.14.2 wraps it.)
 
 Alternatives: ignoring the exit status and using whatever stdout printed (a daemon error would read as "no mounts",
 which would make mounted paths deletable); inspecting one container per call (one process per container on every run,
@@ -570,8 +573,11 @@ and the same error handling is still needed); `docker events` to follow changes 
 Consequences: the guard and apply runs no longer fail because a job container finished during the scan. A container
 removed during the scan is not protected, which is correct because its mounts no longer exist. Verification:
 `tools/node-retention/tests/test_docker_mount_scan.py` (removal before the inspect in three CLI wordings, removal
-between retries, creation during the scan, another daemon error, a mixed error, an unknown id, a listing that never
-settles, a timeout); on the node, the guard unit result after the deploy.
+between retries, creation during the scan, another daemon error, a mixed error, an unknown id, an inspect exit with
+empty stderr, a listing that never settles, an inspect timeout, a listing that exits non-zero, times out or cannot be
+started, and `--type container` on every inspect); on the node, the guard unit result after the deploy. Known gap,
+unchanged: the mount snapshot is taken before removal, so a container created between the scan and the removal is not
+seen; the open-file scan and the running-job ledger check cover that window.
 
 ## Guard back-off (0.13.0)
 

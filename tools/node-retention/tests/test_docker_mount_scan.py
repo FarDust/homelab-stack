@@ -39,7 +39,8 @@ class FakeDaemon:
                 self.on_inspect.pop(0)(self)
             if self.stderr_override is not None:
                 return subprocess.CompletedProcess(argv, 1, "", self.stderr_override)
-            ids = args[3:]
+            assert args[1:3] == ["--type", "container"], args
+            ids = args[5:]
             out = "".join(f"{m}\n" for cid in ids if cid in self.containers for m in self.containers[cid])
             missing = [self.no_such.format(id=cid) for cid in ids if cid not in self.containers]
             return subprocess.CompletedProcess(
@@ -77,7 +78,7 @@ def test_a_container_removed_before_the_inspect_is_gone_not_a_failure(daemon: Fa
     daemon.on_ps.append(_drop("aaa"))  # removed right after the listing that named it
     assert DockerCli("helper").mount_sources() == {"/srv/b"}
     # the survivors are inspected again on their own, never trusted from the failed call
-    assert [c[4:] for c in daemon.calls if c[1] == "inspect"] == [["aaa", "bbb", "ccc"], ["bbb", "ccc"]]
+    assert [c[6:] for c in daemon.calls if c[1] == "inspect"] == [["aaa", "bbb", "ccc"], ["bbb", "ccc"]]
 
 
 def test_a_container_removed_between_retries_is_also_gone(daemon: FakeDaemon) -> None:
@@ -126,4 +127,28 @@ def test_a_timeout_fails_closed(monkeypatch: pytest.MonkeyPatch, daemon: FakeDae
 
     monkeypatch.setattr(subprocess, "run", slow)
     with pytest.raises(MountScanError, match="TimeoutExpired"):
+        DockerCli("helper").mount_sources()
+
+
+def test_an_inspect_that_fails_with_empty_stderr_fails_closed(daemon: FakeDaemon) -> None:
+    daemon.stderr_override = ""
+    with pytest.raises(MountScanError, match="inspect failed"):
+        DockerCli("helper").mount_sources()
+
+
+@pytest.mark.parametrize("failure", ["exit", "timeout", "missing-binary"])
+def test_a_listing_that_fails_raises_mount_scan_error(
+    monkeypatch: pytest.MonkeyPatch, daemon: FakeDaemon, failure: str
+) -> None:
+    def broken_ps(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[1] != "ps":
+            return daemon.run(argv, **kwargs)
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(argv, 1)
+        if failure == "missing-binary":
+            raise FileNotFoundError(2, "No such file or directory", argv[0])
+        return subprocess.CompletedProcess(argv, 1, "", "Cannot connect to the Docker daemon\n")
+
+    monkeypatch.setattr(subprocess, "run", broken_ps)
+    with pytest.raises(MountScanError, match="docker ps"):
         DockerCli("helper").mount_sources()
