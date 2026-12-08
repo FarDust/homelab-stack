@@ -464,6 +464,23 @@ variables:
   default: http://tasks.prometheus:9090
   description: ephemeral rebalance prometheus url setting for main/maintenance.
   example: http://tasks.prometheus:9090
+- name: FINANCE_COMPASS_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret finance_compass_db_dsn_v<N> (read-only API role DSN from the trust-agent).
+  example: '1'
+- name: FINANCE_COMPASS_IMAGE
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: true
+  description: Finance Compass API image (tag and digest), built and pushed by the application's release process.
+  example: your_finance_compass_image_reference
 - name: FIRECRAWL_API_REPLICAS
   kind: literal
   owner: retrieval/web
@@ -1594,6 +1611,7 @@ variables:
   used_by:
   - admin/dashboards
   - apps/decision-inbox
+  - apps/finance-compass
   - apps/japan-trip-assistant
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
