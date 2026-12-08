@@ -9,7 +9,12 @@ from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metr
 from node_retention.application.planning import Ports
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.config import Settings
-from node_retention.domain.errors import ImageLookupError, PartialPruneError, SourceCustodyUnknownError
+from node_retention.domain.errors import (
+    ImageLookupError,
+    PartialPruneError,
+    SourceCustodyUnknownError,
+    TreeChangedError,
+)
 from node_retention.domain.models import (
     Candidate,
     Category,
@@ -145,6 +150,9 @@ class Applier:
                 self._remove_path(entry, c)
         except ImageLookupError:
             raise
+        except TreeChangedError as exc:
+            # An entry vanished while the tree was re-read before removal: it is in use, so it stays.
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, f"changed during the removal checks: {exc}"
         except PartialPruneError as exc:
             entry.outcome = Outcome.FAILED
             entry.freed_bytes = exc.freed_bytes

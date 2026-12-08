@@ -56,7 +56,7 @@ def test_unreadable_ledger_fails_closed_before_any_candidate(tmp_path: Path) -> 
     assert fs.removed == []
 
 
-def test_incomplete_tree_aborts_planning_without_deletion(tmp_path: Path) -> None:
+def test_incomplete_tree_is_kept_and_planning_goes_on_without_deletion(tmp_path: Path) -> None:
     fs = FakeFs(root_free=20 * GIB)
     fs.add("/tmp/old-scratch", 10, 9 * DAY)
     settings, ports, _ = _setup(tmp_path, fs)
@@ -65,8 +65,9 @@ def test_incomplete_tree_aborts_planning_without_deletion(tmp_path: Path) -> Non
         raise IncompleteTreeError(f"cannot observe {path}")
 
     fs.on_stats = fail_stats
-    with pytest.raises(IncompleteTreeError, match="cannot observe"):
-        Planner(settings, ports).build()
+    plan = Planner(settings, ports).build()
+    assert "/tmp/old-scratch" not in {c.path for c in plan.candidates}
+    assert {s.path: s.reason for s in plan.skipped}["/tmp/old-scratch"].startswith("unreadable while judged, kept")
     assert fs.removed == []
 
 

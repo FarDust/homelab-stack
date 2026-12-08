@@ -18,6 +18,7 @@ from node_retention.domain.errors import (
     LedgerRowInvalidError,
     LedgerUnreadableError,
     PartialPruneError,
+    TreeChangedError,
 )
 from node_retention.domain.ledger_rows import check_row
 from node_retention.domain.models import StaleFiles, TreeStats
@@ -120,7 +121,13 @@ class LocalFileSystem:
             current, in_git_dir = stack.pop()
             try:
                 st = os.lstat(current)
-            except (FileNotFoundError, PermissionError) as exc:
+            except FileNotFoundError as exc:
+                # An entry removed between the listing and its stat is activity, not an unknown; the root itself
+                # missing is not (docs/adr/node_disk_retention_adr.md, "Trees that change while they are read").
+                if current != path:
+                    raise TreeChangedError(f"entry vanished while the tree was read: {current}") from exc
+                raise IncompleteTreeError(f"cannot stat candidate tree entry: {current}") from exc
+            except PermissionError as exc:
                 raise IncompleteTreeError(f"cannot stat candidate tree entry: {current}") from exc
             is_dir = stat.S_ISDIR(st.st_mode)
             newest_m = max(newest_m, st.st_mtime)
@@ -138,7 +145,11 @@ class LocalFileSystem:
                     with os.scandir(current) as it:
                         below_git = in_git_dir or (current != path and os.path.basename(current) == ".git")
                         stack.extend((entry.path, below_git) for entry in it)
-                except (PermissionError, FileNotFoundError) as exc:
+                except FileNotFoundError as exc:
+                    if current != path:
+                        raise TreeChangedError(f"directory vanished while the tree was read: {current}") from exc
+                    raise IncompleteTreeError(f"cannot list candidate tree directory: {current}") from exc
+                except PermissionError as exc:
                     raise IncompleteTreeError(f"cannot list candidate tree directory: {current}") from exc
         return TreeStats(size_bytes=size, newest_mtime=newest_m, newest_atime=newest_a, has_socket=has_socket)
 

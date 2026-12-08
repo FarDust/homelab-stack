@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.14.5
+
+- Fix: an entry removed between the tree listing and its stat (or a subdirectory removed before it is listed) is
+  activity, not an incomplete observation: it raises `TreeChangedError` and the tree is kept as in use. Any other read
+  error (EACCES, EIO, a missing root) keeps that tree as unknown. In both cases only that tree is kept and the run goes
+  on with the others, so one busy job no longer fails `shm-gc` and the guard above the floor (six such failures on one
+  build worker between 2026-12-04 and 2026-12-08). At apply time a tree that changes during the removal checks is
+  skipped as used instead of failed.
+- Fix: each thread of a zombie leader gets its own retry bound (3 reads). A thread caught between running and gone is
+  read again on its own instead of restarting the whole pid, so churn in a large thread pool no longer uses up the
+  pid's bound; a thread still unsettled after its bound fails closed and the error names `/proc/<pid>/task/<tid>`.
+- Tests: a real-kernel test (Linux) with a probe whose main thread calls `pthread_exit` while a second thread holds a
+  file: the scan reports the tree in use or fails closed, never unused; a thread caught exiting is read again without
+  rereading the process.
+- Docs: the ADR records the on-node probe output under the unit's capability set (0.14.3 code: tree in use = False;
+  0.14.4: True) and the known limitation for threads that unshare their file table or filesystem context while the
+  leader is alive.
+
 ## 0.14.4
 
 - Fix (safety): a process whose main thread called `pthread_exit` while other threads run reads `Z` and its own cwd,
