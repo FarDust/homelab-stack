@@ -22,13 +22,15 @@ def nvme_namespaces(sys_class: Path = Path("/sys/class/nvme")) -> dict[str, str]
 def windows_io_counters() -> list[IoCounters]:
     import psutil
 
+    # psutil <= 7.2.2 returns seconds here although it documents milliseconds
+    # (giampaolo/psutil#3002); pyproject caps the version so an upgrade revisits this.
     return [
         IoCounters(
             name,
             io.read_count,
             io.write_count,
-            io.read_time / 1000,
-            io.write_time / 1000,
+            float(io.read_time),
+            float(io.write_time),
             io.read_bytes,
             io.write_bytes,
         )
