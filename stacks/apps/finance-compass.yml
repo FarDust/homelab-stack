@@ -12,6 +12,8 @@ version: '3.9'
 # source and publishes its report. Swarm secrets: finance_compass_owner_dsn_v<N> (owner role: recording runs and
 # publishing are writes) and finance_compass_firefly_token_v<N> (existing Firefly token, piped from Secret Manager
 # on the manager). Prometheus scrapes :9464; alerts FinanceCompassSync* are in stacks/main/configs/prometheus/alert.rules.
+# The source binding must reference the mounted secret before the first run:
+#   finance-compass connect-firefly ... --secret-resource swarm-secret:finance_compass_firefly_token --replace
 services:
   api:
     image: ${FINANCE_COMPASS_IMAGE?err}
@@ -85,6 +87,9 @@ services:
   sync:
     image: ${FINANCE_COMPASS_IMAGE?err}
     command: [finance-compass, sync-schedule]
+    # tini forwards SIGTERM; the scheduler finishes the in-flight run before exiting.
+    init: true
+    stop_grace_period: 90s
     user: '65532:65532'
     networks: [default, prometheus]
     read_only: true
@@ -117,8 +122,10 @@ services:
       replicas: 1
       placement:
         constraints:
-          # Stateful, node-local snapshot volume: storage-manager class, never ephemeral.
+          # Stateful, node-local snapshot volume: storage-manager class, off the control-plane
+          # leader (one node), never ephemeral.
           - node.labels.storage.manager == true
+          - node.labels.swarm.leader != true
           - node.labels.node.ephemeral != true
       resources:
         reservations:

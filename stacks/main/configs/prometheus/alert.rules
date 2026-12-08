@@ -577,14 +577,18 @@ groups:
       summary: "Finance Compass: no successful Firefly sync for 30 hours (connection {{ $labels.connection }})"
       description: "Two scheduled runs a day are expected. Check the apps-finance-compass_sync logs and the source run records."
   - alert: FinanceCompassDataCutoffStale
-    expr: time() - finance_compass_source_data_as_of_timestamp_seconds > 14 * 86400
+    # A successful sync whose 30-day window has no movement exports no cut-off; that is stale too.
+    expr: >-
+      (time() - finance_compass_source_data_as_of_timestamp_seconds > 14 * 86400)
+      or (finance_compass_source_sync_ok == 1
+        unless on(instance, connection) finance_compass_source_data_as_of_timestamp_seconds)
     for: 1h
     labels:
       severity: warning
       tier: apps
     annotations:
       summary: "Finance Compass: latest Firefly movement is older than 14 days (connection {{ $labels.connection }})"
-      description: "Syncs succeed but the ledger has no newer movement; statements or reconciliation have not been imported into Firefly."
+      description: "Syncs succeed but the ledger has no movement in the last 14 days (or none in the 30-day window); statements or reconciliation have not been imported into Firefly."
   - alert: FinanceCompassSyncSchedulerStale
     expr: time() - finance_compass_sync_scheduler_heartbeat_timestamp_seconds > 900
     for: 10m
