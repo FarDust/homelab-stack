@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: `tools/node-retention` 0.14.0 stops its own source custody reads (work-tree hashing, git reading `.git` directories and files and `.gitignore`) from counting as a use of a tmpfs tree, which kept idle job trees and stray directories "used 0.0 h ago" indefinitely; runs also print grouped skip reasons. See `docs/adr/node_disk_retention_adr.md`, "Idle time ignores the collector's own reads".
 - Add the manager build refusal: `tools/manager-admission-guard` 0.3.1 `authz` is a Docker authorization plugin on the Swarm manager that refuses image builds (`/build`, `/session`, `/grpc`, buildx builder containers) and names the build node, loaded with a `daemon.json` reload and live on the manager since 2026-12-08 16:26 UTC (0.3.0 read the documented `RequestURI` instead of the wire `RequestUri` and denied every Engine call for about 11 s before rollback); the guard refuses `buildx_buildkit_*` containers; the daily builder prune keeps the Engine endpoint with `DOCKER_BUILDKIT=0`. See `docs/adr/manager_build_refusal_adr.md`.
 - Fix: `uv.lock` records the nested `cluster-utils` at 0.6.0, whose `deploy build-service` builds on the build node by default.
 - Fix: `uv.lock` records the nested `cluster-utils` at 0.5.0 with its `pydantic-settings` dependency. The manager's `cluster-utils` checkout follows its committed `master` again, and with the 0.3.0 lock entry `uv run` either rewrote the lock or ran without `pydantic-settings` (`keycloak public-client` failed with ModuleNotFoundError).

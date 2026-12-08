@@ -502,6 +502,50 @@ Alternatives: asking every job to clean up (already the rule, and the leftovers 
 only (leaves small leftovers forever). Consequence: a directory used as storage under `/dev/shm` disappears after two days.
 Verification: `tools/node-retention/tests/test_guard_backoff_and_strays.py`.
 
+## Idle time ignores the collector's own reads (0.14.0)
+
+Context: on a build worker a timer run of `shm-gc` reported 0 candidates and 78 skipped while about 40 tmpfs trees had
+seen no write for more than 48 h, held no open file, cwd or mount, and named no running job; a manual cleanup then
+returned about 1.9 GB of swap. The skipped trees read as "used N h ago". Reproduced on the node: a tree whose every
+timestamp was 72 h old read as 0.0 h idle right after one `GitCustody.unpreserved_work` call. The check hashed each
+tracked file with a plain `open`, and git itself read `.git/{config,HEAD,index,refs,objects}` and every `.gitignore`;
+on a `relatime` mount each first read refreshes the atime, and `TreeStats.newest_ts` counts file atimes. The section
+"Tmpfs collection apart from the root hold" had handled this within one run (`activity_baseline_ts`), but not across
+runs: whenever a run judged a tree without removing it (a dry run or `plan`, a tree kept by custody, an interrupted
+apply), the next runs saw a fresh read and kept it for another full 24 h or 48 h window, and the check then repeated.
+
+Decision: the collector's reads do not move the idle clock. (1) Custody hashing opens with `O_NOATIME`, like
+`read_record` already did; for another user's file the kernel refuses it (EPERM, the collector holds no `CAP_FOWNER`)
+and the file is opened plainly; any other error stays an error and the custody is unknown. (2) `LocalFileSystem.stats`
+counts Git metadata (files below a `.git` directory, the `.git` file of a linked worktree or submodule, `.gitignore`,
+`.gitattributes`, `.gitmodules`) by mtime only,
+because git reads it on every command and offers no way to read without updating atimes. (3) Each run prints its skip
+reasons grouped by rule with a count and an example path (the ten largest groups, then an "N more groups" line), so
+the journal shows why entries were kept. The new output is a backward-compatible addition, so the release is 0.14.0.
+
+Alternatives: restoring atimes with `utime` after the check (needs ownership too, changes ctime, and would erase a
+genuine read made during the check); persisting a per-tree record of the atime the collector caused (state that can go
+stale and that hides a genuine read within the `relatime` interval); judging idle by mtime only (drops the read signal
+that protects a tree used read-only, such as a venv); granting `CAP_FOWNER` (write power over every file's metadata).
+
+Consequences: every keep rule is unchanged (open file or cwd, container mount, socket, running job of the ledger, a
+write anywhere or a read of a work-tree file, Git custody). A read-only git command run by a job (`git log`) no longer
+counts as a use on its own; a job still running is protected by the process scan and the ledger. Residual: tracked
+files that belong to another user (written by a root container) are still opened plainly. Under `relatime` a plain
+read refreshes an atime only when it is older than the mtime or older than 24 h, so the rules with short idle windows
+(dead pid 1 h, finished lane 120 min, the cap) are unaffected: the first check refreshes the atime and the next ones
+within 24 h do not. The 24 h ceiling (rule 2) is affected: its gate opens exactly when the atime turns 24 h old, the
+custody check then reads the foreign-owned file and refreshes it, and the tree is kept for another 24 h, repeatedly.
+Such a job tree is therefore collected only by the shorter rules or the cap, never by the ceiling alone; it shows in
+the grouped skip reasons as "used N h ago, gate 24 h". Stray trees are not affected because the stray rule only takes
+trees owned throughout by the collector user.
+
+Verification: `tools/node-retention/tests/test_self_read_idle.py` (O_NOATIME and the EPERM-only fallback; Git metadata, including the `.git` file of a linked worktree and a submodule,
+by mtime only; a real custody check leaves the idle clock where it was on a filesystem that records reads; a tree
+judged by one run is still a candidate on the next; and with the real filesystem and custody adapters an idle tree
+stays kept for a live process, a container mount, a recent write or work-tree read, a running job's ledger row and
+unpushed work). On the node: the grouped skip reasons of the timer runs no longer list idle trees as "used 0.0 h ago".
+
 ## Guard back-off (0.13.0)
 
 Context: with the root floor violated and nothing to free on that filesystem, the 10-minute guard repeated a full
