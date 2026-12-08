@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     max_adhoc: PositiveInt = 2
     cpu_refuse_pct: float = 85.0
     memory_refuse_pct: float = 10.0
-    min_swap_free_mib: PositiveInt = 1024
+    min_swap_free_mib: PositiveInt = 256
     test_job_patterns: list[str] = [r"^pgtest-", r"^di-ci-", r"-bench-", r"-pr\d+-pg$", r"^di-web"]
     exempt_name_patterns: list[str] = [r"^buildx_buildkit_"]
     cap_cpu_shares: PositiveInt = 128
