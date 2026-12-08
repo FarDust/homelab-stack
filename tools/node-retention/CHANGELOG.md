@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.4
+
+- Fix (safety): a process whose main thread called `pthread_exit` while other threads run reads `Z` and its own cwd,
+  descriptors and mappings are empty; the scan accepted it as a zombie and returned no paths, so a tree held only by a
+  surviving thread could be removed while in use. When a pid's last read shows a zombie leader, the scan now reads
+  every live thread under `/proc/<pid>/task` with the same exit, reuse and fail-closed rules; an unreadable `task`
+  directory fails closed.
+- Tests: a zombie leader with a live thread holding a path, a leader that exits during its own read, a whole zombie
+  process, an unreadable `task` directory, a live thread without readable references, a thread exiting mid-read.
+
 ## 0.14.3
 
 - Fix: the process scan no longer fails the run when a kernel thread changes scheduler state between two reads of
