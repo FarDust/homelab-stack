@@ -27,6 +27,10 @@
 - [Naming standards](naming-standards.md): cluster naming conventions.
 - [Messaging](messaging.md): messaging services.
 
+## Data backups
+
+- [Encrypted off-host backup of node-local volumes](adr/node_volume_restic_backup_adr.md): restic snapshots of the storage node's volumes and MongoDB and ClickHouse logical dumps to GCS (`stacks/main/backup.yml`), trust-agent key custody plus an independent recovery key, weekly restore checks and the `NodeVolumeBackup*` alerts.
+
 ## Game server backups
 
 - [Pterodactyl GCS backup proposal](adr/pterodactyl_gcs_backup_proposal_adr.md): proposed identity, staging, restore verification and rollback gates.

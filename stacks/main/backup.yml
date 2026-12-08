@@ -1,0 +1,196 @@
+# main-backup stack: encrypted off-host backups of node-local Docker volumes.
+# As decided in docs/adr/node_volume_restic_backup_adr.md
+# Deploy: uv run cluster-utils deploy main backup
+version: "3.9"
+
+x-storage-node-placement: &storage-node-placement
+  # Same node as the stateful services and keycloak-db-backup; the volumes are node-local.
+  constraints:
+    - node.labels.storage.manager == true
+    - node.labels.load.tier == heavy
+
+x-restart: &restart
+  condition: on-failure
+  delay: ${RESTART_DELAY_STANDARD}
+  max_attempts: ${RESTART_MAX_ATTEMPTS}
+  window: ${RESTART_WINDOW_STANDARD}
+
+networks:
+  traefik:
+    external: true
+  # Egress only: the host network uses no overlay addresses.
+  host:
+    external: true
+    name: host
+
+services:
+  mongodb-dump:
+    # Same image digest as main-storage_mongodb, so mongodump matches the server version.
+    image: ${NODE_BACKUP_MONGO_IMAGE:-mongo:8.2.6@sha256:9690b268c50317b2988a7f84f514a2cdcf4de6836e12c295b48f3a203731fce1}
+    entrypoint: ["/bin/bash", "/scripts/mongodb-dump.sh"]
+    command: ["serve"]
+    configs:
+      - source: mongodb-dump-script
+        target: /scripts/mongodb-dump.sh
+        mode: 0555
+    networks:
+      - traefik
+    secrets:
+      - source: mongodb_root_password
+        target: mongodb_root_password
+    volumes:
+      - /var/lib/node-volume-backup/spool:/spool
+      - /var/lib/node_exporter/textfile_collector:/metrics
+    environment:
+      - MD_HOST=main-storage_mongodb
+      - MD_USERNAME=${MONGODB_ROOT_USERNAME:-admin}
+      - MD_PASSWORD_FILE=/run/secrets/mongodb_root_password
+      - MD_DUMP_TIME=${NODE_BACKUP_MONGODB_DUMP_TIME:-03:40}
+      - MD_METRICS_FILE=/metrics/mongodb_dump.prom
+    deploy:
+      replicas: 1
+      restart_policy: *restart
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+      placement: *storage-node-placement
+
+  clickhouse-dump:
+    # Same image digest as main-storage_clickhouse. Dumps user databases only; system log tables
+    # (about 61 GiB of trace and text logs) are not backed up.
+    image: ${NODE_BACKUP_CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.3.9.8@sha256:537014a67ce8bf1f5c79c2e2b26fb30b8285a86ffff03875bb14ed17ea35db62}
+    entrypoint: ["/bin/bash", "/scripts/clickhouse-dump.sh"]
+    command: ["serve"]
+    configs:
+      - source: clickhouse-dump-script
+        target: /scripts/clickhouse-dump.sh
+        mode: 0555
+    networks:
+      - traefik
+    secrets:
+      - source: clickhouse_password
+        target: clickhouse_password
+    volumes:
+      - /var/lib/node-volume-backup/spool:/spool
+      - /var/lib/node_exporter/textfile_collector:/metrics
+    environment:
+      - CLICKHOUSE_HOST=main-storage_clickhouse
+      - CLICKHOUSE_USER=${CLICKHOUSE_USER:-clickhouse}
+      - CD_PASSWORD_FILE=/run/secrets/clickhouse_password
+      - CD_DUMP_TIME=${NODE_BACKUP_CLICKHOUSE_DUMP_TIME:-03:50}
+      - CD_METRICS_FILE=/metrics/clickhouse_dump.prom
+    deploy:
+      replicas: 1
+      restart_policy: *restart
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 1G
+      placement: *storage-node-placement
+
+  volume-backup:
+    image: ${NODE_BACKUP_RESTIC_IMAGE:-restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a}
+    entrypoint: ["/bin/sh", "/scripts/volume-backup.sh"]
+    command: ["serve"]
+    hostname: volume-backup
+    networks:
+      - host
+    configs:
+      - source: volume-backup-script
+        target: /scripts/volume-backup.sh
+        mode: 0555
+    secrets:
+      - source: node_volume_backup_restic_password
+        target: restic_password
+    environment:
+      - VB_HOST=frost-fang
+      - VB_BACKUP_SCHEDULE=${NODE_BACKUP_SCHEDULE:-15 4 * * *}
+      - VB_VERIFY_SCHEDULE=${NODE_BACKUP_VERIFY_SCHEDULE:-45 5 * * 0}
+      # OpenBao uses file storage, which has no online snapshot API: copy twice and require a match.
+      - VB_QUIESCE_SOURCES=main-identity_openbao_data
+      - VB_SPOOL_TAG=database-dumps
+      - VB_VERIFY_TAGS=main-identity_openbao_data database-dumps productivity-automations_n8n_data devtools-ontology_neo4j_ontology_data
+      - VB_METRICS_FILE=/metrics/node_volume_backup.prom
+      - RESTIC_REPOSITORY=gs:${ARTIFACTS_GCS_BUCKET?err}:/backups/frost-fang/volumes
+      - RESTIC_PASSWORD_FILE=/run/secrets/restic_password
+      - RESTIC_CACHE_DIR=/cache
+      - GOOGLE_APPLICATION_CREDENTIALS=/gcs/credentials.json
+      - GOOGLE_PROJECT_ID=${GOOGLE_PROJECT_ID?err}
+    volumes:
+      # The node's existing storage-worker key, read in place (no second copy of the key).
+      - /var/lib/docker-plugins/rclone/config/gcs-creds.json:/gcs/credentials.json:ro
+      - /var/lib/node-volume-backup/cache:/cache
+      - /var/lib/node-volume-backup/state:/state
+      - /var/lib/node-volume-backup/spool:/spool:ro
+      - /var/lib/node_exporter/textfile_collector:/metrics
+      - main-identity_openbao_data:/source/main-identity_openbao_data:ro
+      - productivity-automations_n8n_data:/source/productivity-automations_n8n_data:ro
+      - devtools-ontology_neo4j_ontology_data:/source/devtools-ontology_neo4j_ontology_data:ro
+      - main-storage_qdrant_storage:/source/main-storage_qdrant_storage:ro
+      - main-storage_redis-data:/source/main-storage_redis-data:ro
+      - main-rustfs_rustfs_data:/source/main-rustfs_rustfs_data:ro
+      - main-security_crowdsec-config:/source/main-security_crowdsec-config:ro
+      - main-security_crowdsec-data:/source/main-security_crowdsec-data:ro
+      - hobby-olympus_opencode-data:/source/hobby-olympus_opencode-data:ro
+      - hobby-gaming_factorio-data:/source/hobby-gaming_factorio-data:ro
+      - hobby-gaming_pterodactyl-wings-data:/source/hobby-gaming_pterodactyl-wings-data:ro
+      - hobby-streaming_jackett_config:/source/hobby-streaming_jackett_config:ro
+      - main-logging_alertmanager-data:/source/main-logging_alertmanager-data:ro
+      - main-storage_opensearch_data:/source/main-storage_opensearch_data:ro
+      - main-bridges_netdata_config:/source/main-bridges_netdata_config:ro
+      - type: tmpfs
+        target: /stable
+        tmpfs:
+          size: 67108864
+      - type: tmpfs
+        target: /verify
+        tmpfs:
+          size: 1073741824
+    deploy:
+      replicas: 1
+      restart_policy: *restart
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1536M
+      placement: *storage-node-placement
+
+volumes:
+  main-identity_openbao_data: {external: true}
+  productivity-automations_n8n_data: {external: true}
+  devtools-ontology_neo4j_ontology_data: {external: true}
+  main-storage_qdrant_storage: {external: true}
+  main-storage_redis-data: {external: true}
+  main-rustfs_rustfs_data: {external: true}
+  main-security_crowdsec-config: {external: true}
+  main-security_crowdsec-data: {external: true}
+  hobby-olympus_opencode-data: {external: true}
+  hobby-gaming_factorio-data: {external: true}
+  hobby-gaming_pterodactyl-wings-data: {external: true}
+  hobby-streaming_jackett_config: {external: true}
+  main-logging_alertmanager-data: {external: true}
+  main-storage_opensearch_data: {external: true}
+  main-bridges_netdata_config: {external: true}
+
+secrets:
+  mongodb_root_password:
+    name: backup_mongodb_root_password-${CONFIG_VERSION:-0}
+    file: ../../secrets/mongodb/mongodb_root_password
+  clickhouse_password:
+    name: backup_clickhouse_password-${CONFIG_VERSION:-0}
+    file: ../../secrets/clickhouse/clickhouse_password
+  node_volume_backup_restic_password:
+    name: node_volume_backup_restic_password-${CONFIG_VERSION:-0}
+    file: ../../secrets/node-volume-backup/restic_password
+
+configs:
+  mongodb-dump-script:
+    name: backup-mongodb-dump-script-${CONFIG_VERSION:-0}
+    file: ./configs/backup/mongodb-dump.sh
+  clickhouse-dump-script:
+    name: backup-clickhouse-dump-script-${CONFIG_VERSION:-0}
+    file: ./configs/backup/clickhouse-dump.sh
+  volume-backup-script:
+    name: backup-volume-backup-script-${CONFIG_VERSION:-0}
+    file: ./configs/backup/volume-backup.sh
