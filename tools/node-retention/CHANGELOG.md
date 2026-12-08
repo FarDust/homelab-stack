@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.1
+
+- Fix: a container removed between `docker ps -aq` and `docker inspect` made the whole inspect exit 1, so the mount
+  scan raised and every `guard`/`apply` run (and its tmpfs collection) failed while short-lived job containers came and
+  went. The scan now treats only "no such object/container" for an id it asked about as gone, inspects the survivors
+  again on their own, and re-lists until no new container appears (a container created during the scan is read too).
+  Any other daemon error, a timeout, or a listing that keeps changing for 5 rounds raises `MountScanError`: an unknown
+  mount state still never makes a path deletable.
+
 ## 0.14.0
 
 MINOR, not PATCH: besides the fix, every run prints a new grouped skip-reason summary (a backward-compatible
