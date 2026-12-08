@@ -175,8 +175,16 @@ dinámico, puedes usar LLM, pero esa wea hace que el panel tenga dependencia con
   reason, action}` (value = level) covers what a consumer derives itself: `level` (the state name and action per
   level), `stale`, `vanished`, `unreadable`, `missing`, `growing` and `slow`. The dashboard rows, the tiles, the "What
   each state means for you" table, every alert summary and description, and cluster-console all join these labels.
-  Grafana keeps only UI chrome: titles, column headers and units. Alert titles name the level ("Drive health -
-  level 3") because Grafana rule titles cannot be templated.
+  Grafana keeps only UI chrome: titles, column headers and units. Alert titles name only the urgency ("Drive health
+  - urgent", "- soon", "- watch") because Grafana rule titles cannot be templated; the notification text comes from
+  labels.
+- Consumers read the wording as an instant vector, not over a window. Every host's textfile carries the same rows, so
+  after a wording change the old variant is gone with the next scrape instead of alternating with the new one.
+- While no host publishes `drive_health_text_info` (before the first 0.3.0 run), every dashboard row, tile and alert
+  still appears and fires, without the producer's sentences: each join has an `or (... unless on () text)` branch.
+  Roll out the producer on every host before Grafana and the console so that window stays short.
+- A disk that was fine and disappeared is shown as gone only when its host still reports; when the host itself is
+  quiet or down, the row uses the `stale` text instead, as the disappeared-disk alert does.
 - Rendering needs nothing beyond the metrics already scraped. No LLM and no other cluster service writes text, so the
   panel can still explain a drive while the cluster is degraded. `drive-health show` explains a drive with no cluster
   at all.
@@ -185,8 +193,8 @@ dinámico, puedes usar LLM, pero esa wea hace que el panel tenga dependencia con
 - Guards: `test_presentation_code_names_no_host_model_or_serial` checks the string literals of `wording.py`,
   `verdict.py`, `metrics.py` and `cli.py` against vendor and model patterns, serial-like tokens, and the host names
   given in `DRIVE_HEALTH_GUARD_HOSTS` plus the local host. `test_dashboard_and_alerts_hold_no_rule_prose_or_device_literals`
-  checks the dashboard JSON and the alert group for model literals, host names, copied action sentences and `rated_`
-  series.
+  checks the dashboard JSON and the alert group for model literals, host names, copied state names, copied producer
+  sentences and `rated_` series. CI sets `DRIVE_HEALTH_GUARD_HOSTS`, and the test fails under CI when it is empty.
 
 ### Comparisons lost with `ratings.toml`
 
@@ -208,8 +216,11 @@ dinámico, puedes usar LLM, pero esa wea hace que el panel tenga dependencia con
 ### Consequences
 
 - `drive_health_text_info` adds 15 small series per host.
-- Rows a consumer derives itself (stale, vanished, unreadable) need at least one host on 0.3.0 within the last 7 days
-  to have text. Until then the console shows the bare level and "no text from drive-health".
+- Until the first host runs 0.3.0, rows a consumer derives itself (stale, vanished, unreadable) have no text: the
+  dashboard shows the state column empty and the console shows the bare level with "no text from drive-health". Live
+  rows show whatever language their producer publishes, so a host still on 0.2.0 shows Spanish until it is upgraded.
+- The temperature reason names the limit, not the live reading, so the label does not change every run; the reading
+  is in the technical detail.
 - `drive_health_status` is still published, as in 0.2.0.
 
 ### Verification

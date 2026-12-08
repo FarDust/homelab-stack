@@ -61,7 +61,7 @@ def test_sata_ssd_wear_comes_from_device_statistics():
     verdict = judge(drive)
     assert (STATE[verdict.level], verdict.reason) == (
         "Replace soon",
-        "Has written all the data its maker guarantees (100 % of its rated life). Still working",
+        "Has written all the data its maker guarantees (100 % of its rated life); normal is under 100 %",
     )
     assert verdict.action.startswith("Still working; keep it on.")
 
@@ -425,7 +425,7 @@ def test_every_level_publishes_its_wording_for_the_consumers():
 
 
 # Presentation code holds generic rules only: nothing written for one host, drive model or serial.
-_PRESENTATION = ("domain/wording.py", "domain/verdict.py", "domain/metrics.py", "cli.py")
+_PRESENTATION = ("domain/wording.py", "domain/verdict.py", "domain/metrics.py", "cli.py", "adapters/locations.py")
 _REPO = Path(__file__).resolve().parents[3]
 _SPECIFIC = (
     r"\b(WDC|WD\d|KINGSTON|SKC|SUV\d|SAMSUNG|SEAGATE|ST\d{3,}|TOSHIBA|CRUCIAL|ADATA|PERFECT-|P3-\d|HGST|SANDISK)"
@@ -445,6 +445,8 @@ def _hosts() -> set[str]:
     import socket
 
     extra = {h.strip() for h in os.environ.get("DRIVE_HEALTH_GUARD_HOSTS", "").split(",") if h.strip()}
+    if os.environ.get("CI") and not extra:
+        raise AssertionError("set DRIVE_HEALTH_GUARD_HOSTS in CI, or the host guard checks only the runner")
     return {socket.gethostname().split(".")[0].lower(), *extra}
 
 
@@ -479,7 +481,18 @@ def test_dashboard_and_alerts_hold_no_rule_prose_or_device_literals():
         # the producer's sentences reach these files only through labels
         for level in Level:
             assert wording_action(level) not in text, f"{name}: copied action text for {STATE[level]}"
+            assert f'"{STATE[level]}"' not in text, f"{name}: copied state name {STATE[level]}"
+        for _labels, _level in consumer_texts():
+            for sentence in (_labels.get("reason"), _labels.get("action")):
+                if sentence:
+                    assert sentence not in text, f"{name}: copied producer sentence {sentence!r}"
         assert "rated_" not in text
+
+
+def consumer_texts():
+    from drive_health.domain.wording import consumer_texts as texts
+
+    return texts()
 
 
 def wording_action(level):

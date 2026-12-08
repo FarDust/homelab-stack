@@ -102,7 +102,8 @@ def cable_errors(count: float) -> str:
 
 def life_used(percent: float, watch_from: int) -> str:
     if percent >= 100:
-        return f"Has written all the data its maker guarantees ({number(percent)} % of its rated life). Still working"
+        rated = f"{number(percent)} % of its rated life"
+        return f"Has written all the data its maker guarantees ({rated}); normal is under 100 %"
     return f"Has written {number(percent)} % of the data its maker guarantees; warned from {watch_from} %"
 
 

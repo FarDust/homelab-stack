@@ -91,6 +91,9 @@ jobs:
         run: uv run --python 3.13 --project tools/memory-guard pytest -q tools/memory-guard/tests
 
       - name: Drive health tests
+        env:
+          # hosts the presentation-literal guard rejects; the names already appear across this repository
+          DRIVE_HEALTH_GUARD_HOSTS: frost-fang,fardustdev,gabriel-pc
         run: uv run --frozen --python 3.13 --project tools/drive-health pytest -q tools/drive-health/tests
 
       - name: Manager admission guard tests and lint

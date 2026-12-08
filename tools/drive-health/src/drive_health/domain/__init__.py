@@ -1,1 +1,1 @@
-"""Pure drive-health rules: parsing, ratings and assessment."""
+"""Pure drive-health rules: parsing, verdicts and the wording every consumer shows."""
