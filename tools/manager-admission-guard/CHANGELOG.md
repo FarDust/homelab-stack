@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Fix: read the Engine's wire field `RequestUri` (Go struct tag in moby `pkg/authorization/api.go`); 0.3.0 required the documented `RequestURI`, so every Engine API call on the manager was denied for about 11 s on 2026-12-08 until `daemon.json` was rolled back. Tests now use the Engine's wire format.
+
 ## 0.3.0
 
 - `authz` command: a Docker authorization plugin on a systemd socket that refuses image builds on the manager (`/build`, `/session`, `/grpc`, buildx builder containers by name or `buildkit` image) with a message naming the build node; unreadable requests are explicit errors. Units `deploy/manager-build-refusal.{socket,service}`; the README appends it to `authorization-plugins` in `daemon.json`.

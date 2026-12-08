@@ -8,7 +8,7 @@ import base64
 import binascii
 from collections.abc import Callable
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -26,12 +26,16 @@ PLUGIN_CONTENT_TYPE = "application/vnd.docker.plugins.v1+json"
 
 
 class AuthzRequest(BaseModel):
-    """The fields this plugin reads; the Engine always sends method and URI."""
+    """The fields this plugin reads; the Engine always sends method and URI.
 
-    model_config = ConfigDict(extra="ignore")
-    RequestMethod: str
-    RequestURI: str
-    RequestBody: str | None = None  # base64 of the raw body; absent for empty or non-JSON bodies
+    Wire names follow the Engine's Go struct tags (moby pkg/authorization/api.go), not the field names in the
+    documentation: the URI travels as `RequestUri`.
+    """
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=False)
+    method: str = Field(alias="RequestMethod")
+    uri: str = Field(alias="RequestUri")
+    body: str | None = Field(default=None, alias="RequestBody")  # base64 of the raw body; absent for empty bodies
 
 
 def _plugin_response(payload: dict[str, object]) -> JSONResponse:
@@ -57,7 +61,7 @@ def create_app(policy: BuildPolicy, record: Callable[[dict[str, object]], None])
     async def authz_request(request: Request) -> JSONResponse:
         try:
             parsed = AuthzRequest.model_validate_json(await request.body())
-            engine_request = EngineRequest(parsed.RequestMethod, parsed.RequestURI, _decode_body(parsed.RequestBody))
+            engine_request = EngineRequest(parsed.method, parsed.uri, _decode_body(parsed.body))
             decision: BuildDecision = decide_build(policy, engine_request)
         except (ValidationError, MalformedRequest) as exc:
             # An unreadable request is an explicit error: the Engine denies it and shows Err.
@@ -72,7 +76,7 @@ def create_app(policy: BuildPolicy, record: Callable[[dict[str, object]], None])
             return _plugin_response({"Allow": False, "Err": error})
         if decision.allow:
             return _plugin_response({"Allow": True})
-        record({"event": "refuse", "method": parsed.RequestMethod, "uri": parsed.RequestURI.split("?", 1)[0]})
+        record({"event": "refuse", "method": parsed.method, "uri": parsed.uri.split("?", 1)[0]})
         return _plugin_response({"Allow": False, "Msg": decision.message})
 
     async def authz_response(_: Request) -> JSONResponse:

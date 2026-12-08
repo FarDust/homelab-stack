@@ -15,10 +15,34 @@ def client():
 
 
 def authz(test_client, method: str, uri: str, body: bytes | None = None, **extra):
-    payload = {"User": "", "RequestMethod": method, "RequestURI": uri, "RequestHeader": {}, **extra}
+    payload = {"User": "", "RequestMethod": method, "RequestUri": uri, "RequestHeader": {}, **extra}
     if body is not None:
         payload["RequestBody"] = base64.b64encode(body).decode()
     return test_client.post("/AuthZPlugin.AuthZReq", content=json.dumps(payload))
+
+
+# A request as Engine 29.9 sends it (field names from moby pkg/authorization/api.go struct tags).
+ENGINE_WIRE_REQUEST = {
+    "User": "",
+    "UserAuthNMethod": "",
+    "RequestMethod": "GET",
+    "RequestUri": "/v1.51/containers/eb3304bbc5f6/json",
+    "RequestHeaders": {"User-Agent": "Go-http-client/1.1"},
+}
+
+
+def test_engine_wire_format_is_read():
+    # Regression: 0.3.0 read "RequestURI" (the documented name) and denied every Engine call on rollout.
+    test_client, rows = client()
+    response = test_client.post("/AuthZPlugin.AuthZReq", content=json.dumps(ENGINE_WIRE_REQUEST))
+    assert response.json() == {"Allow": True}
+    assert rows == []
+
+
+def test_documented_but_unsent_field_name_is_an_error():
+    test_client, _ = client()
+    payload = {"RequestMethod": "GET", "RequestURI": "/v1.56/info"}
+    assert test_client.post("/AuthZPlugin.AuthZReq", content=json.dumps(payload)).json()["Allow"] is False
 
 
 def test_activate_declares_authz():
@@ -55,7 +79,7 @@ def test_buildkit_container_body_is_decoded_and_refused():
 
 def test_responses_pass_unchanged():
     test_client, _ = client()
-    response = test_client.post("/AuthZPlugin.AuthZRes", content=json.dumps({"RequestURI": "/v1.56/build"}))
+    response = test_client.post("/AuthZPlugin.AuthZRes", content=json.dumps({"RequestUri": "/v1.56/build"}))
     assert response.json() == {"Allow": True}
 
 
@@ -72,7 +96,7 @@ def test_body_that_is_not_base64_is_an_explicit_error():
     test_client, _ = client()
     response = test_client.post(
         "/AuthZPlugin.AuthZReq",
-        content=json.dumps({"RequestMethod": "POST", "RequestURI": "/v1.56/containers/create", "RequestBody": "%%"}),
+        content=json.dumps({"RequestMethod": "POST", "RequestUri": "/v1.56/containers/create", "RequestBody": "%%"}),
     )
     assert response.json()["Allow"] is False
     assert "Err" in response.json()
@@ -80,7 +104,7 @@ def test_body_that_is_not_base64_is_an_explicit_error():
 
 def test_non_ascii_body_is_a_malformed_request_not_an_unexpected_failure():
     test_client, rows = client()
-    payload = {"RequestMethod": "POST", "RequestURI": "/v1.56/containers/create", "RequestBody": "é"}
+    payload = {"RequestMethod": "POST", "RequestUri": "/v1.56/containers/create", "RequestBody": "é"}
     response = test_client.post("/AuthZPlugin.AuthZReq", content=json.dumps(payload))
     assert response.json()["Allow"] is False
     assert "could not read the request" in response.json()["Err"]
