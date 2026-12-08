@@ -15,6 +15,8 @@ from node_retention.config import Settings
 STATE_NAME = "guard-futile.json"
 # A plan that offers less than this on the floor's filesystem cannot move the floor.
 NEGLIGIBLE_BYTES = 64 * 1024**2
+# This close to a full filesystem every guard run tries again.
+EMERGENCY_BYTES = 2 * 1024**3
 
 
 class FutileRun(BaseModel):
@@ -31,6 +33,8 @@ def _path(settings: Settings) -> Path:
 
 def holds_back(settings: Settings, *, free: int, now: float) -> str | None:
     """Why a full run is pointless now, or None when it is due. An unreadable record never holds a run back."""
+    if free < EMERGENCY_BYTES:
+        return None
     try:
         last = FutileRun.model_validate_json(_path(settings).read_text(encoding="utf-8"))
     except (FileNotFoundError, ValidationError):
@@ -46,10 +50,10 @@ def holds_back(settings: Settings, *, free: int, now: float) -> str | None:
     )
 
 
-def record(settings: Settings, *, reclaimable: int, free_after: int, now: float) -> None:
+def record(settings: Settings, *, reclaimable: int, free_after: int, now: float, failed: bool) -> None:
     """Remember a run that could not help; forget it as soon as a run can."""
     path = _path(settings)
-    if free_after >= settings.floor_bytes or reclaimable >= NEGLIGIBLE_BYTES:
+    if failed or free_after >= settings.floor_bytes or reclaimable >= NEGLIGIBLE_BYTES:
         path.unlink(missing_ok=True)
         return
     settings.state_dir.mkdir(parents=True, exist_ok=True)

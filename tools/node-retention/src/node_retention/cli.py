@@ -186,6 +186,8 @@ def _apply(settings: Settings, *, as_json: bool) -> None:
                 reclaimable=result.root_reclaimable_bytes,
                 free_after=manifest.root_free_after,
                 now=ports.clock.now(),
+                failed=bool(manifest.protected_image_violations)
+                or any(e.outcome and e.outcome.value == "failed" for e in manifest.entries),
             )
     except Exception:
         # A run that aborts (unreadable ledger, df or docker failure) is a failed run: the alert must see it.

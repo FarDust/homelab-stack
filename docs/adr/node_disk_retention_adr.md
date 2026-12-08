@@ -493,12 +493,13 @@ is 1 and `node_retention_root_free_bytes` stays at or above the floor over 24 ho
 Context: the tmpfs rules judged only the job trees. Entries that jobs wrote directly under `/dev/shm` were never
 collected and stayed in RAM and swap for days.
 
-Decision: `shm-gc` judges the service user's direct children of `/dev/shm`: removed after 24 h without a read or
-write, behind the same open-file, container-mount, socket, running-job and Git custody gates as the job trees.
-Job trees, lane temp roots, semaphores, symlinks and other users' entries are excluded.
+Decision: `shm-gc` judges directories directly under `/dev/shm` that belong wholly to the service user: removed after
+48 h without a read or write (longer than the `relatime` update interval), behind the same open-file, container-mount, socket, running-job and Git custody gates as the job trees.
+Job trees, lane temp roots, semaphores, other rules' roots, symlinks, plain files (possibly the only copy of an archive) and trees holding other users' files
+are excluded. An empty `NODE_RETENTION_SHM_STRAY_ROOT` disables the rule.
 
 Alternatives: asking every job to clean up (already the rule, and the leftovers are what remains of it); a size cap
-only (leaves small leftovers forever). Consequence: a file kept in `/dev/shm` as storage disappears after a day.
+only (leaves small leftovers forever). Consequence: a directory used as storage under `/dev/shm` disappears after two days.
 Verification: `tools/node-retention/tests/test_guard_backoff_and_strays.py`.
 
 ## Guard back-off (0.13.0)
@@ -506,6 +507,7 @@ Verification: `tools/node-retention/tests/test_guard_backoff_and_strays.py`.
 Context: with the root floor violated and nothing to free on that filesystem, the 10-minute guard repeated a full
 plan, including Docker's disk usage report, with no possible effect.
 
-Decision: after such a run the guard waits 6 h or until free space drops another 512 MiB. The scheduled `apply` is
+Decision: after such a successful run the guard waits 6 h or until free space drops another 512 MiB, and never waits
+below 2 GiB free. The scheduled `apply` is
 unchanged, and the free-space metric and its alert still publish every 10 minutes. Alternative: lowering the floor,
 which would silence the alert that reports the real condition. Verification: the same test file.

@@ -80,6 +80,12 @@ class FakeFs:
         self.pruned_stale.append(path)
         return size
 
+    def is_dir(self, path: str) -> bool:
+        return path not in self.records
+
+    def owned_throughout(self, path: str) -> bool:
+        return all(node[3] for p, node in self.nodes.items() if p == path or p.startswith(path + "/"))
+
     def owned_by_current_user(self, path: str) -> bool:
         return self.nodes[path][3]
 
