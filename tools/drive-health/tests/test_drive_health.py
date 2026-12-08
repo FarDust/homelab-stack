@@ -325,16 +325,16 @@ def test_windows_letters_come_before_folders_and_unlettered_labels():
         [
             Volume((0,), "L:", (), "WSL-DATA", 10**11),
             Volume((0,), "C:", (), None, 10**11),
-            Volume((0,), None, ("C:\\AppData",), "AppCacheSSD", 10**11),
+            Volume((0,), None, ("C:\\Cache",), "Cache", 10**11),
             Volume((0,), None, (), None, 5 * 10**8),
-            Volume((3,), None, (), "riotvault", 10**11),
+            Volume((3,), None, (), "datos", 10**11),
             Volume((3,), None, (), "Recovery", 10**8),
         ],
         {0: 512 * 10**9, 3: 512 * 10**9, 5: 10**12},
     )
     assert {disk: p.locations for disk, p in got.items()} == {
-        "PhysicalDrive0": ("C:", "L:", "C:\\AppData"),
-        "PhysicalDrive3": ("riotvault (sin letra)",),
+        "PhysicalDrive0": ("C:", "L:", "C:\\Cache"),
+        "PhysicalDrive3": ("datos (sin letra)",),
         "PhysicalDrive5": (),
     }
     assert got["PhysicalDrive0"].size_bytes == 512 * 10**9
