@@ -1,0 +1,47 @@
+[Unit]
+Description=Docker authorization plugin that refuses image builds on the Swarm manager
+Documentation=https://github.com/FarDust/homelab-stack/blob/main/docs/adr/manager_build_refusal_adr.md
+Requires=manager-build-refusal.socket
+After=manager-build-refusal.socket
+# Restart without a limit: while it is down every Docker API call on the manager waits or fails.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/opt/manager-admission-guard/.venv/bin/manager-admission-guard authz
+# The plugin only answers on the socket systemd passes in; it needs no Docker access, network or state.
+DynamicUser=yes
+Restart=always
+RestartSec=1
+# Exit 2 is a settings or socket error: restarting cannot fix it.
+RestartPreventExitStatus=2
+# It sits in the path of every Engine API call; answer promptly while the host is saturated.
+CPUWeight=500
+MemoryMax=128M
+MemorySwapMax=0
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

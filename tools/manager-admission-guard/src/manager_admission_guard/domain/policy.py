@@ -114,7 +114,10 @@ def decide(policy: Policy, signals: HostSignals, container: StartedContainer, ru
         return Decision(Verdict.EXEMPT, "exempt label or name")
     for pattern in policy.test_job_patterns:
         if pattern.search(container.name):
-            return Decision(Verdict.REFUSE, f"test job name matches {pattern.pattern!r}; run tests on frost-fang")
+            return Decision(
+                Verdict.REFUSE,
+                f"test or build job name matches {pattern.pattern!r}; run tests and builds on frost-fang",
+            )
     if running_adhoc > policy.max_adhoc:
         return Decision(Verdict.REFUSE, f"{running_adhoc} ad-hoc containers running, budget {policy.max_adhoc}")
     if signals.memory_some_avg60 >= policy.memory_refuse_pct:
