@@ -219,6 +219,11 @@ dinámico, puedes usar LLM, pero esa wea hace que el panel tenga dependencia con
 - Until the first host runs 0.3.0, rows a consumer derives itself (stale, vanished, unreadable) have no text: the
   dashboard shows the state column empty and the console shows the bare level with "no text from drive-health". Live
   rows show whatever language their producer publishes, so a host still on 0.2.0 shows Spanish until it is upgraded.
+- Query cost: the rows query repeats the 7-day `max_over_time` and the `timestamp(...)[7d:15m]` subquery in each
+  vanished branch, and the five tiles run it again. For eight drives this is cheap; when the drive count or the
+  dashboard refresh grows, move the vanished-disk set into a recording rule and point the rows query at it.
+- While an alert fires through a fallback branch (no wording published yet), its summary reads "Drive health: <disk>"
+  and its description is empty.
 - The temperature reason names the limit, not the live reading, so the label does not change every run; the reading
   is in the technical detail.
 - `drive_health_status` is still published, as in 0.2.0.

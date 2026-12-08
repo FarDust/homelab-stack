@@ -1462,8 +1462,8 @@ groups:
         execErrState: Error
         for: 5m
         annotations:
-          summary: "{{ $labels.state }}: {{ $labels.disk }}"
-          description: "{{ $labels.reason }}. {{ $labels.action }}"
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
         labels:
           severity: critical
           tier: core
@@ -1520,8 +1520,8 @@ groups:
         execErrState: Error
         for: 10m
         annotations:
-          summary: "{{ $labels.state }}: {{ $labels.disk }}"
-          description: "{{ $labels.reason }}. {{ $labels.action }}"
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
         labels:
           severity: warning
           tier: core
@@ -1578,8 +1578,8 @@ groups:
         execErrState: Error
         for: 30m
         annotations:
-          summary: "{{ $labels.state }}: {{ $labels.disk }}"
-          description: "{{ $labels.reason }}. {{ $labels.action }}"
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
         labels:
           severity: warning
           tier: maintenance
@@ -1642,8 +1642,8 @@ groups:
         execErrState: Error
         for: 0s
         annotations:
-          summary: "{{ $labels.state }}: {{ $labels.disk }} (+{{ $values.A.Value }} in 24 h)"
-          description: "{{ $labels.reason }}. {{ $labels.action }}"
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }} (+{{ $values.A.Value }} in 24 h)"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
         labels:
           severity: warning
           tier: core
@@ -1663,27 +1663,19 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                (((((
-                                                                  ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.050 and on (host, block_device) drive_health_info{media="hdd"})
-                                                                  or ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.015 and on (host, block_device) drive_health_info{media!="hdd"})
-                                                                )
-                                                                and on (host, block_device) ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 3 * (quantile_over_time(0.5, (max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[1h]) + rate(node_disk_write_time_seconds_total[1h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[1h]) + rate(node_disk_writes_completed_total[1h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[1h]) + rate(drive_health_io_write_seconds_total[1h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[1h]) + rate(drive_health_io_writes_total[1h])) > 0)))[28d:1h]))))
-                                                * on () group_left (state, reason, action)
-                                                (0 * topk(1, max by (state, reason, action) (last_over_time(drive_health_text_info{key="slow",level="1"}[7d]))) + 1))
-                                * on () group_left (state, reason, action)
-                                (0 * topk(1, max by (state, reason, action) (last_over_time(drive_health_text_info{key="slow",level="1"}[7d]))) + 1))
+                (((
+                                  ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.050 and on (host, block_device) drive_health_info{media="hdd"})
+                                  or ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.015 and on (host, block_device) drive_health_info{media!="hdd"})
+                                )
+                                and on (host, block_device) ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 3 * (quantile_over_time(0.5, (max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[1h]) + rate(node_disk_write_time_seconds_total[1h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[1h]) + rate(node_disk_writes_completed_total[1h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[1h]) + rate(drive_health_io_write_seconds_total[1h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[1h]) + rate(drive_health_io_writes_total[1h])) > 0)))[28d:1h]))))
                 * on () group_left (state, reason, action)
                 (0 * topk(1, max by (state, reason, action) (drive_health_text_info{key="slow",level="1"})) + 1))
                 or
-                (((((
-                                                                  ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.050 and on (host, block_device) drive_health_info{media="hdd"})
-                                                                  or ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.015 and on (host, block_device) drive_health_info{media!="hdd"})
-                                                                )
-                                                                and on (host, block_device) ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 3 * (quantile_over_time(0.5, (max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[1h]) + rate(node_disk_write_time_seconds_total[1h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[1h]) + rate(node_disk_writes_completed_total[1h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[1h]) + rate(drive_health_io_write_seconds_total[1h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[1h]) + rate(drive_health_io_writes_total[1h])) > 0)))[28d:1h]))))
-                                                * on () group_left (state, reason, action)
-                                                (0 * topk(1, max by (state, reason, action) (last_over_time(drive_health_text_info{key="slow",level="1"}[7d]))) + 1))
-                                * on () group_left (state, reason, action)
-                                (0 * topk(1, max by (state, reason, action) (last_over_time(drive_health_text_info{key="slow",level="1"}[7d]))) + 1)) unless on () drive_health_text_info{key="slow",level="1"})
+                (((
+                                  ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.050 and on (host, block_device) drive_health_info{media="hdd"})
+                                  or ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.015 and on (host, block_device) drive_health_info{media!="hdd"})
+                                )
+                                and on (host, block_device) ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 3 * (quantile_over_time(0.5, (max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[1h]) + rate(node_disk_write_time_seconds_total[1h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[1h]) + rate(node_disk_writes_completed_total[1h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[1h]) + rate(drive_health_io_write_seconds_total[1h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[1h]) + rate(drive_health_io_writes_total[1h])) > 0)))[28d:1h])))) unless on () drive_health_text_info{key="slow",level="1"})
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -1720,8 +1712,8 @@ groups:
         execErrState: Error
         for: 6h
         annotations:
-          summary: "{{ $labels.state }}: {{ $labels.host }} {{ $labels.block_device }}"
-          description: "{{ $labels.reason }}. {{ $labels.action }}"
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.host }} {{ $labels.block_device }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
         labels:
           severity: warning
           tier: maintenance
@@ -1790,8 +1782,8 @@ groups:
         execErrState: Error
         for: 30m
         annotations:
-          summary: "{{ $labels.state }}: {{ $labels.disk }}"
-          description: "{{ $labels.reason }}. {{ $labels.action }}"
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
         labels:
           severity: warning
           tier: core
@@ -1862,8 +1854,8 @@ groups:
         execErrState: Error
         for: 30m
         annotations:
-          summary: "{{ $labels.state }}: {{ $labels.disk }}"
-          description: "{{ $labels.reason }}. {{ $labels.action }}"
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
         labels:
           severity: critical
           tier: core
