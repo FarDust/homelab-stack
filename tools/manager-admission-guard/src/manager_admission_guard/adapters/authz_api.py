@@ -39,13 +39,13 @@ def _plugin_response(payload: dict[str, object]) -> JSONResponse:
 
 
 def _decode_body(encoded: str | None) -> bytes | None:
-    """The Engine encodes the raw body ([]byte) as base64; it sends none for empty or large bodies."""
+    """The Engine encodes the raw body ([]byte) as base64; it sends none for empty or non-JSON bodies."""
     if not encoded:
         return None
     try:
         return base64.b64decode(encoded, validate=True)
-    except binascii.Error as exc:
-        raise MalformedRequest(f"request body is not base64 ({exc})") from exc
+    except (binascii.Error, ValueError) as exc:  # ValueError: non-ASCII characters
+        raise MalformedRequest(f"request body is not base64 ({exc.__class__.__name__})") from exc
 
 
 def create_app(policy: BuildPolicy, record: Callable[[dict[str, object]], None]) -> Starlette:

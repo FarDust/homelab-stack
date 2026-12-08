@@ -78,6 +78,15 @@ def test_body_that_is_not_base64_is_an_explicit_error():
     assert "Err" in response.json()
 
 
+def test_non_ascii_body_is_a_malformed_request_not_an_unexpected_failure():
+    test_client, rows = client()
+    payload = {"RequestMethod": "POST", "RequestURI": "/v1.56/containers/create", "RequestBody": "é"}
+    response = test_client.post("/AuthZPlugin.AuthZReq", content=json.dumps(payload))
+    assert response.json()["Allow"] is False
+    assert "could not read the request" in response.json()["Err"]
+    assert rows[0]["error"] == "MalformedRequest"
+
+
 def test_malformed_json_is_an_explicit_error():
     test_client, _ = client()
     response = test_client.post("/AuthZPlugin.AuthZReq", content=b"{")

@@ -19,7 +19,7 @@ Run the tests off the manager: `uv run --frozen --project tools/manager-admissio
 ```sh
 set -eu
 install -d -m 0755 /opt/manager-admission-guard
-cp -r pyproject.toml uv.lock .python-version src deploy /opt/manager-admission-guard/   # deploy/ holds the units and the daemon.json fragment
+cp -r pyproject.toml uv.lock .python-version src deploy /opt/manager-admission-guard/   # deploy/ holds the systemd units
 cd /opt/manager-admission-guard
 UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR=/opt/manager-admission-guard/.python \
   UV_PROJECT_ENVIRONMENT=/opt/manager-admission-guard/.venv \
@@ -48,14 +48,14 @@ systemctl enable --now manager-build-refusal.socket
 curl -sf --unix-socket /run/docker/plugins/manager-build-refusal.sock -X POST http://plugin/Plugin.Activate   # {"Implements":["authz"]}
 cp -p /etc/docker/daemon.json /etc/docker/daemon.json.pre-build-refusal-$(date -u +%Y%m%dT%H%M%SZ)
 # Append to any existing authorization-plugins list instead of replacing it.
-jq '."authorization-plugins" = ((."authorization-plugins" // []) + ["manager-build-refusal"] | unique)' \
+jq '."authorization-plugins" = ((."authorization-plugins" // []) | if index(["manager-build-refusal"]) then . else . + ["manager-build-refusal"] end)' \
   /etc/docker/daemon.json > /etc/docker/daemon.json.new
 mv /etc/docker/daemon.json.new /etc/docker/daemon.json
 systemctl reload docker
 journalctl -u docker --since -1min | grep -i -E 'reload|authz|authorization'
 systemctl is-active docker   # the Engine exits on a reload whose plugin does not answer
 # Builders that were running before the plugin are only capped by the guard: remove them.
-docker ps -a --filter name=buildx_buildkit_ --format '{{.Names}}' | xargs -r docker rm -f
+docker ps -a --filter name=^buildx_buildkit_ --format '{{.Names}}' | xargs -r docker rm -f
 ```
 
 Verify, as an unprivileged user:
