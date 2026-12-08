@@ -20,13 +20,14 @@ from the root hold").
 from __future__ import annotations
 
 from collections.abc import Callable
+from fnmatch import fnmatch
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from node_retention.config import Settings
-from node_retention.domain.errors import SourceCustodyUnknownError
+from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
 from node_retention.domain.models import Candidate, Category, Skipped, TreeStats
-from node_retention.domain.rules import in_use, job_lanes, job_pid, lane_of, parse_job_record
+from node_retention.domain.rules import in_use, job_lanes, job_pid, lane_of, overlaps, parse_job_record
 
 if TYPE_CHECKING:
     from node_retention.application.planning import Ports
@@ -84,6 +85,38 @@ class ShmTreePolicy:
                 if cand is not None:
                     chosen.append(cand)
                     remaining -= cand.size_bytes
+        return chosen + self._strays()
+
+    def _strays(self) -> list[Candidate]:
+        """This user's tmpfs entries outside the job trees: untouched, unused, unnamed by a running job."""
+        s, p = self._s, self._p
+        if s.shm_stray_root is None:
+            return []
+        chosen: list[Candidate] = []
+        # Another rule's root (or a directory holding one) is judged by that rule, never as a stray.
+        roots = [
+            r.as_posix()
+            for r in (s.shm_jobs_root, *s.pytest_scratch_roots, *s.cache_roots, *s.cache_units, *s.ci_scratch_roots)
+        ]
+        for path in p.fs.children(s.shm_stray_root.as_posix()):
+            name = PurePosixPath(path).name
+            if any(fnmatch(name, pattern) for pattern in s.shm_stray_keep_names):
+                continue
+            # A symlink or another user's entry is not this tool's to remove.
+            if p.fs.resolve(path) != path or any(overlaps(path, r) for r in roots):
+                continue
+            reason = f"stray tmpfs directory untouched for {s.shm_stray_hours:g} h and used by no running job"
+            try:
+                # Files may be the only copy of an archive, and a tree with another user's files is not ours.
+                if not p.fs.is_dir(path) or not p.fs.owned_throughout(path):
+                    continue
+                cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_stray_hours * HOUR)
+            except IncompleteTreeError as exc:
+                # A tree that changes while it is read is in use; it must not stop the rest of the run.
+                self._skipped.append(Skipped(path=path, size_bytes=0, reason=f"unreadable while judged: {exc}"))
+                continue
+            if cand is not None:
+                chosen.append(cand)
         return chosen
 
     def _judge(self, path: str, st: TreeStats, known: set[str], active: set[str]) -> tuple[Candidate | None, bool]:

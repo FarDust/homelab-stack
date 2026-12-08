@@ -5,7 +5,7 @@ from __future__ import annotations
 import posixpath
 from pathlib import Path
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from node_retention.domain.errors import UnsafeRootError
@@ -67,6 +67,15 @@ class Settings(BaseSettings):
     ledger_malformed_tolerance_hours: float = 48.0
     # Job dirs whose pid is dead: a dead owner is stronger evidence than the 24 h idle window.
     shm_dead_idle_hours: float = 1.0
+    # Direct children of tmpfs outside the job trees: nothing else collects them, so they stay in RAM and swap
+    # (docs/adr/node_disk_retention_adr.md, "Stray tmpfs entries"). Directories only; an empty value disables the rule.
+    shm_stray_root: Path | None = Path("/dev/shm")
+    shm_stray_hours: float = Field(default=48.0, ge=25.0)
+    shm_stray_keep_names: list[str] = ["agent-jobs", "lt-*", "sem.*"]
+    # A guard run that found nothing to free on the floor's filesystem is not repeated for this long, unless free
+    # space drops further ("Guard back-off").
+    guard_futile_backoff_hours: float = Field(default=6.0, ge=0)
+    guard_futile_drop_mib: int = Field(default=512, ge=0)
     docker_build_cache_days: int = 7
 
     # Fixed-size volumes that hold pytest owned scratch (`HEADLESS_PYTEST_SCRATCH_ROOT`, for example an LV mounted at
@@ -120,6 +129,11 @@ class Settings(BaseSettings):
         "*/queue-archives*",
     ]
 
+    @field_validator("shm_stray_root", mode="before")
+    @classmethod
+    def _empty_disables_strays(cls, value: object) -> object:
+        return None if value == "" else value
+
     @model_validator(mode="after")
     def _pytest_scratch_is_bounded(self) -> Settings:
         """A zero idle gate would delete a run that just failed; a non-positive cap would delete every dead run."""
@@ -172,6 +186,7 @@ class Settings(BaseSettings):
             self.ci_root / "jra",
             self.tmp_root,
             self.shm_jobs_root,
+            *([self.shm_stray_root] if self.shm_stray_root else []),
             *self.pytest_scratch_roots,
             *self.cache_roots,
             *self.ci_scratch_roots,
@@ -190,6 +205,7 @@ class Settings(BaseSettings):
             r.as_posix()
             for r in (
                 *parents,
+                *([self.shm_stray_root] if self.shm_stray_root else []),
                 *self.pytest_scratch_roots,
                 *self.cache_roots,
                 *self.ci_scratch_roots,

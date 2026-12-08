@@ -39,6 +39,26 @@ class LocalFileSystem:
     def exists(self, path: str) -> bool:
         return os.path.lexists(path)
 
+    def is_dir(self, path: str) -> bool:
+        return os.path.isdir(path) and not os.path.islink(path)
+
+    def owned_throughout(self, path: str) -> bool:
+        """True when the tree and everything below it belongs to this user; an unreadable part is not."""
+
+        def refuse(error: OSError) -> None:
+            raise IncompleteTreeError(f"cannot list {error.filename}") from error
+
+        uid = os.getuid()
+        try:
+            if os.lstat(path).st_uid != uid:
+                return False
+            for current, dirs, files in os.walk(path, onerror=refuse):
+                if any(os.lstat(os.path.join(current, name)).st_uid != uid for name in (*dirs, *files)):
+                    return False
+        except (FileNotFoundError, PermissionError) as exc:
+            raise IncompleteTreeError(f"cannot verify ownership below {path}") from exc
+        return True
+
     def owned_by_current_user(self, path: str) -> bool:
         try:
             return os.lstat(path).st_uid == os.getuid()

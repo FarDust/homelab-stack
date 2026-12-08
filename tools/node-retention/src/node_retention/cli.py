@@ -25,6 +25,7 @@ from node_retention.adapters.lsof_scan import LsofCommand, UnverifiedNamespace
 from node_retention.adapters.open_prs import OpenPrsFile
 from node_retention.adapters.textfile import TextfilePublisher
 from node_retention.adapters.tree_provenance import WalkTreeProvenance
+from node_retention.application import guard_backoff
 from node_retention.application.applying import Applier
 from node_retention.application.handle_scan import HandleScanner, HandleStatus
 from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
@@ -167,7 +168,10 @@ def verify_images() -> None:
 @app.command()
 def apply(as_json: JsonFlag = False) -> None:
     """Plan, write the manifest, delete, record the run in the ledger and publish metrics."""
-    settings = _settings()
+    _apply(_settings(), as_json=as_json)
+
+
+def _apply(settings: Settings, *, as_json: bool) -> None:
     ports = _ports(settings)
     publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
     try:
@@ -176,6 +180,15 @@ def apply(as_json: JsonFlag = False) -> None:
         run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{os.getpid()}"
         applier = Applier(settings, ports, JsonlLedger(settings.ledger_path), publisher)
         manifest = applier.apply(result, run_id, os.getpid())
+        if manifest.root_free_after is not None:
+            guard_backoff.record(
+                settings,
+                reclaimable=result.root_reclaimable_bytes,
+                free_after=manifest.root_free_after,
+                now=ports.clock.now(),
+                failed=bool(manifest.protected_image_violations)
+                or any(e.outcome and e.outcome.value == "failed" for e in manifest.entries),
+            )
     except Exception:
         # A run that aborts (unreadable ledger, df or docker failure) is a failed run: the alert must see it.
         publisher.publish(
@@ -213,8 +226,12 @@ def guard(as_json: JsonFlag = False) -> None:
         err.print(f"root free {_gib(free)} is above the floor {_gib(settings.floor_bytes)}; nothing to do")
         if as_json:
             sys.stdout.write('{"action": "none"}\n')
+    elif held := guard_backoff.holds_back(settings, free=free, now=ports.clock.now()):
+        err.print(f"[yellow]root free {_gib(free)} is under the floor {_gib(settings.floor_bytes)}; {held}[/]")
+        if as_json:
+            sys.stdout.write('{"action": "backoff"}\n')
     else:
         err.print(f"[yellow]root free {_gib(free)} is under the floor {_gib(settings.floor_bytes)}; pruning[/]")
-        apply(as_json=as_json)
+        _apply(settings, as_json=as_json)
     if shm_failed:
         raise typer.Exit(code=1)
