@@ -84,14 +84,15 @@ class DockerCli:
 
         A container removed between the listing and `docker inspect` is gone, so it mounts nothing: only that answer
         ("no such object/container" for an id this scan asked about) is tolerated, and the remaining ids are inspected
-        again. A container created meanwhile appears in the next listing. Any other daemon error, or a listing that
+        again. A container created meanwhile appears in the next listing. Any other inspect error (including a
+        non-zero exit with empty stderr), a listing or inspect that fails, times out or cannot run, or a listing that
         keeps changing for `_MOUNT_SCAN_ROUNDS` rounds, raises `MountScanError`, because an unknown mount state never
         makes a path safe to delete (docs/adr/node_disk_retention_adr.md, "Container mount scan races").
         """
         sources: set[str] = set()
         inspected: set[str] = set()
         for _ in range(_MOUNT_SCAN_ROUNDS):
-            listed = self._run("ps", "-aq").split()
+            listed = self._list_containers()
             new = [cid for cid in listed if cid not in inspected]
             if not new:
                 return sources
@@ -99,12 +100,24 @@ class DockerCli:
             inspected.update(new)
         raise MountScanError(f"containers kept appearing for {_MOUNT_SCAN_ROUNDS} listings; mounts unknown")
 
+    def _list_containers(self) -> list[str]:
+        try:
+            done = subprocess.run(
+                [self._bin, "ps", "-aq"], capture_output=True, text=True, timeout=self._timeout, check=False
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise MountScanError(f"docker ps could not run: {type(exc).__name__}: {exc}") from exc
+        if done.returncode != 0:
+            raise MountScanError(f"docker ps failed ({done.returncode}): {done.stderr.strip()[-300:]}")
+        return done.stdout.split()
+
     def _inspect_mounts(self, ids: list[str]) -> set[str]:
         remaining = list(ids)
         while remaining:
             try:
                 done = subprocess.run(
-                    [self._bin, "inspect", "--format", _MOUNTS_FORMAT, *remaining],
+                    # `--type container`: an id can never resolve to an image, network or volume of the same name.
+                    [self._bin, "inspect", "--type", "container", "--format", _MOUNTS_FORMAT, *remaining],
                     capture_output=True,
                     text=True,
                     timeout=self._timeout,
