@@ -6,6 +6,10 @@
  "serial_number": "FIXTURE-NVME",
  "model_name": "KINGSTON SKC3000S1024G",
  "firmware_version": "EIFK51.2",
+ "user_capacity": {
+  "blocks": 2000409264,
+  "bytes": 1024209543168
+ },
  "smart_status": {
   "passed": true,
   "nvme": {

@@ -4,10 +4,19 @@ from __future__ import annotations
 
 from prometheus_client import CollectorRegistry, Gauge
 
-from drive_health.domain.assessment import assess
-from drive_health.domain.models import Drive, IoCounters, ReadFailure
+from drive_health.domain import wording
+from drive_health.domain.models import STATE_TEXT, Drive, IoCounters, ReadFailure
+from drive_health.domain.verdict import judge, legacy_status
 
 _LABELS = ("host", "device", "block_device", "model", "serial")
+# counters whose growth means the drive is getting worse; their sum drives the trend in Grafana and the console
+_DEFECT_KEYS = (
+    "pending_sectors",
+    "offline_uncorrectable_sectors",
+    "reported_uncorrectable_errors",
+    "media_errors",
+    "reallocated_sectors",
+)
 
 
 class _Families:
@@ -30,11 +39,14 @@ def render(
     now: float,
     io_counters: list[IoCounters] | None = None,
     asleep: int = 0,
+    located: bool | None = None,
 ) -> CollectorRegistry:
     registry = CollectorRegistry()
     families = _Families(registry)
     families.set("last_run_timestamp_seconds", {"host": host}, now)
     families.set("asleep_drives", {"host": host}, asleep)
+    if located is not None:
+        families.set("location_success", {"host": host}, float(located))
     for failure in failures:
         families.set("collect_success", {"host": host, "device": failure.device}, 0)
     counters = {c.block_device: c for c in io_counters or []}
@@ -45,10 +57,24 @@ def render(
         families.set("info", {**labels, "firmware": drive.firmware, "media": drive.media}, 1)
         for key, value in drive.values.items():
             families.set(key, labels, value)
-        verdict = assess(drive)
-        families.set("status", labels, int(verdict.status))
-        for issue in verdict.issues:
-            families.set("issue", {**labels, "issue": issue}, 1)
+        verdict = judge(drive)
+        display = {
+            "kind": wording.kind(drive),
+            "size": wording.size(drive.capacity_bytes),
+            "location": wording.location(drive.locations),
+            "disk": wording.identity(host, drive),
+            "state": verdict.state,
+            "reason": verdict.reason,
+            "action": verdict.action,
+        }
+        families.set("verdict", {**labels, **display}, int(verdict.level))
+        families.set("status", labels, legacy_status(verdict.level))
+        for finding in verdict.findings:
+            finding_labels = {**labels, "state": STATE_TEXT[finding.level], "finding": finding.text}
+            families.set("finding", finding_labels, int(finding.level))
+        defects = [drive.values[key] for key in _DEFECT_KEYS if key in drive.values]
+        if defects:
+            families.set("defects", labels, sum(defects))
         if drive.self_test is not None:
             families.set("selftest_passed", labels, float(drive.self_test.passed))
             families.set("selftest_power_on_hours", labels, drive.self_test.power_on_hours)

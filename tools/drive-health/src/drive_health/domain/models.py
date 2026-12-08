@@ -10,10 +10,23 @@ class DriveHealthError(Exception):
     """A drive or the drive list could not be read."""
 
 
-class Status(IntEnum):
+class Level(IntEnum):
+    """How bad a drive is; ordered so `max` gives the worst. Shown to people only as `STATE_TEXT`."""
+
+    UNKNOWN = -1
     OK = 0
     WATCH = 1
-    FAIL = 2
+    REPLACE_SOON = 2
+    REPLACE_NOW = 3
+
+
+STATE_TEXT = {
+    Level.UNKNOWN: "Sin dato",
+    Level.OK: "Bien",
+    Level.WATCH: "Vigilar",
+    Level.REPLACE_SOON: "Cambiar pronto",
+    Level.REPLACE_NOW: "Cambiar ya",
+}
 
 
 @dataclass(frozen=True)
@@ -46,12 +59,37 @@ class Drive:
     values: dict[str, float] = field(default_factory=dict)
     self_test: SelfTest | None = None
     rating: Rating | None = None
+    capacity_bytes: int | None = None
+    locations: tuple[str, ...] | None = None  # None: the platform could not say where the drive is mounted
 
 
 @dataclass(frozen=True)
-class Assessment:
-    status: Status
-    issues: tuple[str, ...]
+class Placement:
+    """What the operating system says about a physical disk: where it is mounted and its size."""
+
+    locations: tuple[str, ...]
+    size_bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One observation in plain Spanish: what is wrong with the number and what normal is, and what to do."""
+
+    level: Level
+    text: str
+    action: str
+
+
+@dataclass(frozen=True)
+class Verdict:
+    level: Level
+    findings: tuple[Finding, ...]  # worst first
+    reason: str
+    action: str
+
+    @property
+    def state(self) -> str:
+        return STATE_TEXT[self.level]
 
 
 @dataclass(frozen=True)

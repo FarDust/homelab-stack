@@ -6,6 +6,10 @@
  "serial_number": "FIXTURE-HDD-WINDOWS",
  "model_name": "WDC WD10JPLX-00MBPT1",
  "firmware_version": "JB0OA3U0",
+ "user_capacity": {
+  "blocks": 1953525168,
+  "bytes": 1000204886016
+ },
  "smart_status": {
   "passed": true
  },
