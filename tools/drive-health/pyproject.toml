@@ -1,6 +1,6 @@
 [project]
 name = "drive-health"
-version = "0.2.0"
+version = "0.3.0"
 description = "Physical drive health (smartctl JSON) as node-exporter textfile metrics, on Linux nodes and on a Windows host with a WSL node."
 requires-python = ">=3.12"
 dependencies = [
