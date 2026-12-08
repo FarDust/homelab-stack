@@ -51,7 +51,6 @@ def test_build_endpoints_are_refused_with_a_message_naming_the_build_node(uri):
         ("POST", "/v1.56/containers/create?name=cluster-utils-helper", {"Image": "alpine:3.22"}),
         ("POST", "/v1.56/containers/create", {"Image": "registry.example/buildkit-exporter:1"}),
         ("POST", "/v1.56/containers/abc123/exec", {"Cmd": ["true"]}),
-        ("POST", "/v1.56/containers/create?name=x", None),  # body withheld by the Engine (too large)
     ],
 )
 def test_other_requests_are_allowed(method, uri, body):
@@ -101,6 +100,12 @@ def test_unreadable_create_body_is_an_explicit_error():
         decide_build(POLICY, EngineRequest("POST", "/v1.56/containers/create", b"not json"))
     with pytest.raises(MalformedRequest):
         decide_build(POLICY, EngineRequest("POST", "/v1.56/containers/create", b"[]"))
+
+
+def test_create_without_body_is_an_explicit_error():
+    # The Engine forwards every JSON create body; a missing one is unreadable, never an allow.
+    with pytest.raises(MalformedRequest):
+        decide_build(POLICY, EngineRequest("POST", "/v1.56/containers/create?name=x", None))
 
 
 def test_request_without_method_or_path_is_an_explicit_error():

@@ -23,7 +23,7 @@ cp -r pyproject.toml uv.lock .python-version src deploy /opt/manager-admission-g
 cd /opt/manager-admission-guard
 UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR=/opt/manager-admission-guard/.python \
   UV_PROJECT_ENVIRONMENT=/opt/manager-admission-guard/.venv \
-  uv sync --frozen --reinstall --no-dev --python 3.13 --managed-python
+  uv sync --frozen --reinstall --no-dev --compile-bytecode --python 3.13 --managed-python
 install -m 0644 deploy/manager-admission-guard.service /etc/systemd/system/manager-admission-guard.service
 install -m 0644 deploy/manager-build-refusal.socket deploy/manager-build-refusal.service /etc/systemd/system/
 install -d -m 0755 /etc/systemd/system/user.slice.d
@@ -31,6 +31,11 @@ install -m 0644 deploy/user-slice-weight.conf /etc/systemd/system/user.slice.d/5
 systemctl daemon-reload
 systemctl enable --now manager-admission-guard.service
 systemctl restart manager-admission-guard.service   # pick up a new version
+# The Engine cannot start or reload while the plugin does not answer: restart it and probe it after every upgrade.
+if systemctl is-enabled -q manager-build-refusal.socket; then
+  systemctl restart manager-build-refusal.service
+  curl -sf --unix-socket /run/docker/plugins/manager-build-refusal.sock -X POST http://plugin/Plugin.Activate
+fi
 cat /sys/fs/cgroup/user.slice/cpu.weight   # expect 20
 ```
 
@@ -42,10 +47,15 @@ systemctl enable --now manager-build-refusal.socket
 # The plugin must answer before the Engine uses it.
 curl -sf --unix-socket /run/docker/plugins/manager-build-refusal.sock -X POST http://plugin/Plugin.Activate   # {"Implements":["authz"]}
 cp -p /etc/docker/daemon.json /etc/docker/daemon.json.pre-build-refusal-$(date -u +%Y%m%dT%H%M%SZ)
-jq -s '.[0] * .[1]' /etc/docker/daemon.json /opt/manager-admission-guard/deploy/daemon.authorization-plugins.json > /etc/docker/daemon.json.new
+# Append to any existing authorization-plugins list instead of replacing it.
+jq '."authorization-plugins" = ((."authorization-plugins" // []) + ["manager-build-refusal"] | unique)' \
+  /etc/docker/daemon.json > /etc/docker/daemon.json.new
 mv /etc/docker/daemon.json.new /etc/docker/daemon.json
 systemctl reload docker
 journalctl -u docker --since -1min | grep -i -E 'reload|authz|authorization'
+systemctl is-active docker   # the Engine exits on a reload whose plugin does not answer
+# Builders that were running before the plugin are only capped by the guard: remove them.
+docker ps -a --filter name=buildx_buildkit_ --format '{{.Names}}' | xargs -r docker rm -f
 ```
 
 Verify, as an unprivileged user:
@@ -53,6 +63,7 @@ Verify, as an unprivileged user:
 ```sh
 printf 'FROM scratch\n' | docker build -                     # refused: "authorization denied by plugin manager-build-refusal ... frost-fang"
 docker buildx create --name refusal-probe --driver docker-container --bootstrap   # refused
+docker buildx rm refusal-probe 2>/dev/null || true             # drop the local builder record
 docker info >/dev/null && docker service ls >/dev/null && docker pull -q alpine:3.22
 timeout 10 docker events --since 10m --until 1s | head -1     # streaming responses still pass
 docker run --rm alpine:3.22 true                              # helper containers still run
@@ -65,6 +76,18 @@ Verify with a throwaway container: `docker run --rm --name pgtest-guard-check al
 ## Rollback
 
 Build refusal first, in this order (the Engine must stop using the plugin before its socket goes):
+
+Before every Engine reload or restart on the manager, probe the plugin (`curl ... Plugin.Activate` above): dockerd exits on a reload, and refuses to start, while a configured authorization plugin does not answer.
+
+Break-glass when dockerd is down because the plugin cannot start:
+
+```sh
+cp -p /etc/docker/daemon.json.pre-build-refusal-<stamp> /etc/docker/daemon.json   # or remove "manager-build-refusal" from authorization-plugins
+systemctl reset-failed docker.service
+systemctl start docker.service
+```
+
+Normal rollback:
 
 ```sh
 cp -p /etc/docker/daemon.json.pre-build-refusal-<stamp> /etc/docker/daemon.json

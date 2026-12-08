@@ -104,3 +104,18 @@ def test_authz_command_refuses_a_socket_meant_for_another_process(monkeypatch):
     monkeypatch.setenv("LISTEN_PID", "1")  # systemd passed the socket to a different PID
     result = CliRunner().invoke(app, ["authz"])
     assert result.exit_code == 2
+
+
+def test_unexpected_failure_is_recorded_and_denied(monkeypatch):
+    from manager_admission_guard.adapters import authz_api
+
+    def broken(*_args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(authz_api, "decide_build", broken)
+    rows: list[dict[str, object]] = []
+    test_client = TestClient(create_app(POLICY, rows.append), raise_server_exceptions=False)
+    response = authz(test_client, "GET", "/v1.56/info")
+    assert response.json()["Allow"] is False
+    assert "RuntimeError" in response.json()["Err"]
+    assert rows == [{"event": "error", "error": "RuntimeError"}]

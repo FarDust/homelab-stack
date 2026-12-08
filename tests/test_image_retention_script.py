@@ -169,6 +169,14 @@ def test_absent_images_are_not_tagged_and_bad_mode_is_rejected(tmp_path: Path) -
     assert subprocess.run(["sh", str(SCRIPT), "all"], capture_output=True, check=False).returncode == 2
 
 
+def test_builder_prune_stays_on_the_engine_endpoint() -> None:
+    # buildx prune goes through /grpc, which the manager's build refusal plugin denies
+    # (docs/adr/manager_build_refusal_adr.md); DOCKER_BUILDKIT=0 keeps /build/prune.
+    commands = [ln for ln in SCRIPT.read_text().splitlines() if not ln.lstrip().startswith("#")]
+    prunes = [ln for ln in commands if "builder prune" in ln]
+    assert prunes and all(ln.lstrip().startswith("DOCKER_BUILDKIT=0 docker builder prune") for ln in prunes)
+
+
 def test_no_image_or_system_prune_uses_all() -> None:
     # builder prune -a removes build cache, not images; image and system prunes must stay dangling-only.
     commands = [ln for ln in SCRIPT.read_text().splitlines() if not ln.lstrip().startswith("#")]

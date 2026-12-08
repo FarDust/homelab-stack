@@ -79,10 +79,17 @@ def create_app(policy: BuildPolicy, record: Callable[[dict[str, object]], None])
         # Every refusal happens before the Engine acts; responses pass unchanged.
         return _plugin_response({"Allow": True})
 
+    async def unexpected(_: Request, exc: Exception) -> JSONResponse:
+        # Any other failure is recorded and denies the request explicitly.
+        record({"event": "error", "error": exc.__class__.__name__})
+        error = f"manager build refusal plugin failed: {exc.__class__.__name__}"
+        return _plugin_response({"Allow": False, "Err": error})
+
     return Starlette(
+        exception_handlers={Exception: unexpected},
         routes=[
             Route("/Plugin.Activate", activate, methods=["POST"]),
             Route("/AuthZPlugin.AuthZReq", authz_request, methods=["POST"]),
             Route("/AuthZPlugin.AuthZRes", authz_response, methods=["POST"]),
-        ]
+        ],
     )

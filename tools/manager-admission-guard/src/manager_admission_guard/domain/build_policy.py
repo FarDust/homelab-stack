@@ -27,7 +27,7 @@ class MalformedRequest(ValueError):
 class EngineRequest:
     method: str
     uri: str
-    body: bytes | None  # raw request body; the Engine omits it when empty, not JSON or too large
+    body: bytes | None  # raw request body; the Engine omits it when empty or not JSON
 
 
 @dataclass(frozen=True)
@@ -63,9 +63,13 @@ def _is_buildkit_image(image: object) -> bool:
 
 
 def _create_image(body: bytes | None) -> object:
-    """The Image of a container create body; None when the Engine sent no body."""
+    """The Image of a container create body.
+
+    The Engine only accepts JSON creates and forwards JSON bodies up to 4 MiB to the plugin (it rejects larger
+    ones itself), so a create without a body is unreadable, not unknown.
+    """
     if body is None:
-        return None
+        raise MalformedRequest("container create arrived without its JSON body")
     try:
         parsed = json.loads(body)
     except ValueError as exc:
