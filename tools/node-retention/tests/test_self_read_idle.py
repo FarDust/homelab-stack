@@ -141,7 +141,9 @@ def test_custody_hashes_work_tree_files_with_o_noatime(tmp_path: Path, monkeypat
 
 
 @linux_only
-def test_custody_open_falls_back_only_when_o_noatime_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_custody_open_falls_back_only_when_o_noatime_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     target = tmp_path / "f"
     target.write_text("x")
     calls: list[int] = []
@@ -265,7 +267,9 @@ def test_custody_unknown_is_not_hidden_by_the_summary() -> None:
     skipped = [
         Skipped(path="/dev/shm/agent-jobs/a", size_bytes=10, reason="used 0.1 h ago, gate 24 h"),
         Skipped(path="/dev/shm/agent-jobs/b", size_bytes=5, reason="used 3.5 h ago, gate 24 h"),
-        Skipped(path="/dev/shm/x", size_bytes=1, reason="source custody unknown: git ls-files in '/dev/shm/x/r' failed"),
+        Skipped(
+            path="/dev/shm/x", size_bytes=1, reason="source custody unknown: git ls-files in '/dev/shm/x/r' failed"
+        ),
     ]
     assert reason_class("used 3.5 h ago, gate 24 h") == "used N h ago, gate N h"
     assert summarize(skipped) == [
