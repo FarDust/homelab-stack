@@ -97,3 +97,9 @@ def test_unreadable_quiesced_volume_is_not_a_success(dirs: Path) -> None:
     })
     assert result.returncode != 0, result.stdout
     assert 'kind="backup",source="vol"} 0' in (dirs / "vb.prom").read_text()
+
+
+@pytest.mark.parametrize("script", ["clickhouse-dump.sh", "mongodb-dump.sh"])
+def test_dump_metrics_are_readable_by_node_exporter(script: str) -> None:
+    source = (SCRIPTS / script).read_text()
+    assert 'chmod 0644 "$METRICS_FILE.partial" && mv -f' in source

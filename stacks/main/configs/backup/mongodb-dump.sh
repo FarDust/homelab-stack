@@ -33,7 +33,7 @@ emit_metrics() {
     echo '# HELP mongodb_dump_last_archive_bytes Size of the last successful archive.'
     echo '# TYPE mongodb_dump_last_archive_bytes gauge'
     echo "mongodb_dump_last_archive_bytes $bytes"
-  } > "$METRICS_FILE.partial" && mv -f "$METRICS_FILE.partial" "$METRICS_FILE"
+  } > "$METRICS_FILE.partial" && chmod 0644 "$METRICS_FILE.partial" && mv -f "$METRICS_FILE.partial" "$METRICS_FILE"  # node-exporter is not root; umask is 077
 }
 
 run_dump() {

@@ -31,7 +31,7 @@ emit_metrics() {
     echo '# HELP clickhouse_dump_last_bytes Size of the last successful dump.'
     echo '# TYPE clickhouse_dump_last_bytes gauge'
     echo "clickhouse_dump_last_bytes $bytes"
-  } > "$METRICS_FILE.partial" && mv -f "$METRICS_FILE.partial" "$METRICS_FILE"
+  } > "$METRICS_FILE.partial" && chmod 0644 "$METRICS_FILE.partial" && mv -f "$METRICS_FILE.partial" "$METRICS_FILE"  # node-exporter is not root; umask is 077
 }
 
 ch() {
