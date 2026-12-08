@@ -151,3 +151,18 @@ def lane_of(tree_name: str, known: set[str]) -> str | None:
         if tree_name.startswith(lane + "-") and (best is None or len(lane) > len(best)):
             best = lane
     return best
+
+
+# Dart/Flutter build output: both names are rebuilt from the sources and `pubspec.lock`.
+PROJECT_FILES = ("pubspec.yaml", "pubspec.lock")
+OUTPUT_NAMES = ("build", ".dart_tool")
+# Release products stay: the Android outputs tree (APK, AAB, R8 mapping) and any package built elsewhere.
+KEPT_OUTPUT_DIRS = frozenset({"build/app/outputs"})
+KEPT_ARTIFACT_SUFFIXES = (".apk", ".aab", ".apk.idsig")
+
+
+def is_kept_artifact(relative: str, *, is_dir: bool) -> bool:
+    """True for a path (relative to the project, e.g. `build/app/outputs`) that build output pruning leaves alone."""
+    if is_dir:
+        return relative in KEPT_OUTPUT_DIRS
+    return relative.lower().endswith(KEPT_ARTIFACT_SUFFIXES)

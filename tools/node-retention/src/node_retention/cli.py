@@ -14,6 +14,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
+from node_retention.adapters.build_outputs import LocalBuildOutputs
 from node_retention.adapters.docker_cli import DockerCli
 from node_retention.adapters.git_custody import GitCustody
 from node_retention.adapters.local import (
@@ -73,6 +74,7 @@ def _ports(settings: Settings) -> Ports:
         prs=OpenPrsFile(settings.open_prs_file, settings.open_prs_max_age_hours * 3600, clock),
         custody=GitCustody(),
         provenance=WalkTreeProvenance(),
+        outputs=LocalBuildOutputs(),
     )
 
 
@@ -93,6 +95,15 @@ def _render(plan: Plan) -> None:
     for c in plan.candidates:
         table.add_row(c.category.value, _gib(c.size_bytes), f"{c.age_seconds / 3600:.0f}", c.path, c.reason)
     err.print(table)
+    # Full paths outside the table, which truncates them: the journal holds the plan before anything is removed.
+    for c in plan.candidates:
+        if c.action == "prune_build_output":
+            err.print(
+                f"build output plan: {_gib(c.size_bytes)} remove {', '.join(c.removals)}; keep {len(c.kept)} artifact(s)",
+                markup=False,
+                highlight=False,
+                soft_wrap=True,
+            )
     for notice in plan.owner_notices:
         err.print(
             f"[yellow]owner notice: {notice.path} ({_gib(notice.size_bytes)}, owner {notice.owner}, jobs "

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.0
+
+- New rule `build-output`, active by default in `plan`, `apply` and `guard`: in job dirs without Git below the CI job
+  and scratch roots, remove `build` and `.dart_tool` of a Dart/Flutter project that has `pubspec.lock`, once nothing in
+  the project was written for 48 h (`NODE_RETENTION_BUILD_OUTPUT_IDLE_HOURS`) and at least 32 MiB is removable
+  (`NODE_RETENTION_BUILD_OUTPUT_MIN_MIB`). `build/app/outputs` and every APK/AAB stay. Live jobs (ledger, open files,
+  container mounts) are kept. The manifest lists every removed path and kept artifact before removal, and the same
+  plan is printed to the journal.
+- `NODE_RETENTION_BUILD_OUTPUT_ENABLED=false` turns the rule off.
+
 ## 0.14.3
 
 - Fix: the process scan no longer fails the run when a kernel thread changes scheduler state between two reads of

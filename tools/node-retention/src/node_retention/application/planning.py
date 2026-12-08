@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
+from node_retention.application.build_outputs import BuildOutputPolicy, UnobservedBuildOutputs
 from node_retention.application.floor_step_down import FloorStepDown
 from node_retention.application.pytest_scratch import PytestScratchPolicy
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
@@ -13,6 +14,7 @@ from node_retention.config import Settings
 from node_retention.domain.errors import SourceCustodyUnknownError
 from node_retention.domain.models import Candidate, Category, OwnerNotice, Plan, Skipped, TreeProvenance
 from node_retention.domain.ports import (
+    BuildOutputs,
     Clock,
     Docker,
     FileSystem,
@@ -62,6 +64,7 @@ class Ports:
     prs: OpenPullRequests = field(default_factory=UnknownPullRequests)
     custody: SourceCustody = field(default_factory=UnobservedCustody)
     provenance: TreeProvenanceProbe = field(default_factory=UnobservedProvenance)
+    outputs: BuildOutputs = field(default_factory=UnobservedBuildOutputs)
 
 
 class Planner:
@@ -106,6 +109,7 @@ class Planner:
         self._shm()
         self._pytest_scratch()
         self._ci_scratch()
+        self._build_outputs()
         free = p.fs.free_bytes(s.root_mount.as_posix())
         # Only bytes on the floor's own filesystem count toward it: tmpfs, a separate `/tmp` volume and Docker's
         # data root free nothing on `/` (docs/adr/node_disk_retention_adr.md, "Root floor on its own device").
@@ -266,6 +270,13 @@ class Planner:
         for root in s.ci_scratch_roots:
             for path in self._p.fs.children(root.as_posix()):
                 self._add(self._gate(path, Category.CI_SCRATCH, s.ci_scratch_days * DAY, reason))
+
+    def _build_outputs(self) -> None:
+        """Build output of idle non-git projects; the rules live in `build_outputs.py`."""
+        policy = BuildOutputPolicy(
+            self._s, self._p, self.skipped, self._now, self._jobs, self._mount_points, self._open | self._mounts
+        )
+        self.candidates.extend(policy.candidates([c.path for c in self.candidates]))
 
     def _tmp(self) -> None:
         s = self._s

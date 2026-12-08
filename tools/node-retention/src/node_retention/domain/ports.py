@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
-from node_retention.domain.models import StaleFiles, TreeProvenance, TreeStats
+from node_retention.domain.models import OutputPartition, StaleFiles, TreeProvenance, TreeStats
 
 
 class FileSystem(Protocol):
@@ -87,6 +87,20 @@ class TreeProvenanceProbe(Protocol):
 
         Raises `SourceCustodyUnknownError` when the tree cannot be walked completely, so the caller keeps it.
         """
+        ...
+
+
+class BuildOutputs(Protocol):
+    def projects(self, root: str, depth: int, skip_names: list[str]) -> list[str]:
+        """Dart or Flutter project directories (manifest plus lock file) with build output, at most `depth` below `root`.
+
+        Links, hidden directories and `skip_names` are not entered. Raises `IncompleteTreeError` on a directory
+        that cannot be listed.
+        """
+        ...
+
+    def partition(self, path: str) -> OutputPartition:
+        """Split one output directory into what may be removed and what is kept; raises `IncompleteTreeError`."""
         ...
 
 

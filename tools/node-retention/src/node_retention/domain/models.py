@@ -18,6 +18,7 @@ class Category(StrEnum):
     SHM = "shm-job"
     PYTEST_SCRATCH = "pytest-scratch"
     CI_JOB = "ci-job-ended"
+    BUILD_OUTPUT = "build-output"
     DOCKER_IMAGES = "docker-dangling-images"
     DOCKER_BUILD_CACHE = "docker-build-cache"
 
@@ -56,7 +57,9 @@ class Candidate(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     category: Category
-    action: Literal["remove_path", "prune_stale_files", "docker_image_prune", "docker_builder_prune"]
+    action: Literal[
+        "remove_path", "prune_stale_files", "prune_build_output", "docker_image_prune", "docker_builder_prune"
+    ]
     path: str
     size_bytes: int = Field(ge=0)
     age_seconds: float = Field(ge=0)
@@ -65,6 +68,20 @@ class Candidate(BaseModel):
     # Newest read or write observed after the plan's own reads (the custody check reads `.git`, which can refresh
     # atimes). When set, apply skips the path only on activity newer than this, not on the idle window.
     activity_baseline_ts: float | None = None
+    # `prune_build_output` only: the exact paths to remove below `path`, and the artifacts that stay.
+    removals: list[str] = Field(default_factory=list)
+    kept: list[str] = Field(default_factory=list)
+
+
+class OutputPartition(BaseModel):
+    """What one build output directory splits into: removable subtrees and files, and what stays."""
+
+    model_config = ConfigDict(frozen=True)
+
+    removals: list[str]
+    kept: list[str]
+    removable_bytes: int = Field(ge=0)
+    has_repository: bool = False
 
 
 class Skipped(BaseModel):
