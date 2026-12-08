@@ -13,7 +13,7 @@ The existing alerts cover backups, role connection limits and node CPU pressure.
 - Add group `postgres-statement-load` to `stacks/main/configs/prometheus/alert.rules`:
   - recording rule `pg:statement_seconds:rate30m`: `sum by (datname, user, queryid)` of the 30-minute rate of `pg_stat_statements_seconds_total`;
   - alert `PostgreSQLStatementHot`: above 0.1 backend-seconds per second for 30 minutes, `severity: warning`, `tier: maintenance`, with this ADR as `runbook_url`.
-- 0.1 s/s is 5 % of the manager's two cores, held for an hour in effect (30-minute rate plus 30-minute hold). On 2026-12-08 the next heaviest statement used 0.011 s/s, so ordinary workloads stay an order of magnitude below the threshold and a bad one crosses it.
+- 0.1 s/s is execution time summed over all backends (CPU plus lock and I/O waits), comparable to 5 % of the manager's two cores when it is CPU-bound. A steady load fires after 30 to 60 minutes, sooner the further it is above the threshold (about 41 minutes at 0.3 s/s). On 2026-12-08 the next heaviest statement used 0.011 s/s, so ordinary workloads stay an order of magnitude below the threshold and a bad one crosses it.
 - The alert names the database, role and `queryid`. The statement text is read from `pg_stat_statements` in a database that has the extension installed; the exporter does not carry query text as a label.
 - Routing is unchanged (Prometheus to Alertmanager, single routine webhook receiver). Loading follows the existing `prometheus_rules` config: a new `CONFIG_VERSION` and a service update of `main-traefik_prometheus`, without a daemon restart.
 
@@ -25,13 +25,13 @@ The existing alerts cover backups, role connection limits and node CPU pressure.
 
 ## Consequences
 
-- One series per statement that the exporter reports; the exporter already limits how many statements it exports.
-- A `pg_stat_statements_reset()` resets counters; `rate` treats the reset as a counter restart, so the alert resumes after 30 minutes of data.
+- One series per statement that the exporter reports. The exporter exports only the top 100 statements by cumulative execution time, so a newly hot statement is invisible until its lifetime total enters that list; on long-lived statistics that can take hours.
+- A `pg_stat_statements_reset()` resets counters; `rate` handles the reset inside its window, and a statement that drops out of the top 100 loses its series.
 - The alert does not fix anything: the owning application changes its query or index through its own release.
 
 ## Verification
 
-- `tests/prometheus/postgres-statement-load-alerts.test.yml`: 0.3 s/s fires after the hold, 0.05 s/s stays silent, a 15-minute burst never fires.
+- `tests/prometheus/postgres-statement-load-alerts.test.yml`: 0.3 s/s fires after the hold, 0.05 s/s stays silent, a 15-minute burst at 0.3 s/s does not fire (a burst above about 0.4 s/s would).
 - After loading, `pg:statement_seconds:rate30m` must return series in Prometheus, and the alert state must match the live load at the time (on 2026-12-08, before the owning release, it fires for the bus reconciliation statement; after the release it must clear within an hour).
 
 ## Rollback

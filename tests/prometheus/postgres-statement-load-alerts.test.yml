@@ -19,7 +19,7 @@ tests:
               queryid: "42"
             exp_annotations:
               summary: PostgreSQL statement 42 in app_a uses 0.30 backend-seconds per second (above 0.1 for 30 min)
-              description: One statement of app_owner@app_a keeps a backend busy at least 10 % of the time. Read its text and mean time in pg_stat_statements (installed in a database that has the extension) by queryid, then fix the query or its index in the owning application before changing this threshold.
+              description: One statement of app_owner@app_a accumulates at least 0.1 s of execution time per second, summed over all backends (CPU plus lock and I/O waits). Read its text and mean time in pg_stat_statements (installed in a database that has the extension) by queryid, then fix the query or its index in the owning application before changing this threshold.
               runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/postgres_hot_statement_alert_adr.md
   # 3 s per minute = 0.05 s/s: ordinary load stays silent.
   - interval: 1m
@@ -30,7 +30,7 @@ tests:
       - eval_time: 75m
         alertname: PostgreSQLStatementHot
         exp_alerts: []
-  # A 15 minute burst keeps the 30 minute rate above 0.1 for under 30 minutes, so it never fires.
+  # A 15 minute burst at 0.3 s/s keeps the 30 minute rate above 0.1 for about 23 minutes, short of the hold. A burst above about 0.4 s/s does fire.
   - interval: 1m
     input_series:
       - series: 'pg_stat_statements_seconds_total{datname="app_a",user="app_owner",queryid="44",job="postgres-exporter",instance="exporter:9187"}'
