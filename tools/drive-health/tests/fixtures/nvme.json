@@ -1,0 +1,51 @@
+{
+ "device": {
+  "name": "/dev/nvme0",
+  "type": "nvme"
+ },
+ "serial_number": "FIXTURE-NVME",
+ "model_name": "KINGSTON SKC3000S1024G",
+ "firmware_version": "EIFK51.2",
+ "smart_status": {
+  "passed": true,
+  "nvme": {
+   "value": 0
+  }
+ },
+ "temperature": {
+  "current": 50
+ },
+ "power_on_time": {
+  "hours": 14238
+ },
+ "power_cycle_count": 28,
+ "nvme_smart_health_information_log": {
+  "critical_warning": 0,
+  "temperature": 50,
+  "available_spare": 100,
+  "available_spare_threshold": 10,
+  "percentage_used": 30,
+  "data_units_read": 1440720908,
+  "data_units_written": 706427661,
+  "host_reads": 87580276762,
+  "host_writes": 26147457408,
+  "controller_busy_time": 86039,
+  "power_cycles": 28,
+  "power_on_hours": 14238,
+  "unsafe_shutdowns": 24,
+  "media_errors": 0,
+  "num_err_log_entries": 222,
+  "warning_temp_time": 0,
+  "critical_comp_time": 0,
+  "temperature_sensors": [
+   null,
+   62
+  ]
+ },
+ "nvme_self_test_log": {
+  "current_self_test_operation": {
+   "value": 0,
+   "string": "No self-test in progress"
+  }
+ }
+}

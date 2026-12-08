@@ -467,6 +467,8 @@ services:
       target: /etc/grafana/provisioning/dashboards/custom/swarm-service-detail.json
     - source: grafana_dashboard_gpu_history
       target: /etc/grafana/provisioning/dashboards/custom/gpu_history.json
+    - source: grafana_dashboard_drive_health
+      target: /etc/grafana/provisioning/dashboards/custom/drive_health.json
     - source: grafana_dashboard_observability_pipeline_health
       target: /etc/grafana/provisioning/dashboards/custom/observability-pipeline-health.json
     - source: grafana_alerting_behavioral_rules
@@ -777,6 +779,9 @@ configs:
   grafana_dashboard_swarm_service_detail:
     name: grafana_dashboard_swarm_service_detail-${GRAFANA_CONFIG_VERSION:?GRAFANA_CONFIG_VERSION must be set}
     file: ${HOMELAB_PRIVATE_DIR:?HOMELAB_PRIVATE_DIR must point at the private deployment checkout (see the private deployment directory page in docs)}/grafana-dashboards/dist/swarm-service-detail.json
+  grafana_dashboard_drive_health:
+    name: grafana_dashboard_drive_health-${GRAFANA_CONFIG_VERSION:?GRAFANA_CONFIG_VERSION must be set}
+    file: ./configs/grafana/provisioning/dashboards/custom/drive_health.json
   grafana_dashboard_gpu_history:
     name: grafana_dashboard_gpu_history-${GRAFANA_CONFIG_VERSION:?GRAFANA_CONFIG_VERSION must be set}
     file: ${GRAFANA_GPU_HISTORY_FILE:-./configs/grafana/provisioning/dashboards/gpu_history.example.json}
