@@ -50,6 +50,9 @@ other script that prunes images on the node must call `verify-images` first and 
 Layout: `domain` (types, ports, rules; no I/O), `application` (planner, applier, metrics), `adapters` (local
 filesystem, `/proc`, Docker CLI, JSONL ledger, textfile publisher), `cli` (composition root).
 
+`apply` also removes `build` and `.dart_tool` of idle Dart/Flutter projects in job dirs without Git, keeping APK/AAB
+(`NODE_RETENTION_BUILD_OUTPUT_{ENABLED,IDLE_HOURS,MIN_MIB,DEPTH}`; ADR "Build output in non-git job dirs").
+
 Run the tests with `uv run --project tools/node-retention pytest`.
 
 ## Read-only job reporting

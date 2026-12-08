@@ -84,6 +84,13 @@ class LocalFileSystem:
                 points.add(_OCTAL.sub(lambda m: chr(int(m.group(1), 8)), raw))
         return points
 
+    def times(self, path: str) -> tuple[int, int]:
+        st = os.lstat(path)
+        return st.st_atime_ns, st.st_mtime_ns
+
+    def set_times(self, path: str, times: tuple[int, int]) -> None:
+        os.utime(path, ns=times, follow_symlinks=False)
+
     def device(self, path: str) -> int:
         return os.lstat(path).st_dev
 

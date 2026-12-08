@@ -151,3 +151,19 @@ def lane_of(tree_name: str, known: set[str]) -> str | None:
         if tree_name.startswith(lane + "-") and (best is None or len(lane) > len(best)):
             best = lane
     return best
+
+
+# Dart/Flutter build output: both names are rebuilt from the sources and `pubspec.lock`.
+PROJECT_FILES = ("pubspec.yaml", "pubspec.lock")
+OUTPUT_NAMES = ("build", ".dart_tool")
+# Release products stay: each Android module's outputs tree (APK, AAB, R8 mapping), packages built elsewhere, and the
+# symbols and obfuscation maps without which a released package's crash traces cannot be read.
+KEPT_ARTIFACT_PATTERNS = ("*.apk", "*.aab", "*.apk.idsig", "*.ipa", "*.symbols", "mapping.txt", "*obfuscat*.json")
+
+
+def is_kept_artifact(relative: str, *, is_dir: bool) -> bool:
+    """True for a path (relative to the project, e.g. `build/app/outputs`) that build output pruning leaves alone."""
+    parts = relative.split("/")
+    if is_dir:
+        return len(parts) == 3 and parts[0] == "build" and parts[2] == "outputs"
+    return name_matches_any(parts[-1].lower(), list(KEPT_ARTIFACT_PATTERNS))

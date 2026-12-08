@@ -656,3 +656,33 @@ Decision: after such a successful run the guard waits 6 h or until free space dr
 below 2 GiB free. The scheduled `apply` is
 unchanged, and the free-space metric and its alert still publish every 10 minutes. Alternative: lowering the floor,
 which would silence the alert that reports the real condition. Verification: the same test file.
+
+## Build output in non-git job dirs (0.15.0, 2026-12-08, review 2026-12-22)
+
+Context: CI job trees unpacked without `.git` are kept whole by the custody rules, so their Flutter build output
+(`build`, `.dart_tool`) accumulated for more than a week and the root filesystem fell under its floor while the guard
+planned nothing.
+
+Decision: a `build-output` rule, active by default, below the CI job roots and non-kept scratch roots. A candidate is a
+directory holding `pubspec.yaml` and `pubspec.lock` with no `.git` at it, above it up to the root, or inside its output.
+Nothing in the project may have been written for 48 h or read for the idle window, and at least 32 MiB must be
+removable. A running ledger job, a mount point, an open file, or a process or container mount at the project or one of
+its folders below the root keeps it. Only `build` and `.dart_tool` content goes; `build/app/outputs` (APK, AAB, R8
+mapping, in any module) and any `*.apk`, `*.aab`, `*.apk.idsig`, `*.ipa`, `*.symbols`, `mapping.txt` or
+obfuscation map JSON stay. Folder times are restored after each removal so the other age rules are not reset, and a job
+dir the floor step-down takes whole (existing rule) replaces the build-output entries inside it. A folder that cannot
+be listed is reported and passed over. A bare Git repository in the output keeps the project, and protected paths inside
+it stay. The ledger and activity checks repeat after the apply-time scans. The manifest lists every removal and kept artifact before
+anything is deleted, `plan` and the journal show the same list, and `apply` repeats the checks, removes only the listed
+paths and verifies the kept artifacts afterwards. The rule runs on every `apply`, above or below the floor, because the
+output is rebuildable and idle; it does not need pressure to justify it.
+
+Alternatives: removing the whole job dir (rejected: sources there have no custody); only under the floor (rejected:
+the floor was already violated when this was found, and idle output has no value); also `node_modules`, `.venv` and
+`target` (not taken: some are deployed runtimes used in place; add a kind when evidence shows it accumulating); `git
+clean` or `flutter clean` (the trees have no Git, and `flutter clean` deletes the artifacts and needs the SDK).
+
+Consequences: a later build in such a tree starts cold. A project written by nothing but still wanted for its web
+output loses it after 48 h; release web bundles belong in an artifact store. `NODE_RETENTION_BUILD_OUTPUT_ENABLED=false`
+turns the rule off. Verification: `tools/node-retention/tests/test_build_outputs.py`; on the node, `plan` and the
+apply manifest after deployment.

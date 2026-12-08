@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tools/node-retention` 0.15.0 reclaims `build` and `.dart_tool` of idle Flutter projects in CI job dirs without Git, keeping APK/AAB, with a manifest and the plan in the journal. See `docs/adr/node_disk_retention_adr.md`, "Build output in non-git job dirs".
 - Fix (safety): `tools/node-retention` 0.14.4 reads the live threads of a process whose main thread exited (the leader reads `Z` and holds nothing itself), so a tree held only by a surviving thread is no longer treated as unused; an unreadable `/proc/<pid>/task` fails closed. See `docs/adr/node_disk_retention_adr.md`, "Zombie thread-group leaders".
 - Fix: `tools/node-retention` 0.14.3 identifies a process by its start time only, so a kernel thread changing scheduler state during the `/proc` scan no longer fails tmpfs collection and the guard; a process that exits during the scan is tolerated, and a reused pid or an exit in progress is read again up to 3 times before the scan fails closed. See `docs/adr/node_disk_retention_adr.md`, "Process scan races".
 - Fix: `tools/node-retention` 0.14.2 raises `MountScanError` for a container listing that fails, times out or cannot start (0.14.1 let the raw subprocess errors through), inspects with `--type container`, and states exactly which failures fail the mount scan closed. See `docs/adr/node_disk_retention_adr.md`, "Container mount scan races".

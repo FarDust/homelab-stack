@@ -111,6 +111,13 @@ class Settings(BaseSettings):
     # review 2026-12-09): while `/` is under its floor after the normal rules, ledger-ended CI job dirs on `/`
     # become candidates at these ages (days), largest first, oldest dirs first, until the floor is met.
     floor_step_days: list[float] = [3.0, 1.0]
+    # Reproducible Dart/Flutter build output (`build`, `.dart_tool` beside `pubspec.lock`) in job dirs without Git
+    # (docs/adr/node_disk_retention_adr.md, "Build output in non-git job dirs"). A project is taken when nothing in it
+    # was written for `build_output_idle_hours` and at least `build_output_min_mib` is removable. APK/AAB stay.
+    build_output_enabled: bool = True
+    build_output_idle_hours: float = Field(default=48.0, ge=24.0)
+    build_output_min_mib: int = Field(default=32, ge=1)
+    build_output_depth: int = Field(default=5, ge=1, le=8)
     # JSON list of open PR numbers (`[201, 382]`) written by whatever has GitHub access; absent or older than
     # `open_prs_max_age_hours` means unknown, and every dir tied to any PR number is then kept.
     open_prs_file: Path | None = None
