@@ -424,6 +424,47 @@ groups:
       summary: "PostgreSQL backup metrics missing for {{ $labels.service }}"
       description: "Prometheus has no postgres_backup_status_ok series for expected backup service {{ $labels.service }}. This detects missing textfiles, stopped observers, stopped backup containers, or scrape coverage gaps."
 
+  # Encrypted node-volume backups (restic), as decided in docs/adr/node_volume_restic_backup_adr.md
+  - alert: NodeVolumeBackupFailed
+    expr: node_volume_backup_last_run_success == 0
+    for: 15m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Node volume {{ $labels.kind }} failed for {{ $labels.source }} on {{ $labels.host }}"
+      description: "The last restic {{ $labels.kind }} attempt for {{ $labels.source }} failed. Read the main-backup_volume-backup logs; earlier snapshots remain in the repository."
+
+  - alert: NodeVolumeBackupStale
+    expr: (time() - node_volume_backup_last_success_timestamp_seconds{kind="backup"} > 129600) or (time() - node_volume_backup_last_success_timestamp_seconds{kind="verify"} > 777600)
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Node volume {{ $labels.kind }} stale for {{ $labels.source }}"
+      description: "No successful restic {{ $labels.kind }} for {{ $labels.source }} within its window (36 h for backups, 9 days for restore checks)."
+
+  - alert: NodeVolumeBackupMetricsMissing
+    expr: absent(node_volume_backup_last_run_success{kind="backup",source="main-identity_openbao_data"}) or absent(mongodb_dump_last_run_success) or absent(clickhouse_dump_last_run_success)
+    for: 2h
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Node volume backup metrics missing"
+      description: "Prometheus has no metrics from main-backup_volume-backup, main-backup_mongodb-dump or main-backup_clickhouse-dump; the services, the textfile path or scraping may be down."
+
+  - alert: DatabaseDumpFailed
+    expr: mongodb_dump_last_run_success == 0 or clickhouse_dump_last_run_success == 0 or (time() - clickhouse_dump_last_success_timestamp_seconds > 129600) or (time() - mongodb_dump_last_success_timestamp_seconds > 129600)
+    for: 15m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Database logical dump failed or stale"
+      description: "main-backup_mongodb-dump or main-backup_clickhouse-dump has not produced a verified archive within 36 hours; the restic job also refuses a stale spool."
+
 
 - name: ingress-control-plane
   rules:

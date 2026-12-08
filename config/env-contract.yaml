@@ -63,6 +63,7 @@ variables:
   kind: literal
   owner: main/logging
   used_by:
+  - main/backup
   - main/logging
   - main/maintenance
   required: true
@@ -253,6 +254,7 @@ variables:
   owner: main/storage
   used_by:
   - llms/monitoring
+  - main/backup
   - main/storage
   required: false
   default: clickhouse
@@ -341,6 +343,7 @@ variables:
   - llms/agents
   - llms/governance
   - llms/mcp
+  - main/backup
   - main/bridges
   - main/identity
   - main/identity-gateway
@@ -791,6 +794,7 @@ variables:
   owner: apps/supabase
   used_by:
   - apps/supabase
+  - main/backup
   required: true
   description: google project id setting for apps/supabase.
   example: your_google_project_id
@@ -2045,6 +2049,7 @@ variables:
   kind: literal
   owner: main/storage
   used_by:
+  - main/backup
   - main/storage
   required: false
   default: admin
@@ -2315,6 +2320,69 @@ variables:
   required: true
   description: e.g. 100.x.x.x (Tailscale) or hostname; required if deploying hobby-streaming
   example: your_nfs_host
+- name: NODE_BACKUP_CLICKHOUSE_DUMP_TIME
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '03:50'
+  description: UTC time (HH:MM) of the daily ClickHouse logical dump into the node backup spool
+  example: '03:50'
+- name: NODE_BACKUP_CLICKHOUSE_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'clickhouse/clickhouse-server:26.3.9.8@sha256:537014a67ce8bf1f5c79c2e2b26fb30b8285a86ffff03875bb14ed17ea35db62'
+  description: Image for the ClickHouse dump job; keep equal to main-storage_clickhouse
+  example: 'clickhouse/clickhouse-server:26.3.9.8@sha256:537014a67ce8bf1f5c79c2e2b26fb30b8285a86ffff03875bb14ed17ea35db62'
+- name: NODE_BACKUP_MONGODB_DUMP_TIME
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '03:40'
+  description: UTC time (HH:MM) of the daily MongoDB logical dump into the node backup spool
+  example: '03:40'
+- name: NODE_BACKUP_MONGO_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'mongo:8.2.6@sha256:9690b268c50317b2988a7f84f514a2cdcf4de6836e12c295b48f3a203731fce1'
+  description: Image for the MongoDB dump job; keep equal to main-storage_mongodb
+  example: 'mongo:8.2.6@sha256:9690b268c50317b2988a7f84f514a2cdcf4de6836e12c295b48f3a203731fce1'
+- name: NODE_BACKUP_RESTIC_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
+  description: Pinned restic image for the node volume backup
+  example: 'restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
+- name: NODE_BACKUP_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '15 4 * * *'
+  description: Cron schedule (UTC) of the daily restic backup of node-local volumes
+  example: '15 4 * * *'
+- name: NODE_BACKUP_VERIFY_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '45 5 * * 0'
+  description: Cron schedule (UTC) of the weekly restic check, restore check and retention
+  example: '45 5 * * 0'
 - name: NTOPNG_INTERFACE_DOCKER
   kind: literal
   owner: external
@@ -3238,6 +3306,7 @@ variables:
   - hobby/olympus
   - llms/agents
   - llms/governance
+  - main/backup
   - main/bridges
   - main/identity
   - main/identity-gateway
@@ -3260,6 +3329,7 @@ variables:
   - hobby/olympus
   - llms/agents
   - llms/governance
+  - main/backup
   - main/bridges
   - main/identity
   - main/identity-gateway
@@ -3303,6 +3373,7 @@ variables:
   - hobby/olympus
   - llms/agents
   - llms/governance
+  - main/backup
   - main/bridges
   - main/identity
   - main/identity-gateway
