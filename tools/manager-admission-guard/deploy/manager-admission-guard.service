@@ -1,0 +1,28 @@
+[Unit]
+Description=Admit, cap or refuse ad-hoc containers on the Swarm manager
+Documentation=https://github.com/FarDust/homelab-stack/blob/main/docs/adr/manager_admission_guard_adr.md
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/opt/manager-admission-guard/.venv/bin/manager-admission-guard run
+User=root
+Restart=always
+RestartSec=5
+# Act promptly while the host is saturated; the process is idle on the event stream otherwise.
+CPUWeight=500
+MemoryMax=128M
+StateDirectory=manager-admission-guard
+UMask=0027
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

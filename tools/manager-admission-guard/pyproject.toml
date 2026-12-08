@@ -1,0 +1,27 @@
+[project]
+name = "manager-admission-guard"
+version = "0.1.0"
+description = "Admission control for ad-hoc (non-Swarm) containers on the Swarm manager"
+requires-python = ">=3.12"
+dependencies = [
+    "docker>=7.1,<8",
+    "pydantic-settings>=2.6,<3",
+    "rich>=13.9",
+    "typer>=0.12",
+]
+
+[project.scripts]
+manager-admission-guard = "manager_admission_guard.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "RUF"]

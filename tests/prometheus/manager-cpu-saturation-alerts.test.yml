@@ -1,0 +1,44 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 15s
+tests:
+  # The manager waits 99 % of the time (14.85 s per 15 s): pending for 5 minutes, then firing.
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="node-exporter",instance="manager:9100"}'
+        values: '0+14.85x400'
+      - series: 'node_uname_info{job="node-exporter",instance="manager:9100",nodename="fardustdev"}'
+        values: '1x400'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ManagerCpuPressureSaturated
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ManagerCpuPressureSaturated
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              tier: maintenance
+              job: node-exporter
+              instance: manager:9100
+              nodename: fardustdev
+            exp_annotations:
+              summary: "Swarm manager fardustdev CPU saturated: 99 % of time some task waited for a CPU (PSI some > 90 % for 5 min)"
+              description: "Healthchecks time out and Swarm restarts services at this level. Read the manager-admission-guard ledger (/var/lib/manager-admission-guard/decisions.jsonl) and the user.slice processes (agent test runs, builds) before touching services."
+              runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/manager_admission_guard_adr.md"
+
+  # The manager's normal 56 % and a saturated worker both stay silent.
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="node-exporter",instance="manager:9100"}'
+        values: '0+8.4x400'
+      - series: 'node_uname_info{job="node-exporter",instance="manager:9100",nodename="fardustdev"}'
+        values: '1x400'
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="node-exporter",instance="build:9100"}'
+        values: '0+14.85x400'
+      - series: 'node_uname_info{job="node-exporter",instance="build:9100",nodename="frost-fang"}'
+        values: '1x400'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ManagerCpuPressureSaturated
+        exp_alerts: []

@@ -482,3 +482,15 @@ groups:
       summary: "CPU pressure on {{ $labels.nodename }}: {{ $value | printf \"%.0f\" }} % of time some task waited for a CPU (PSI some > 25 % for 5 min)"
       description: "Lane jobs run at their cgroup grants. Compare cpu_usage_ms and cpu_nr_throttled of recent end rows in the CI gate ledger with their cpu_grant_pct, and the services outside the lane scopes, before changing any threshold. Acceptance level: p95 of node:cpu_psi_some_pct:rate1m at or below 15 over 60 min."
       runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/build_node_cpu_pressure_alert_adr.md"
+  # The manager's baseline is about 55 % (HostCpuPressureSustained fires there all day), so saturation needs its own
+  # level: 90 % for 5 minutes preceded the 2026-12-08 healthcheck restart loop. See docs/adr/manager_admission_guard_adr.md.
+  - alert: ManagerCpuPressureSaturated
+    expr: node:cpu_psi_some_pct:rate1m{nodename="fardustdev"} > 90
+    for: 5m
+    labels:
+      severity: critical
+      tier: maintenance
+    annotations:
+      summary: "Swarm manager {{ $labels.nodename }} CPU saturated: {{ $value | printf \"%.0f\" }} % of time some task waited for a CPU (PSI some > 90 % for 5 min)"
+      description: "Healthchecks time out and Swarm restarts services at this level. Read the manager-admission-guard ledger (/var/lib/manager-admission-guard/decisions.jsonl) and the user.slice processes (agent test runs, builds) before touching services."
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/manager_admission_guard_adr.md"
