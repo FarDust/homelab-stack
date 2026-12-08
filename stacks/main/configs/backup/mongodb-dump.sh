@@ -37,15 +37,15 @@ emit_metrics() {
 }
 
 run_dump() {
-  [ -s "$PASSWORD_FILE" ] || { log "ERROR: password file missing"; emit_metrics 0 0; exit 1; }
+  [ -s "$PASSWORD_FILE" ] || { log "ERROR: password file missing"; emit_metrics 0 0; return 1; }
   local archive="$SPOOL/mongodb.archive.gz" counts="$SPOOL/mongodb.counts.json"
   # The password reaches mongodump through --config on a pipe, never argv or the environment.
   if ! printf 'password: "%s"\n' "$(cat "$PASSWORD_FILE")" \
       | mongodump --quiet --config=/dev/stdin --host "$HOST" --port "$PORT" --username "$USER_NAME" \
           --authenticationDatabase admin --gzip --archive="$archive.partial"; then
-    rm -f "$archive.partial"; log "ERROR: mongodump failed"; emit_metrics 0 0; exit 1
+    rm -f "$archive.partial"; log "ERROR: mongodump failed"; emit_metrics 0 0; return 1
   fi
-  gzip -t "$archive.partial" || { rm -f "$archive.partial"; log "ERROR: archive fails gzip -t"; emit_metrics 0 0; exit 1; }
+  gzip -t "$archive.partial" || { rm -f "$archive.partial"; log "ERROR: archive fails gzip -t"; emit_metrics 0 0; return 1; }
   MD_PASSWORD_FILE=$PASSWORD_FILE MD_USERNAME=$USER_NAME mongosh --quiet --nodb --eval "
     const pw = fs.readFileSync(process.env.MD_PASSWORD_FILE, 'utf8').trim();
     const m = new Mongo('mongodb://$HOST:$PORT');
@@ -56,9 +56,8 @@ run_dump() {
       const db = m.getDB(d.name);
       db.getCollectionNames().forEach(c => { out[d.name + '.' + c] = db.getCollection(c).countDocuments(); });
     });
-    print(JSON.stringify(out));" > "$counts.partial" || { log "ERROR: count query failed"; emit_metrics 0 0; exit 1; }
-  mv -f "$archive.partial" "$archive"
-  mv -f "$counts.partial" "$counts"
+    print(JSON.stringify(out));" > "$counts.partial" || { log "ERROR: count query failed"; emit_metrics 0 0; return 1; }
+  mv -f "$archive.partial" "$archive" && mv -f "$counts.partial" "$counts" || { log "ERROR: publishing the dump failed"; emit_metrics 0 0; return 1; }
   local bytes; bytes=$(stat -c %s "$archive")
   emit_metrics 1 "$bytes"
   log "dump complete bytes=$bytes collections=$(grep -o '":' "$counts" | wc -l)"

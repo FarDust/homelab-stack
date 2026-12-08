@@ -88,12 +88,12 @@ stable_copy() {
     i=$((i + 1))
     rm -rf "$dest" "$dest.check"
     mkdir -p "$dest" "$dest.check"
-    cp -a "$SOURCE_ROOT/$name/." "$dest/"
-    cp -a "$SOURCE_ROOT/$name/." "$dest.check/"
-    if [ "$(tree_digest "$dest")" = "$(tree_digest "$dest.check")" ]; then
+    # A failed copy (unreadable file) never counts as a match, even when both copies miss the same data.
+    if cp -a "$SOURCE_ROOT/$name/." "$dest/" && cp -a "$SOURCE_ROOT/$name/." "$dest.check/" \
+      && [ "$(tree_digest "$dest")" = "$(tree_digest "$dest.check")" ]; then
       rm -rf "$dest.check"; return 0
     fi
-    log "$name changed during copy (attempt $i); retrying"
+    log "$name changed or failed to copy (attempt $i); retrying"
     sleep 5
   done
   rm -rf "$dest" "$dest.check"
