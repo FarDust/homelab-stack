@@ -87,15 +87,22 @@ drives were named by device ids (`sdc`, `PhysicalDrive3`).
   **Vigilar** (1), **Bien** (0), **Sin dato** (-1). The reason is one sentence with the number and what normal is,
   for example "4 sectores ilegibles encontrados por el propio disco; lo normal es 0 (y 1 aviso más)".
 - Trend comes from Prometheus history, not from tool state: new defects in 7 days
-  (`max(drive_health_defects) - min_over_time(drive_health_defects[7d])`), shown as "Estable", "N nuevos en 7 días"
-  or "sin dato" when the drive exposes no defect counter.
+  (`clamp_min(max(drive_health_defects) - min_over_time(drive_health_defects[7d]), 0)`): "Estable", new defects in
+  red (dashboard "N nuevos en 7 días", console "Empeora: +N en 7 días"), or "sin dato" when the drive exposes no
+  defect counter. The "Empeora" alert looks at 24 h so it reacts the same day.
 - Identity: Windows drive letters, mount folders and the label of an unlettered volume of 1 GiB or more
   (WMI `Win32_Volume` plus `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` through pywin32, without elevation), Linux mount
   points from `/proc/self/mounts` resolved through partitions, device-mapper and MD members in `/sys/class/block`;
   size from smartctl, else WMI `Win32_DiskDrive` or sysfs. A failed lookup publishes `location="sin dato"` and
   `drive_health_location_success 0`, never a guessed name.
-- Labels hold values that change rarely (no temperature in a "Bien" reason, load cycles as a ratio with one decimal),
-  so a 15 minute run does not create a new series each time.
+- Labels hold values that change rarely: temperature findings name the limit, not the live reading; load cycles are a
+  ratio with one decimal; a "Bien" reason lists only counters the drive exposes. A 15 minute run therefore does not
+  create a new series, and an alert keeps its identity until the reason really changes (a growing defect count does
+  change it; the state alerts wait 5 min, 10 min and 30 min so they still fire on a drive that keeps degrading).
+- Stale and missing data, the same in the dashboard and cluster-console: a host whose last run is older than one hour
+  keeps a bad state and turns "Bien" into "Sin dato"; a drive seen in the last 7 days that no longer reports keeps its
+  last bad state with "el disco dejó de aparecer", or shows "Sin dato"; a drive that answers no SMART read shows
+  "Sin dato". The five tiles count the same rows as the table.
 - Alerts follow the states: `drive_health_replace_now` (Cambiar ya, critical), `drive_health_replace_soon`
   (Cambiar pronto, warning), `drive_health_watch` (Vigilar, maintenance), `drive_health_errors_growing` (Empeora),
   `drive_health_unreadable` (Sin dato), plus the unchanged latency and disappeared-drive rules, all with Spanish text.
@@ -108,7 +115,7 @@ drives were named by device ids (`sdc`, `PhysicalDrive3`).
 
 | State | Condition | Why |
 |---|---|---|
-| Cambiar ya | SMART overall status failed, NVMe critical warning set, available spare under the vendor threshold, an ATA attribute at its threshold, last self-test failed | The drive itself declares failure. NVM Express Base Specification, SMART / Health Information log (critical warning bits, available spare threshold). |
+| Cambiar ya | SMART overall status failed, an NVMe critical warning bit other than temperature (spare, reliability, read-only, volatile backup), available spare under the vendor threshold, an ATA attribute at its threshold, last self-test failed | The drive itself declares failure. NVM Express Base Specification, SMART / Health Information log (critical warning bits, available spare threshold). |
 | Cambiar ya | HDD with pending (197) or offline uncorrectable (198) sectors above 0 | Data on the drive is already unreadable. Pinheiro, Weber, Barroso, "Failure Trends in a Large Disk Drive Population", FAST 2007: after the first offline reallocation a drive was 21 times and after the first probational (pending) count 16 times more likely to fail within 60 days. Backblaze, "What SMART Stats Tell Us About Hard Drives" (2016), uses SMART 5, 187, 188, 197 and 198 above 0 as failure indicators. |
 | Cambiar pronto | HDD reported uncorrectable (187) above 0; SSD pending, offline uncorrectable or reported uncorrectable above 0; NVMe media and data integrity errors above 0 | Unrecoverable reads. SSDs remap blocks routinely and an uncorrectable error is common but predictive (Schroeder, Lagisetty, Merchant, "Flash Reliability in Production: The Expected and the Unexpected", FAST 2016), so it is one step below a spinning disk. |
 | Cambiar pronto | Endurance used 100 % or more | JEDEC JESD218: the rated endurance is the write volume up to which the vendor guarantees retention; past it the drive may keep working without that guarantee. NVMe "Percentage Used" may exceed 100. |
@@ -116,7 +123,7 @@ drives were named by device ids (`sdc`, `PhysicalDrive3`).
 | Vigilar | Reallocated sectors (5) or spin retries (10) above 0 | Defects already handled by the drive; the trend says whether they grow (Pinheiro et al. 2007: reallocations raise the 60 day failure rate 14 times, so a growing count raises the "Empeora" alert). |
 | Vigilar | Interface CRC errors (199) above 0 | Usually the cable or port, not the media. |
 | Vigilar | Load/unload cycles above the manufacturer rating | Rating from the sheet in `ratings.toml`; a parking-heavy power policy, not a defect by itself. |
-| Vigilar | Temperature above 50 °C (HDD) or 70 °C (SSD, NVMe) | WD Blue and WD Black sheets give 0 to 60 °C operating; failure rates rise at the hot end of that range (Pinheiro et al. 2007), so the HDD warning comes before the limit. Kingston KC600 and KC3000 sheets give 0 to 70 °C. |
+| Vigilar | Temperature above 50 °C (HDD) or 70 °C (SSD, NVMe), or the NVMe temperature warning bit | WD Blue and WD Black sheets give 0 to 60 °C operating; failure rates rise at the hot end of that range (Pinheiro et al. 2007), so the HDD warning comes before the limit. Kingston KC600 and KC3000 sheets give 0 to 70 °C. |
 | Sin dato | The drive does not return a SMART status | Missing data is not health. |
 | Bien | None of the above | |
 
@@ -130,8 +137,9 @@ drives were named by device ids (`sdc`, `PhysicalDrive3`).
 
 ### Consequences
 
-- A stale host keeps its last labels in the node-exporter textfile; the dashboard shows "Leído hace" in red after one
-  hour and counts a stale "Bien" as "Sin dato"; cluster-console 0.3.0 applies the same rule.
+- A stale host keeps its last labels in the node-exporter textfile; "Leído hace" turns red after one hour.
+- A location lookup failure of any kind (WMI, pywin32 missing, a lettered volume that cannot be mapped, sysfs) publishes
+  `location="sin dato"` and `drive_health_location_success 0`; health is still published.
 - History before 2026-12-08 has no `drive_health_defects`, so the first week's trend covers less than 7 days.
 
 ### Verification

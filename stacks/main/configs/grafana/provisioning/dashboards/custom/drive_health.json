@@ -36,7 +36,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "count(max by (host, serial) (drive_health_verdict) == 3) or vector(0)",
+          "expr": "count((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 0) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\n(((max by (host, serial, disk, state, reason, action) (drive_health_verdict) == -1) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) + 1.5)\nor\n((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 1) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) <= 0) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"última lectura hace más de 1 h\", \"\", \"\"), \"action\", \"Revisar que drive-health siga corriendo en el host\", \"\", \"\")\nor\nlabel_replace(((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) >= 1), \"reason\", \"el disco dejó de aparecer; este es su último estado conocido\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) <= 0) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"el disco dejó de aparecer\", \"\", \"\"), \"action\", \"Revisar que el disco siga conectado y que drive-health lo lea\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((label_join(max by (host, device) (drive_health_collect_success) == 0 unless on (host, device) drive_health_verdict, \"disk\", \" · \", \"host\", \"device\") * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"drive-health no pudo leer el disco\", \"\", \"\"), \"action\", \"Revisar permisos o conexión del disco\", \"\", \"\")) == 3) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -100,7 +100,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "count(max by (host, serial) (drive_health_verdict) == 2) or vector(0)",
+          "expr": "count((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 0) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\n(((max by (host, serial, disk, state, reason, action) (drive_health_verdict) == -1) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) + 1.5)\nor\n((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 1) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) <= 0) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"última lectura hace más de 1 h\", \"\", \"\"), \"action\", \"Revisar que drive-health siga corriendo en el host\", \"\", \"\")\nor\nlabel_replace(((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) >= 1), \"reason\", \"el disco dejó de aparecer; este es su último estado conocido\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) <= 0) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"el disco dejó de aparecer\", \"\", \"\"), \"action\", \"Revisar que el disco siga conectado y que drive-health lo lea\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((label_join(max by (host, device) (drive_health_collect_success) == 0 unless on (host, device) drive_health_verdict, \"disk\", \" · \", \"host\", \"device\") * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"drive-health no pudo leer el disco\", \"\", \"\"), \"action\", \"Revisar permisos o conexión del disco\", \"\", \"\")) == 2) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -164,7 +164,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "count(max by (host, serial) (drive_health_verdict) == 1) or vector(0)",
+          "expr": "count((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 0) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\n(((max by (host, serial, disk, state, reason, action) (drive_health_verdict) == -1) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) + 1.5)\nor\n((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 1) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) <= 0) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"última lectura hace más de 1 h\", \"\", \"\"), \"action\", \"Revisar que drive-health siga corriendo en el host\", \"\", \"\")\nor\nlabel_replace(((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) >= 1), \"reason\", \"el disco dejó de aparecer; este es su último estado conocido\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) <= 0) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"el disco dejó de aparecer\", \"\", \"\"), \"action\", \"Revisar que el disco siga conectado y que drive-health lo lea\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((label_join(max by (host, device) (drive_health_collect_success) == 0 unless on (host, device) drive_health_verdict, \"disk\", \" · \", \"host\", \"device\") * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"drive-health no pudo leer el disco\", \"\", \"\"), \"action\", \"Revisar permisos o conexión del disco\", \"\", \"\")) == 1) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -228,7 +228,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "count((max by (host, serial) (drive_health_verdict) == 0) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) or vector(0)",
+          "expr": "count((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 0) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\n(((max by (host, serial, disk, state, reason, action) (drive_health_verdict) == -1) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) + 1.5)\nor\n((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 1) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) <= 0) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"última lectura hace más de 1 h\", \"\", \"\"), \"action\", \"Revisar que drive-health siga corriendo en el host\", \"\", \"\")\nor\nlabel_replace(((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) >= 1), \"reason\", \"el disco dejó de aparecer; este es su último estado conocido\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) <= 0) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"el disco dejó de aparecer\", \"\", \"\"), \"action\", \"Revisar que el disco siga conectado y que drive-health lo lea\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((label_join(max by (host, device) (drive_health_collect_success) == 0 unless on (host, device) drive_health_verdict, \"disk\", \" · \", \"host\", \"device\") * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"drive-health no pudo leer el disco\", \"\", \"\"), \"action\", \"Revisar permisos o conexión del disco\", \"\", \"\")) == 0) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -279,7 +279,7 @@
         "type": "prometheus",
         "uid": "PBFA97CFB590B2093"
       },
-      "description": "No se pudo leer el estado SMART, o la última lectura tiene más de una hora.",
+      "description": "No se pudo leer el estado SMART, la última lectura tiene más de una hora o el disco dejó de aparecer.",
       "gridPos": {
         "x": 20,
         "y": 0,
@@ -292,7 +292,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "count((max by (host, serial) (drive_health_verdict) == -1) or (max by (host, serial) (drive_health_verdict) == 0 and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) or max by (host, device) (drive_health_collect_success) == 0) or vector(0)",
+          "expr": "count((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 0) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\n(((max by (host, serial, disk, state, reason, action) (drive_health_verdict) == -1) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) + 1.5)\nor\n((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 1) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) <= 0) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"última lectura hace más de 1 h\", \"\", \"\"), \"action\", \"Revisar que drive-health siga corriendo en el host\", \"\", \"\")\nor\nlabel_replace(((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) >= 1), \"reason\", \"el disco dejó de aparecer; este es su último estado conocido\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) <= 0) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"el disco dejó de aparecer\", \"\", \"\"), \"action\", \"Revisar que el disco siga conectado y que drive-health lo lea\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((label_join(max by (host, device) (drive_health_collect_success) == 0 unless on (host, device) drive_health_verdict, \"disk\", \" · \", \"host\", \"device\") * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"drive-health no pudo leer el disco\", \"\", \"\"), \"action\", \"Revisar permisos o conexión del disco\", \"\", \"\")) == 0.5) or vector(0)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -343,7 +343,7 @@
         "type": "prometheus",
         "uid": "PBFA97CFB590B2093"
       },
-      "description": "Una fila por disco físico, el peor primero. 'Tendencia' cuenta sectores dañados y errores de lectura nuevos en 7 días (sin dato si el disco no los informa). 'Leído hace' en rojo: la lectura tiene más de una hora y el estado puede estar viejo.",
+      "description": "Una fila por disco físico, el peor primero. Una lectura de más de una hora deja un estado malo como está y convierte 'Bien' en 'Sin dato'; un disco visto en 7 días que ya no aparece sigue listado. 'Tendencia' cuenta sectores dañados y errores de lectura nuevos en 7 días (sin dato si el disco no los informa).",
       "gridPos": {
         "x": 0,
         "y": 4,
@@ -356,7 +356,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, serial, disk, state, reason, action) (drive_health_verdict)",
+          "expr": "((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 0) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\n(((max by (host, serial, disk, state, reason, action) (drive_health_verdict) == -1) unless on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) + 1.5)\nor\n((max by (host, serial, disk, state, reason, action) (drive_health_verdict) >= 1) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600))\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (drive_health_verdict) <= 0) and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600)) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"última lectura hace más de 1 h\", \"\", \"\"), \"action\", \"Revisar que drive-health siga corriendo en el host\", \"\", \"\")\nor\nlabel_replace(((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) >= 1), \"reason\", \"el disco dejó de aparecer; este es su último estado conocido\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((((max by (host, serial, disk, state, reason, action) (last_over_time(drive_health_verdict[7d])) unless on (host, serial) drive_health_verdict) <= 0) * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"el disco dejó de aparecer\", \"\", \"\"), \"action\", \"Revisar que el disco siga conectado y que drive-health lo lea\", \"\", \"\")\nor\nlabel_replace(label_replace(label_replace((label_join(max by (host, device) (drive_health_collect_success) == 0 unless on (host, device) drive_health_verdict, \"disk\", \" · \", \"host\", \"device\") * 0 + 0.5), \"state\", \"Sin dato\", \"\", \"\"), \"reason\", \"drive-health no pudo leer el disco\", \"\", \"\"), \"action\", \"Revisar permisos o conexión del disco\", \"\", \"\")",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -367,7 +367,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "max by (host, serial) (drive_health_defects) - min by (host, serial) (min_over_time(drive_health_defects[7d]))",
+          "expr": "clamp_min(max by (host, serial) (drive_health_defects) - min by (host, serial) (min_over_time(drive_health_defects[7d])), 0)",
           "refId": "B",
           "instant": true,
           "range": false,
@@ -1403,12 +1403,12 @@
                           "value": null
                         },
                         {
-                          "color": "orange",
-                          "value": 80
+                          "color": "yellow",
+                          "value": 90
                         },
                         {
-                          "color": "red",
-                          "value": 90
+                          "color": "orange",
+                          "value": 100
                         }
                       ]
                     }
@@ -1428,11 +1428,11 @@
                         "type": "value",
                         "options": {
                           "0": {
-                            "text": "FAILED",
+                            "text": "No, falló",
                             "color": "red"
                           },
                           "1": {
-                            "text": "yes",
+                            "text": "Sí",
                             "color": "green"
                           }
                         }

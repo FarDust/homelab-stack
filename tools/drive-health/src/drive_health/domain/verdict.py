@@ -18,14 +18,16 @@ ACT_TREND = "Nada urgente; si la tendencia sube, preparar el reemplazo."
 ACT_NONE = "Nada que hacer."
 ACT_UNREADABLE = "Revisar que drive-health pueda leer el disco (permisos, adaptador USB o controlador)."
 
-# NVMe critical warning bits (NVM Express base specification, SMART / Health Information log, byte 0)
+# NVMe critical warning bits (NVM Express base specification, SMART / Health Information log, byte 0).
+# Temperature (bit 1) is transient and gets the same level as a hot SATA drive; the rest mean the drive is failing.
+_NVME_TEMPERATURE_BIT = 0x02
 _NVME_WARNING_BITS = (
     (0x01, "la reserva de repuesto bajó del mínimo"),
-    (0x02, "temperatura fuera de rango"),
     (0x04, "la fiabilidad se degradó por errores internos"),
     (0x08, "el disco pasó a solo lectura"),
     (0x10, "falló la memoria de respaldo"),
 )
+ACT_COOL = "Revisar la ventilación alrededor del disco."
 
 
 def _declared_failures(drive: Drive) -> list[Finding]:
@@ -33,11 +35,15 @@ def _declared_failures(drive: Drive) -> list[Finding]:
     values = drive.values
     found: list[Finding] = []
     if values.get("smart_passed") == 0:
-        text = "El propio disco se declara en falla (SMART); lo normal es que pase"
+        text = "El propio disco se declara en falla (SMART); lo normal es que diga que está bien"
         found.append(Finding(Level.REPLACE_NOW, text, ACT_NOW))
     warning = int(values.get("critical_warning", 0))
-    if warning:
-        reasons = ", ".join(text for bit, text in _NVME_WARNING_BITS if warning & bit) or "aviso no documentado"
+    if warning & _NVME_TEMPERATURE_BIT:
+        text = "Alarma de temperatura del propio disco; lo normal es ninguna"
+        found.append(Finding(Level.WATCH, text, ACT_COOL))
+    failing_bits = warning & ~_NVME_TEMPERATURE_BIT
+    if failing_bits:
+        reasons = ", ".join(t for bit, t in _NVME_WARNING_BITS if failing_bits & bit) or "aviso no documentado"
         found.append(Finding(Level.REPLACE_NOW, f"Alarma crítica del disco: {reasons}; lo normal es ninguna", ACT_NOW))
     spare = values.get("available_spare_percent")
     floor = values.get("available_spare_threshold_percent")
@@ -49,7 +55,8 @@ def _declared_failures(drive: Drive) -> list[Finding]:
         text = f"{number(failing)} indicadores SMART bajo el umbral del fabricante; lo normal es 0"
         found.append(Finding(Level.REPLACE_NOW, text, ACT_NOW))
     if drive.self_test is not None and not drive.self_test.passed:
-        found.append(Finding(Level.REPLACE_NOW, "La última autoprueba del disco falló; lo normal es que pase", ACT_NOW))
+        text = "La última autoprueba del disco falló; lo normal es que la apruebe"
+        found.append(Finding(Level.REPLACE_NOW, text, ACT_NOW))
     return found
 
 
@@ -99,8 +106,9 @@ def _wear(drive: Drive) -> list[Finding]:
     temperature = values.get("temperature_celsius")
     limit = TEMPERATURE_LIMIT_CELSIUS[drive.media]
     if temperature is not None and temperature > limit:
-        text = f"Temperatura {number(temperature)} °C; lo normal es hasta {limit} °C"
-        found.append(Finding(Level.WATCH, text, "Revisar la ventilación alrededor del disco."))
+        # the limit, not the live value, keeps this text (a Prometheus label) stable between runs
+        text = f"Temperatura sobre {limit} °C; lo normal es hasta {limit} °C"
+        found.append(Finding(Level.WATCH, text, ACT_COOL))
     return found
 
 
@@ -108,7 +116,7 @@ def _healthy_reason(drive: Drive) -> str:
     """Positive evidence for "Bien", from values that change rarely (a label must not churn every run)."""
     values = drive.values
     parts: list[str] = []
-    if drive.media == "hdd" or "reallocated_sectors" in values or "media_errors" in values:
+    if any(key in values for key in ("reallocated_sectors", "pending_sectors", "media_errors")):
         parts.append("0 sectores dañados ni errores de lectura")
     used = values.get("endurance_used_percent")
     if used is not None:

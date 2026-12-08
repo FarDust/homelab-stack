@@ -83,8 +83,8 @@ def test_failed_self_assessment_and_failed_self_test_are_failures():
     assert verdict.level is Level.REPLACE_NOW
     texts = [f.text for f in verdict.findings]
     assert texts[:2] == [
-        "El propio disco se declara en falla (SMART); lo normal es que pase",
-        "La última autoprueba del disco falló; lo normal es que pase",
+        "El propio disco se declara en falla (SMART); lo normal es que diga que está bien",
+        "La última autoprueba del disco falló; lo normal es que la apruebe",
     ]
 
 
@@ -237,8 +237,17 @@ def test_identity_reads_like_the_label_on_the_drive():
         ("ssd", {"smart_passed": 1, "endurance_used_percent": 95}, "Vigilar", "Vida útil gastada 95 %"),
         ("ssd", {"smart_passed": 1, "reallocated_sectors": 2}, "Vigilar", "2 sectores dañados ya reemplazados"),
         ("hdd", {"smart_passed": 1, "crc_errors": 3}, "Vigilar", "3 errores de transmisión por el cable"),
-        ("hdd", {"smart_passed": 1, "temperature_celsius": 55}, "Vigilar", "Temperatura 55 °C; lo normal es hasta 50"),
+        ("hdd", {"smart_passed": 1, "temperature_celsius": 55}, "Vigilar", "Temperatura sobre 50 °C"),
         ("ssd", {"smart_passed": 1, "temperature_celsius": 55}, "Bien", "Sin errores informados por el disco"),
+        ("hdd", {"smart_passed": 1}, "Bien", "Sin errores informados por el disco"),
+        ("nvme", {"smart_passed": 1, "critical_warning": 2}, "Vigilar", "Alarma de temperatura del propio disco"),
+        ("nvme", {"smart_passed": 1, "critical_warning": 1}, "Cambiar ya", "Alarma crítica del disco: la reserva"),
+        ("nvme", {"smart_passed": 1, "critical_warning": 4}, "Cambiar ya", "Alarma crítica del disco: la fiabilidad"),
+        ("nvme", {"smart_passed": 1, "critical_warning": 0x10}, "Cambiar ya", "Alarma crítica del disco: falló"),
+        ("nvme", {"smart_passed": 1, "critical_warning": 0x20}, "Cambiar ya", "Alarma crítica del disco: aviso no"),
+        ("ssd", {"smart_passed": 1, "endurance_used_percent": 89}, "Bien", "vida útil gastada 89 %"),
+        ("ssd", {"smart_passed": 1, "endurance_used_percent": 100}, "Cambiar pronto", "Vida útil gastada 100 %"),
+        ("nvme", {"smart_passed": 1, "temperature_celsius": 71}, "Vigilar", "Temperatura sobre 70 °C"),
     ],
 )
 def test_thresholds_give_one_plain_state(media, values, state, reason):
@@ -356,3 +365,22 @@ def test_the_platform_size_fills_a_capacity_smartctl_hid():
     ).collect()
     (drive,) = found.drives
     assert (drive.locations, drive.capacity_bytes) == (("D:", "E:"), 1000204886016)
+
+
+def test_volume_disk_extents_are_parsed_with_their_padding():
+    import struct as st
+
+    from drive_health.adapters.locations import disk_numbers
+
+    raw = st.pack("<I4x", 2) + st.pack("<I4xqq", 3, 1024, 2**40) + st.pack("<I4xqq", 5, 0, 2**30)
+    assert disk_numbers(raw) == (3, 5)
+    with pytest.raises(DriveHealthError, match="spans 9 extents"):
+        disk_numbers(st.pack("<I4x", 9) + bytes(24))
+
+
+def test_mount_escapes_and_hidden_paths_match_whole_components():
+    from drive_health.adapters.locations import _hidden, _unescape
+
+    assert _unescape("/mnt/música\040x") == "/mnt/música x"
+    assert _hidden("/boot/efi") and _hidden("/var/lib/docker/volumes/x")
+    assert not _hidden("/bootstrap") and not _hidden("/running") and not _hidden("/")

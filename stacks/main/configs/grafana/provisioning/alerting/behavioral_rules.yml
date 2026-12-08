@@ -1518,7 +1518,7 @@ groups:
               type: threshold
         noDataState: OK
         execErrState: Error
-        for: 1h
+        for: 10m
         annotations:
           summary: "Cambiar pronto: {{ $labels.disk }}"
           description: "{{ $labels.reason }}. {{ $labels.action }}"
@@ -1576,7 +1576,7 @@ groups:
               type: threshold
         noDataState: OK
         execErrState: Error
-        for: 1h
+        for: 30m
         annotations:
           summary: "Vigilar: {{ $labels.disk }}"
           description: "{{ $labels.reason }}. {{ $labels.action }}"
@@ -1599,7 +1599,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                (max by (host, serial) (drive_health_defects) - min by (host, serial) (min_over_time(drive_health_defects[24h]))) > 0
+                (clamp_min(max by (host, serial) (drive_health_defects) - min by (host, serial) (min_over_time(drive_health_defects[24h])), 0) > 0)
                 * on (host, serial) group_left (disk) (0 * max by (host, serial, disk) (drive_health_verdict) + 1)
               instant: true
               intervalMs: 60000
