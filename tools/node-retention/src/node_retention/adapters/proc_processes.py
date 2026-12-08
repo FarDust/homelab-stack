@@ -1,0 +1,144 @@
+"""Process table adapter (Linux /proc): the paths live processes hold through cwd, exe, descriptors and mappings."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import NamedTuple
+
+from node_retention.domain.errors import IncompleteProcessScanError
+
+# A pid that changes while it is read (an exit in progress, pid reuse) is read again up to this many times, then the
+# scan fails closed; as decided in docs/adr/node_disk_retention_adr.md ("Process scan races (0.14.3)").
+PROCESS_SCAN_ATTEMPTS = 3
+_PF_KTHREAD = 0x00200000
+
+
+class ProcIdentity(NamedTuple):
+    """What /proc/<pid>/stat says about a process.
+
+    Only `start` (clock ticks since boot) identifies the process: pid reuse changes it. The scheduler state changes
+    for a live process, and a kernel worker's comm carries its current workqueue, so neither is identity.
+    """
+
+    start: int
+    state: str
+    kthread: bool
+
+    @property
+    def linkless(self) -> bool:
+        """Kernel threads and zombies have no cwd or exe link by design."""
+        return self.kthread or self.state == "Z"
+
+
+class _Unsettled(Exception):
+    """The pid changed while it was read; read it again."""
+
+
+class ProcProcesses:
+    def __init__(self, attempts: int = PROCESS_SCAN_ATTEMPTS) -> None:
+        if attempts < 1:
+            raise ValueError("process scan attempts must be at least 1")
+        self._attempts = attempts
+
+    def open_paths(self) -> set[str]:
+        paths: set[str] = set()
+        for pid in os.listdir("/proc"):
+            if pid.isdigit():
+                paths |= self._process_paths(f"/proc/{pid}")
+        return {p.removesuffix(" (deleted)") for p in paths if p.startswith("/")}
+
+    def is_alive(self, pid: int) -> bool:
+        return Path(f"/proc/{pid}").exists()
+
+    def _process_paths(self, base: str) -> set[str]:
+        reason = ""
+        for _ in range(self._attempts):
+            try:
+                return self._read_process(base)
+            except _Unsettled as exc:
+                reason = str(exc)
+        raise IncompleteProcessScanError(f"{reason}: {base} (unsettled after {self._attempts} reads)")
+
+    def _read_process(self, base: str) -> set[str]:
+        """One read of one pid. Returns what it holds; a process that exits during the read keeps what was seen."""
+        before = self._identity(base)
+        if before is None:
+            return set()
+        paths: set[str] = set()
+        for link in ("cwd", "exe"):
+            try:
+                paths.add(os.readlink(f"{base}/{link}"))
+            except PermissionError as exc:
+                raise IncompleteProcessScanError(f"cannot inspect process reference: {base}/{link}") from exc
+            except (FileNotFoundError, ProcessLookupError):
+                now = self._same_process(base, before)
+                if now is None:
+                    return paths
+                if not now.linkless:
+                    raise _Unsettled("process reference vanished while process remains") from None
+        try:
+            descriptors = os.listdir(f"{base}/fd")
+        except PermissionError as exc:
+            raise IncompleteProcessScanError(f"cannot inspect process descriptors: {base}/fd") from exc
+        except (FileNotFoundError, ProcessLookupError):
+            if self._same_process(base, before) is None:
+                return paths
+            raise _Unsettled("process descriptors vanished while process remains") from None
+        for fd in descriptors:
+            try:
+                paths.add(os.readlink(f"{base}/fd/{fd}"))
+            except PermissionError as exc:
+                raise IncompleteProcessScanError(f"cannot inspect process descriptor: {base}/fd/{fd}") from exc
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        try:
+            paths |= self._mapped_files(f"{base}/maps")
+        except (FileNotFoundError, ProcessLookupError):
+            if self._same_process(base, before) is None:
+                return paths
+            raise _Unsettled("process mappings vanished while process remains") from None
+        self._same_process(base, before)
+        return paths
+
+    def _same_process(self, base: str, before: ProcIdentity) -> ProcIdentity | None:
+        """The current identity, None once the process is gone; a reused pid is read again from the start."""
+        now = self._identity(base)
+        if now is not None and now.start != before.start:
+            raise _Unsettled("process identity changed during scan")
+        return now
+
+    @staticmethod
+    def _identity(base: str) -> ProcIdentity | None:
+        """Parse /proc/<pid>/stat; None when the process no longer exists, unreadable or malformed fails closed."""
+        try:
+            text = Path(base, "stat").read_text(encoding="latin-1")
+        except (FileNotFoundError, ProcessLookupError):
+            return None
+        except OSError as exc:
+            raise IncompleteProcessScanError(f"cannot verify process state: {base}") from exc
+        try:
+            end = text.rfind(")")
+            if end < 0:
+                raise ValueError("missing command terminator")
+            fields = text[end + 2 :].split()
+            state, flags, start = fields[0], int(fields[6]), int(fields[19])
+            if len(state) != 1 or start < 0:
+                raise ValueError("invalid process identity")
+        except (ValueError, IndexError) as exc:
+            raise IncompleteProcessScanError(f"cannot verify process state: {base}") from exc
+        return ProcIdentity(start=start, state=state, kthread=bool(flags & _PF_KTHREAD))
+
+    @staticmethod
+    def _mapped_files(maps: str) -> set[str]:
+        """Files mapped into memory: interpreters and shared libraries running out of a cache directory."""
+        found: set[str] = set()
+        try:
+            with open(maps, encoding="utf-8", errors="surrogateescape") as handle:
+                for line in handle:
+                    parts = line.split(maxsplit=5)
+                    if len(parts) == 6 and parts[5].startswith("/"):
+                        found.add(parts[5].rstrip("\n"))
+        except PermissionError as exc:
+            raise IncompleteProcessScanError(f"cannot inspect process mappings: {maps}") from exc
+        return found

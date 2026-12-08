@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.3
+
+- Fix: the process scan no longer fails the run when a kernel thread changes scheduler state between two reads of
+  `/proc/<pid>/stat`. Identity is the start time only (pid reuse changes it; the state and a kernel worker's command
+  name do not identify a task). About a third of shm-gc runs and some guard runs failed this way under 0.14.1.
+- A process that exits during the scan (stat answers ENOENT or ESRCH), including a zombie reaped mid-scan, is tolerated
+  and keeps the references already seen. A reused pid or an exit in progress is read again, up to 3 passes per pid;
+  a pid still changing after that raises `IncompleteProcessScanError` as before.
+- `ProcProcesses` moved from `adapters/local.py` to `adapters/proc_processes.py`; the /proc tests moved to
+  `tests/test_proc_process_scan.py` and cover exit during the scan, pid reuse and a scan that never settles.
+
 ## 0.14.2
 
 - Fix: a container listing (`docker ps -aq`) that exits non-zero, times out or cannot be started now raises

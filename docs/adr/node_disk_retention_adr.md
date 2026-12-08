@@ -580,6 +580,45 @@ unchanged: the mount snapshot is taken before removal, so a container created be
 seen. The running-job ledger check and the open-file scan run before the mount scan, so they protect at their own
 point in time and do not close that window; the race is unchanged by 0.14.1 and 0.14.2.
 
+## Process scan races (0.14.3)
+
+Context: the process scan reads `/proc/<pid>/{cwd,exe,fd,maps}` for every pid. For a pid with no cwd or exe link (a
+kernel thread or a zombie) it recorded `(state, start time)` from `/proc/<pid>/stat` as the identity and failed the run
+with `IncompleteProcessScanError: process identity changed during scan` when the second read differed. A kernel worker
+is a live task whose scheduler state moves between idle, running and uninterruptible from one read to the next, so on a
+busy build worker about a third of the tmpfs collections and some guard runs failed on kernel worker pids (low pids and
+dynamically created `kworker` pids alike). A zombie reaped during the scan failed too ("cannot verify process state"),
+and a task in the middle of exiting (links already gone, not yet a zombie) failed with "process reference vanished".
+Nothing was deleted, but nothing was collected either, and tmpfs pressure stayed up.
+
+Decision: the identity of a process is its start time (clock ticks since boot), which only pid reuse changes. The
+scheduler state is not identity, and neither is the command name: a kernel worker's name carries the workqueue it is
+serving (`kworker/1:1H-kblockd`), so it changes for the same task. Each pid is read in one pass that records the start
+time first and checks it again whenever a reference is missing and at the end:
+
+- the stat file answering ENOENT or ESRCH means the process exited: what the pass saw is kept (a dead process's paths
+  can only protect more) and the scan moves on;
+- a different start time means the pid was reused: the pass is discarded and the pid is read again from the start, so
+  the new process is read rather than assumed gone;
+- a missing link on a live task that is neither a kernel thread nor a zombie (an exit in progress) is read again too;
+- after 3 passes on one pid that never settle, the scan raises `IncompleteProcessScanError` and fails closed as before.
+
+Permission errors and an unreadable or malformed stat file still fail closed at once; they are not races.
+`ProcProcesses` moved to its own module, `adapters/proc_processes.py`.
+
+Alternatives: retry the whole run (the guard unit would still report failure, and a busy node may never produce a
+stable full pass); drop the identity check (a reused pid would mix two processes' references and could hide the new
+one's); compare the command name as well (rejected for the kernel worker renaming above); retry without a bound
+(a pid that keeps changing would stall the timer).
+
+Consequences: tmpfs collection and the guard no longer fail on ordinary kernel thread activity and process exits. The
+scan still observes each process at a point in time, and an unreadable `/proc` still fails closed. Verification:
+`tools/node-retention/tests/test_proc_process_scan.py` (a kernel thread changing state during one pass, an exit during
+the scan, a pid gone before it is read, a zombie reaped during the scan, an exit in progress settling on the second
+pass, pid reuse reading the new process and dropping the old one's paths, a pid that never settles failing closed after
+the bound, a live user task without links failing closed, stat parsing including a non-ASCII command name); on the
+node, the shm-gc and guard unit results after the deploy.
+
 ## Guard back-off (0.13.0)
 
 Context: with the root floor violated and nothing to free on that filesystem, the 10-minute guard repeated a full

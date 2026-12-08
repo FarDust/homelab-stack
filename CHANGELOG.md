@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: `tools/node-retention` 0.14.3 identifies a process by its start time only, so a kernel thread changing scheduler state during the `/proc` scan no longer fails tmpfs collection and the guard; a process that exits during the scan is tolerated, and a reused pid or an exit in progress is read again up to 3 times before the scan fails closed. See `docs/adr/node_disk_retention_adr.md`, "Process scan races".
 - Fix: `tools/node-retention` 0.14.2 raises `MountScanError` for a container listing that fails, times out or cannot start (0.14.1 let the raw subprocess errors through), inspects with `--type container`, and states exactly which failures fail the mount scan closed. See `docs/adr/node_disk_retention_adr.md`, "Container mount scan races".
 - Fix: `tools/node-retention` 0.14.1 tolerates a container removed during the mount scan (only "no such object/container" for an id it asked about) instead of failing the whole run, re-inspects the rest and re-lists until stable; every other daemon error still fails closed. See `docs/adr/node_disk_retention_adr.md`, "Container mount scan races".
 - Fix: `tools/node-retention` 0.14.0 stops its own source custody reads (work-tree hashing, git reading `.git` directories and files and `.gitignore`) from counting as a use of a tmpfs tree, which kept idle job trees and stray directories "used 0.0 h ago" indefinitely; runs also print grouped skip reasons. See `docs/adr/node_disk_retention_adr.md`, "Idle time ignores the collector's own reads".
