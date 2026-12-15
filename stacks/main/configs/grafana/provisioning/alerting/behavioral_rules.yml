@@ -1860,3 +1860,124 @@ groups:
           severity: critical
           tier: core
           service: drive-health
+  - orgId: 1
+    name: Pterodactyl backups
+    folder: Behavioral
+    interval: 5m
+    rules:
+      - uid: pterodactyl_backup_stale
+        title: Minecraft backup older than 30 hours
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (time() - max(pterodactyl_backup_newest_completed_timestamp_seconds)) > 108000
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "The newest Minecraft GCS backup is older than 30 hours"
+          description: "The 04:30 America/Santiago schedule did not produce a backup in GCS. Check the Panel schedule, the Wings upload and the backup driver (docs/adr/pterodactyl_gcs_backup_proposal_adr.md)."
+        labels:
+          severity: critical
+          tier: core
+          service: pterodactyl-backups
+      - uid: pterodactyl_backup_retention_failed
+        title: Minecraft backup retention failing or not running
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (time() - max(pterodactyl_backup_retention_last_run_timestamp_seconds) > 93600) or (min(pterodactyl_backup_retention_last_run_success) == 0)
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "Pterodactyl backup retention has failed or has not run for 26 hours"
+          description: "Run journalctl -u pterodactyl-backup-retention.service on the Swarm manager. Retention deletes nothing unless the newest GCS backup is verified."
+        labels:
+          severity: critical
+          tier: core
+          service: pterodactyl-backups

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Pterodactyl backup retention at 04:00 America/Santiago
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 America/Santiago
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
