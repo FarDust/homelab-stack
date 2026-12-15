@@ -410,6 +410,33 @@ variables:
   required: true
   description: Decision Inbox image (tag and digest), built and pushed by the application's release script.
   example: your_decision_inbox_image_reference
+- name: DECISION_INBOX_NTFY_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_ntfy_token_v<N> (write-only ntfy publish token).
+  example: '1'
+- name: DECISION_INBOX_PUSH_RECIPIENTS
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '[]'
+  description: JSON list of OIDC subjects that receive instant push; empty keeps push off.
+  example: '["subject-id"]'
+- name: DECISION_INBOX_PUSH_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_push_topic_key_v<N> (HMAC key of the push topics).
+  example: '1'
 - name: DOMAIN_NAME
   kind: literal
   owner: main/traefik
@@ -1646,6 +1673,7 @@ variables:
   - apps/japan-trip-assistant
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
+  - apps/ntfy
   - apps/supabase
   - apps/web
   - compute/execution
@@ -2410,6 +2438,24 @@ variables:
   default: '45 5 * * 0'
   description: Cron schedule (UTC) of the weekly restic check, restore check and retention
   example: '45 5 * * 0'
+- name: NTFY_CONFIG_SECRET_VERSION
+  kind: literal
+  owner: apps/ntfy
+  used_by:
+  - apps/ntfy
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret ntfy_server_config_v<N> (ntfy config with users, tokens and ACL).
+  example: '1'
+- name: NTFY_IMAGE
+  kind: literal
+  owner: apps/ntfy
+  used_by:
+  - apps/ntfy
+  required: false
+  default: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+  description: ntfy image (tag and digest); the stack pins the reviewed upstream image by default.
+  example: binwiederhier/ntfy:v2.38.4
 - name: NTOPNG_INTERFACE_DOCKER
   kind: literal
   owner: external
