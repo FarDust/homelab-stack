@@ -11,8 +11,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="PTERO_RETENTION_")
 
     panel_url: str
-    server_id: str = "a807fa13"
-    server_uuid: str = "a807fa13-7cf3-4127-8ee1-7b4ae59179eb"
+    server_id: str
+    server_uuid: str
     bucket: str
     archive_prefix: str = "pterodactyl-archive"
     trust_agent_url: str
