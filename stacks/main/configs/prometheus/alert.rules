@@ -200,6 +200,25 @@ groups:
       summary: "Swarm service {{ $labels.service_name }} is under its desired replica count"
       description: "The manager confirms {{ $value }} running slots on Ready nodes for {{ $labels.service_name }}, below its desired count for more than 5 minutes. Inspect the service tasks and node state."
 
+  # Escalation of SwarmReplicatedServiceUnderDesired: a service with zero running tasks for
+  # 30 minutes has exhausted its restart policy or cannot be scheduled. See
+  # docs/adr/blackbox_exporter_placement_adr.md.
+  - alert: SwarmServiceNoRunningReplicas
+    expr: |
+      (
+        swarm_replica_tasks_running{job="node-exporter"} == 0
+        and on (job, instance, service_id, service_name)
+        (swarm_replica_tasks_desired{job="node-exporter"} > 0)
+      ) and on (job, instance) swarm_replica:snapshot_fresh
+        and on () (count(swarm_replica:snapshot_fresh) == 1)
+    for: 30m
+    labels:
+      severity: critical
+      tier: core
+    annotations:
+      summary: "Swarm service {{ $labels.service_name }} has had no running task for 30 minutes"
+      description: "Desired replicas are above zero and none run. Runbook: docker service ps --no-trunc {{ $labels.service_name }}; read the task errors (image pull, placement, restart policy exhausted) and fix the stack file through the canonical deploy path."
+
   - alert: SwarmReplicaCountIncomplete
     expr: |
       (
