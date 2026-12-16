@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: the Gatus `Postgres TCP` check always passed (`[STATUS] == 0` is also what a failed connect returns, and it timed out at 10 s against the SNI-routed ingress name). All Gatus checks now require `[CONNECTED] == true`, a response-time bound and a 5 s timeout, and `Postgres TCP` connects to the Swarm service; `tests/test_gatus_config.py` guards it. See `docs/adr/gatus_checks_must_fail_adr.md`.
 - `tools/node-retention` 0.15.0 reclaims `build` and `.dart_tool` of idle Flutter projects in CI job dirs without Git, keeping APK/AAB, with a manifest and the plan in the journal. See `docs/adr/node_disk_retention_adr.md`, "Build output in non-git job dirs".
 - Fix (safety): `tools/node-retention` 0.14.4 reads the live threads of a process whose main thread exited (the leader reads `Z` and holds nothing itself), so a tree held only by a surviving thread is no longer treated as unused; an unreadable `/proc/<pid>/task` fails closed. See `docs/adr/node_disk_retention_adr.md`, "Zombie thread-group leaders".
 - Fix: `tools/node-retention` 0.14.3 identifies a process by its start time only, so a kernel thread changing scheduler state during the `/proc` scan no longer fails tmpfs collection and the guard; a process that exits during the scan is tolerated, and a reused pid or an exit in progress is read again up to 3 times before the scan fails closed. See `docs/adr/node_disk_retention_adr.md`, "Process scan races".

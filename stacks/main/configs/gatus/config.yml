@@ -1,3 +1,4 @@
+# Every check must be able to fail; as decided in docs/adr/gatus_checks_must_fail_adr.md
 metrics: true
 storage:
   type: postgres
@@ -6,17 +7,31 @@ endpoints:
   - name: Grafana HTTP
     url: "https://grafana.${DOMAIN_NAME}/api/health"
     interval: "60s"
+    client:
+      timeout: 5s
     conditions:
+      - "[CONNECTED] == true"
       - "[STATUS] == 200"
+      - "[RESPONSE_TIME] < 3000"
 
   - name: Portainer HTTP
     url: "https://portainer.${DOMAIN_NAME}/api/status"
     interval: "60s"
+    client:
+      timeout: 5s
     conditions:
+      - "[CONNECTED] == true"
       - "[STATUS] == 200"
+      - "[RESPONSE_TIME] < 3000"
 
+  # Connects to the Swarm service on the shared network. The ingress name is an SNI-routed TCP route,
+  # so a plain connect to it never completes and the old check only ever timed out.
+  # INTERNAL_PORT must stay the in-network port, not an ingress port.
   - name: Postgres TCP
-    url: "tcp://postgres.${LOCAL_DOMAIN}:${INTERNAL_PORT}"
+    url: "tcp://main-storage_postgres:${INTERNAL_PORT}"
     interval: "60s"
+    client:
+      timeout: 5s
     conditions:
-      - "[STATUS] == 0"
+      - "[CONNECTED] == true"
+      - "[RESPONSE_TIME] < 1000"
