@@ -33,4 +33,4 @@ does fail on a connect error but had no connection or response-time bound.
 ## Verification
 
 - Throwaway Gatus against a closed port: the old condition passes, the new one fails; real endpoints pass.
-- Live: the Postgres check reports a real connect time, and a blocked-port test fails then recovers.
+- Live, recorded after the rollout in the private deployment records: the Postgres check reports a real connect time, and a blocked-port test fails then recovers.

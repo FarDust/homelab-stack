@@ -26,6 +26,7 @@ endpoints:
 
   # Connects to the Swarm service on the shared network. The ingress name is an SNI-routed TCP route,
   # so a plain connect to it never completes and the old check only ever timed out.
+  # INTERNAL_PORT must stay the in-network port, not an ingress port.
   - name: Postgres TCP
     url: "tcp://main-storage_postgres:${INTERNAL_PORT}"
     interval: "60s"
