@@ -71,6 +71,7 @@ def test_japan_trip_backend_refills_its_slot_after_a_clean_exit() -> None:
 def test_interactive_app_daemons_refill_slots_after_clean_exit() -> None:
     for stack, name, image in (
         ("stacks/apps/decision-inbox.yml", "api", "${DECISION_INBOX_IMAGE?err}"),
+        ("stacks/apps/image-review.yml", "api", "${IMAGE_REVIEW_IMAGE?err}"),
         ("stacks/apps/japan-trip-assistant.yml", "assistant", "${JT_ASSISTANT_IMAGE?err}"),
         ("stacks/apps/japan-trip-mcp.yml", "mcp", "${JT_MCP_IMAGE?err}"),
     ):
