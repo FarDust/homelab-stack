@@ -13,6 +13,7 @@ class Condition(StrEnum):
     VIRTUAL = "free_virtual"
     RAM = "free_ram"
     NONPAGED = "nonpaged_pool"
+    CODEX_FANOUT = "codex_fanout"
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,16 @@ class ProcessUsage:
 
 
 @dataclass(frozen=True)
+class ProcessTreeUsage:
+    """What the descendants of one named root process (every `codex.exe`) hold, from one process-table pass."""
+
+    roots: int
+    descendants: int
+    node_private_bytes: int
+    unreadable: int = 0
+
+
+@dataclass(frozen=True)
 class Thresholds:
     min_free_virtual: int
     min_free_ram: int
@@ -48,15 +59,26 @@ class Thresholds:
     nonpaged_reminder: timedelta = timedelta(hours=6)
     # Pool growth since its last alert that counts as a state change worth a new alert.
     nonpaged_growth: int = GIB
+    # Process fan-out of the Codex desktop app-server (docs/adr/memory_guard_adr.md, addendum 2026-12-16, 0.7.0):
+    # one stdio MCP set per loaded thread. Either limit breached is the condition.
+    max_codex_descendants: int = 150
+    max_codex_node_bytes: int = 8 * GIB
 
     def nonpaged_limit(self, sample: MemorySample) -> int:
         return int(self.max_nonpaged_fraction * sample.physical_total)
 
-    def breached(self, sample: MemorySample) -> dict[Condition, bool]:
+    def codex_breached(self, usage: ProcessTreeUsage | None) -> bool:
+        """No reading (probe off, or no codex.exe running) is not a breach."""
+        if usage is None:
+            return False
+        return usage.descendants > self.max_codex_descendants or usage.node_private_bytes > self.max_codex_node_bytes
+
+    def breached(self, sample: MemorySample, codex: ProcessTreeUsage | None = None) -> dict[Condition, bool]:
         return {
             Condition.VIRTUAL: sample.free_virtual < self.min_free_virtual,
             Condition.RAM: sample.free_ram < self.min_free_ram,
             Condition.NONPAGED: sample.nonpaged_pool > self.nonpaged_limit(sample),
+            Condition.CODEX_FANOUT: self.codex_breached(codex),
         }
 
 

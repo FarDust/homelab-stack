@@ -9,6 +9,7 @@ from memory_guard.adapters.command_alert import CommandAlertSink
 from memory_guard.adapters.gpu_pdh import PdhGpuMemoryProbe
 from memory_guard.adapters.ollama import OllamaPsProbe
 from memory_guard.adapters.pool_diagnostics import WindowsPoolDiagnostics
+from memory_guard.adapters.process_tree import PsutilProcessTreeProbe
 from memory_guard.adapters.reclaim_log import JsonlReclaimLog
 from memory_guard.adapters.state_file import JsonStateStore
 from memory_guard.adapters.volume_probe import PsutilVolumeProbe
@@ -39,6 +40,8 @@ def build_check(settings: Settings) -> CheckMemory:
         settings.max_nonpaged_pct / 100,
         timedelta(hours=settings.nonpaged_reminder_h),
         int(settings.nonpaged_growth_gb * GIB),
+        settings.codex_max_descendants,
+        int(settings.codex_max_node_gb * GIB),
     )
     probe = WindowsMemoryProbe()
     clock = SystemClock()
@@ -75,6 +78,7 @@ def build_check(settings: Settings) -> CheckMemory:
             int(settings.gpu_other_gb * GIB),
         ),
         WindowsPoolDiagnostics(),
+        PsutilProcessTreeProbe(settings.codex_process_name) if settings.codex_fanout_enabled else None,
     )
 
 

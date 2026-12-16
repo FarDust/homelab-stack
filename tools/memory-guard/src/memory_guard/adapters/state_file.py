@@ -10,6 +10,8 @@ from pathlib import Path
 from memory_guard.domain.errors import StateError
 from memory_guard.domain.models import Condition, ConditionState, GuardState
 
+OPTIONAL_ROWS = frozenset({Condition.NONPAGED, Condition.CODEX_FANOUT})
+
 
 class JsonStateStore:
     def __init__(self, path: Path) -> None:
@@ -22,8 +24,8 @@ class JsonStateStore:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             state = GuardState()
             for cond in Condition:
-                if cond is Condition.NONPAGED and cond.value not in raw:
-                    continue  # a 0.4.0 state file has no pool row; every other missing row is a malformed file
+                if cond in OPTIONAL_ROWS and cond.value not in raw:
+                    continue  # older state files lack the pool (0.4.0) and fan-out (0.6.0) rows; any other gap is malformed
                 row = raw[cond.value]
                 last = row["last_alert"]
                 reference = row.get("reference")  # optional by contract: only the pool condition records it

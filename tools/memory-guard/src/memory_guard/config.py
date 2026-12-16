@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     ollama_timeout_s: float = Field(default=5.0, gt=0)
     # Host GPU dedicated memory at or above this, with no Ollama model resident, is reported as another GPU consumer.
     gpu_other_gb: float = Field(default=4.0, gt=0)
+    # Codex desktop app-server fan-out (docs/adr/memory_guard_adr.md, addendum 2026-12-16, 0.7.0): alert when the
+    # descendants of `codex.exe` exceed the count or their node private bytes exceed the size. Kill switch: false.
+    codex_fanout_enabled: bool = True
+    codex_process_name: str = Field(default="codex.exe", min_length=1)
+    codex_max_descendants: int = Field(default=150, ge=1)
+    codex_max_node_gb: float = Field(default=8.0, gt=0)
     wsl_distro: str = Field(default="Ubuntu", min_length=1)
     # Commit-headroom textfile for node-exporter in the guest (docs/adr/memory_guard_adr.md, addendum 0.4.0).
     # Feature flag, off by default: `publish-headroom` exits 0 without touching WSL while false.
