@@ -1012,6 +1012,14 @@ variables:
   required: true
   description: Image Review service image (tag and digest), built and pushed by the application's release script.
   example: your_image_review_image_reference
+- name: IMAGE_REVIEW_WEB_IMAGE
+  kind: literal
+  owner: apps/image-review-web
+  used_by:
+  - apps/image-review-web
+  required: true
+  description: Image Review web image (tag and digest), built and pushed by the application's web release script.
+  example: your_image_review_web_image_reference
 - name: INFLUXDB_PASSWORD
   kind: literal
   owner: main/storage
@@ -1693,6 +1701,7 @@ variables:
   - apps/decision-inbox
   - apps/finance-compass
   - apps/image-review
+  - apps/image-review-web
   - apps/japan-trip-assistant
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
