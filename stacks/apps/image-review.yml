@@ -1,0 +1,88 @@
+version: '3.9'
+# Image Review service (FarDust/minecraft-render-review service/, docs/adr/image_delivery_adr.md).
+# Copied to the compose repo as stacks/apps/image-review.yml (stack apps-image-review).
+# Tailnet only: private host review.${LOCAL_DOMAIN}; every endpoint validates Keycloak JWTs itself (audience image-review).
+#
+# Environment (.env): IMAGE_REVIEW_IMAGE (image with digest), LOCAL_DOMAIN.
+# Swarm secrets: image_review_db_dsn_v<N> (secrets/image-review/postgres_dsn, cluster-utils db write-dsn),
+#                image_review_notifier_secret_v<N> (client secret file of the image-review-notifier service account,
+#                written by cluster-utils keycloak upsert-oidc-client under secrets/image-review-notifier/).
+services:
+  api:
+    image: ${IMAGE_REVIEW_IMAGE?err}
+    networks: [traefik, traefik-public]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 67108864
+    secrets:
+      - source: image_review_db_dsn
+        target: image_review_db_dsn
+        uid: '10001'
+        mode: 0400
+      - source: image_review_notifier_secret
+        target: image_review_notifier_secret
+        uid: '10001'
+        mode: 0400
+    environment:
+      IMAGE_REVIEW_DATABASE_DSN_FILE: /run/secrets/image_review_db_dsn
+      IMAGE_REVIEW_ISSUERS: >-
+        [{"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "audience": "image-review"},
+        {"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services", "audience": "image-review"}]
+      IMAGE_REVIEW_BLOB_STORE: postgres
+      IMAGE_REVIEW_DECISION_INBOX_URL: https://decision-inbox.${LOCAL_DOMAIN?err}
+      IMAGE_REVIEW_DECISION_INBOX_TOKEN_URL: https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services/protocol/openid-connect/token
+      IMAGE_REVIEW_DECISION_INBOX_CLIENT_ID: image-review-notifier
+      IMAGE_REVIEW_DECISION_INBOX_CLIENT_SECRET_FILE: /run/secrets/image_review_notifier_secret
+      IMAGE_REVIEW_REVIEW_URL: https://review.${LOCAL_DOMAIN?err}
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.load.tier == light
+          - node.labels.node.ephemeral != true
+      resources:
+        reservations:
+          memory: 96M
+        limits:
+          memory: 512M
+          cpus: '0.5'
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 10
+        window: 300s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.swarm.lbswarm=true
+        - traefik.http.services.image-review.loadbalancer.server.port=8000
+        - traefik.http.routers.image-review.rule=Host(`review.${LOCAL_DOMAIN?err}`)
+        - traefik.http.routers.image-review.entrypoints=websecure
+        - traefik.http.routers.image-review.tls=true
+        - traefik.http.routers.image-review.tls.certresolver=le-dns
+        - traefik.http.routers.image-review.service=image-review
+        - traefik.http.routers.image-review.middlewares=image-review-rate@swarm
+        - traefik.http.middlewares.image-review-rate.ratelimit.average=60
+        - traefik.http.middlewares.image-review-rate.ratelimit.burst=120
+networks:
+  traefik:
+    external: true
+  traefik-public:
+    external: true
+secrets:
+  image_review_db_dsn:
+    external: true
+    name: image_review_db_dsn_v${IMAGE_REVIEW_DB_SECRET_VERSION:-1}
+  image_review_notifier_secret:
+    external: true
+    name: image_review_notifier_secret_v${IMAGE_REVIEW_NOTIFIER_SECRET_VERSION:-1}
