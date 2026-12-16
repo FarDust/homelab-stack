@@ -22,11 +22,6 @@ ENDPOINTS = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["endpoints"]
 DIAGNOSTIC = "diagnostic-internal-path"
 PRIMARY = [e for e in ENDPOINTS if e["group"] != DIAGNOSTIC]
 IDS = [f"{e['group']}/{e['name']}" for e in PRIMARY]
-# Router hostnames that are intentionally not probed, with the reason.
-UNPROBED = {
-    "*": "Factorio game entrypoint: a raw game port, not TLS",
-    "sablier.${LOCAL_DOMAIN}": "served on the plain web entrypoint, not behind websecure",
-}
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:
@@ -40,7 +35,7 @@ def test_generated_config_is_current() -> None:
 
 def test_every_router_hostname_has_a_probe_or_a_reason() -> None:
     coverage = json.loads(_run("coverage").stdout)
-    known = set(coverage["probed"]) | set(coverage["excluded"]) | set(UNPROBED)
+    known = set(coverage["probed"]) | set(coverage["excluded"])
     raw: set[str] = set()
     for stack in (ROOT / "stacks").glob("*/*.yml"):
         for rule in re.findall(r"traefik\.(?:http|tcp)\.routers\.[\w-]+\.rule=[^\n]*", stack.read_text(encoding="utf-8")):
@@ -91,3 +86,10 @@ def test_gatus_declares_every_variable_the_probes_use() -> None:
 def test_gatus_stays_off_the_ephemeral_node() -> None:
     constraints = _gatus_service()["deploy"]["placement"]["constraints"]
     assert "node.labels.node.ephemeral != true" in constraints
+
+
+def test_default_http_probes_reject_a_404() -> None:
+    root_404 = set(yaml.safe_load(PROBES.read_text(encoding="utf-8"))["root_404"])
+    for e in PRIMARY:
+        if e["url"].startswith("https://") and "[STATUS] < 500" in e["conditions"] and e["name"] not in root_404:
+            assert "[STATUS] != 404" in e["conditions"], e["name"]

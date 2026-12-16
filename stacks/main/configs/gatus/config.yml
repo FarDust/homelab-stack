@@ -16,6 +16,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: opensearch-dashboards
   group: admin/dashboards
   url: https://opensearch-dashboards.${LOCAL_DOMAIN}/
@@ -27,6 +28,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: decision-inbox
   group: apps/decision-inbox
   url: https://decision-inbox.${LOCAL_DOMAIN}/
@@ -38,6 +40,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: apps-dist
   group: apps/dist
   url: https://${APPS_DIST_HOSTNAME}/
@@ -60,6 +63,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: finance-compass
   group: apps/finance-compass
   url: https://finance-compass.${LOCAL_DOMAIN}/
@@ -93,6 +97,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: supabase-studio
   group: apps/supabase
   url: https://supabase-studio.${LOCAL_DOMAIN}/
@@ -104,6 +109,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: playwright-service
   group: compute/execution
   url: https://playwright.${LOCAL_DOMAIN}/
@@ -126,6 +132,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: lineage-marquez-api
   group: devtools/lineage
@@ -149,6 +156,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: colab
   group: devtools/notebooks
   url: https://colab.${LOCAL_DOMAIN}/
@@ -160,6 +168,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: ontology-neo4j
   group: devtools/ontology
   url: https://neo4j.${LOCAL_DOMAIN}/
@@ -171,6 +180,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: ontology-neo4j-bolt
   group: devtools/ontology
   url: tls://neo4j-bolt.${LOCAL_DOMAIN}:${INTERNAL_PORT}
@@ -192,6 +202,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: pterodactyl-panel
   group: hobby/gaming
   url: https://gaming.${DOMAIN_NAME}/
@@ -203,6 +214,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: pterodactyl-wings
   group: hobby/gaming
   url: https://wings.${LOCAL_DOMAIN}/
@@ -214,6 +226,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: homeassistant
   group: hobby/iot
   url: https://homeassistant.${LOCAL_DOMAIN}/
@@ -225,6 +238,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: olympus-bridge
   group: hobby/olympus
@@ -248,6 +262,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: bazarr
   group: hobby/streaming
@@ -260,7 +275,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
-  enabled: false
+  - '[STATUS] != 404'
 - name: jackett
   group: hobby/streaming
   url: https://jackett.${LOCAL_DOMAIN}/
@@ -272,6 +287,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: jellyfin
   group: hobby/streaming
   url: https://jellyfin.${LOCAL_DOMAIN}/
@@ -283,6 +299,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: jellyseerr
   group: hobby/streaming
   url: https://jellyseerr.${LOCAL_DOMAIN}/
@@ -294,6 +311,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: prowlarr
   group: hobby/streaming
   url: https://prowlarr.${LOCAL_DOMAIN}/
@@ -305,6 +323,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: qbittorrent
   group: hobby/streaming
   url: https://qbittorrent.${LOCAL_DOMAIN}/
@@ -316,7 +335,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
-  enabled: false
+  - '[STATUS] != 404'
 - name: radarr
   group: hobby/streaming
   url: https://radarr.${LOCAL_DOMAIN}/
@@ -328,7 +347,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
-  enabled: false
+  - '[STATUS] != 404'
 - name: sonarr
   group: hobby/streaming
   url: https://sonarr.${LOCAL_DOMAIN}/
@@ -340,7 +359,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
-  enabled: false
+  - '[STATUS] != 404'
 - name: opencode
   group: llms/agents
   url: https://opencode.${LOCAL_DOMAIN}/
@@ -352,6 +371,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: anythingllm
   group: llms/governance
@@ -364,6 +384,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: litellm
   group: llms/governance
   url: https://litellm.${LOCAL_DOMAIN}/
@@ -375,6 +396,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: ollama
   group: llms/governance
   url: https://ollama.${LOCAL_DOMAIN}/
@@ -386,6 +408,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: ollama-low-end
   group: llms/governance
   url: https://ollama-low-end.${LOCAL_DOMAIN}/
@@ -397,6 +420,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: open-webui
   group: llms/governance
   url: https://chat.${LOCAL_DOMAIN}/
@@ -408,6 +432,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: mcp-grafana
   group: llms/mcp
   url: https://mcp-grafana.${LOCAL_DOMAIN}/
@@ -430,6 +455,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: mcp-inspector-proxy
   group: llms/mcp
   url: https://mcp-inspector-proxy.${LOCAL_DOMAIN}/
@@ -452,6 +478,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: mcp-playwright
   group: llms/mcp
   url: https://mcp-playwright.${LOCAL_DOMAIN}/
@@ -463,6 +490,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: langfuse
   group: llms/monitoring
   url: https://langfuse.${LOCAL_DOMAIN}/
@@ -474,6 +502,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: netdata-web
   group: main/bridges
   url: tls://netdata.${LOCAL_DOMAIN}:443
@@ -495,6 +524,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: feature-flags-frontend
   group: main/feature-flags
   url: https://${FLAGS_FRONTEND_HOSTNAME}/flags/api/frontend
@@ -506,6 +536,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: keycloak
   group: main/identity
   url: https://idp.${LOCAL_DOMAIN}/
@@ -517,6 +548,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: vault
   group: main/identity
   url: https://vault.${LOCAL_DOMAIN}/
@@ -528,6 +560,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: oauth2-proxy
   group: main/identity-gateway
   url: https://oauth2.${LOCAL_DOMAIN}/
@@ -539,9 +572,10 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: loki
   group: main/logging
-  url: https://loki.${LOCAL_DOMAIN}/otlp
+  url: https://loki.${LOCAL_DOMAIN}/ready
   interval: 5m
   client:
     timeout: 5s
@@ -550,6 +584,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: otel-collector
   group: main/logging
   url: https://otel-collector.${LOCAL_DOMAIN}/
@@ -582,6 +617,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: crowdsec-api
   group: main/security
   url: https://crowdsec.${LOCAL_DOMAIN}/
@@ -593,6 +629,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: apps-pgpool
   group: main/storage
   url: tls://apps-pgpool.${LOCAL_DOMAIN}:${INTERNAL_PORT}
@@ -624,6 +661,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: clickhouse-native
   group: main/storage
   url: tls://service.clickhouse.${LOCAL_DOMAIN}:${INTERNAL_PORT}
@@ -655,6 +693,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: minio-console
   group: main/storage
   url: https://minio.${LOCAL_DOMAIN}/
@@ -666,6 +705,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: mongodb
   group: main/storage
   url: tls://mongodb.${LOCAL_DOMAIN}:${INTERNAL_PORT}
@@ -687,6 +727,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: postgres
   group: main/storage
   url: tls://postgres.${LOCAL_DOMAIN}:${INTERNAL_PORT}
@@ -708,6 +749,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: qdrant-grpc
   group: main/storage
   url: tls://qdrant.${LOCAL_DOMAIN}:${INTERNAL_PORT}
@@ -740,7 +782,7 @@ endpoints:
   - '[RESPONSE_TIME] < 3000'
 - name: dashboard
   group: main/traefik
-  url: https://dashboard.${LOCAL_DOMAIN}/api
+  url: https://dashboard.${LOCAL_DOMAIN}/dashboard/
   interval: 5m
   client:
     timeout: 5s
@@ -749,6 +791,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: grafana-web
   group: main/traefik
   url: https://grafana.${DOMAIN_NAME}/api/health
@@ -784,6 +827,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: cluster-utils-mcp
   group: main/trust-agent
   url: https://mcp.${LOCAL_DOMAIN}/
@@ -795,6 +839,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: trust-agent-public
   group: main/trust-agent
   url: https://trust-agent.${LOCAL_DOMAIN}/
@@ -806,6 +851,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: gatus
   group: main/uptime
   url: https://gatus.${LOCAL_DOMAIN}/
@@ -817,6 +863,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: metaflow
   group: ml/orchestration
   url: https://metaflow.${LOCAL_DOMAIN}/
@@ -828,6 +875,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: metaflow-ui
   group: ml/orchestration
@@ -840,6 +888,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: mlflow
   group: ml/registry
@@ -852,6 +901,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: n8n
   group: productivity/automations
   url: https://n8n.${LOCAL_DOMAIN}/
@@ -863,6 +913,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: actual-health
   group: productivity/finance
   url: https://actual.${LOCAL_DOMAIN}/
@@ -874,6 +925,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: fireflyiii-health
   group: productivity/finance
   url: https://fireflyiii.${LOCAL_DOMAIN}/
@@ -885,6 +937,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: wealthfolio-health
   group: productivity/finance
   url: https://wealthfolio.${LOCAL_DOMAIN}/
@@ -896,6 +949,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: obsidian
   group: productivity/knowledge
   url: https://obsidian.${LOCAL_DOMAIN}/
@@ -907,6 +961,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: obsidian-livesync
   group: productivity/knowledge
   url: https://obsidian-livesync.${LOCAL_DOMAIN}/
@@ -918,6 +973,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: static-journey
   group: productivity/static-journey
   url: https://${JOURNEY_HOSTNAME}/
@@ -929,6 +985,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: cubejs
   group: retrieval/analytics
   url: https://cubejs.${LOCAL_DOMAIN}/
@@ -940,6 +997,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: ragflow
   group: retrieval/documents
@@ -952,6 +1010,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: ragflow-mcp
   group: retrieval/documents
@@ -964,6 +1023,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: firecrawl-api
   group: retrieval/web
@@ -976,6 +1036,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: dnscrypt-server
   group: security/dns
   url: https://dnscrypt.${DOMAIN_NAME}/
@@ -987,6 +1048,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: pihole
   group: security/dns
@@ -999,6 +1061,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
   enabled: false
 - name: ntopng
   group: security/network
@@ -1011,6 +1074,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: security-redis
   group: security/network
   url: tls://security-redis.${LOCAL_DOMAIN}:${INTERNAL_PORT}
@@ -1032,7 +1096,7 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
-  enabled: false
+  - '[STATUS] != 404'
 - name: Postgres service (internal path)
   url: tcp://main-storage_postgres:${POSTGRES_INTERNAL_PORT}
   interval: 5m

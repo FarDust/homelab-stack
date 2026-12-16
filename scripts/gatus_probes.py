@@ -32,18 +32,19 @@ HEADER = (
 VAR = re.compile(r"\$\{(\w+)[^}]*\}")
 HOST = re.compile(r"Host(?:SNI)?\(([^)]*)\)")
 PATH = re.compile(r"PathPrefix\(`([^`]+)`\)")
+TCP_PORTS = {"host-internal": "${INTERNAL_PORT}", "websecure": "443"}
 app = typer.Typer(add_completion=False, no_args_is_help=True)
 err = Console(stderr=True)
 
 
 def _labels(service: dict) -> dict[str, str]:
-    raw = [*(service.get("labels") or []), *((service.get("deploy") or {}).get("labels") or [])]
-    if isinstance(service.get("labels"), dict):
-        raw = [f"{k}={v}" for k, v in service["labels"].items()] + list((service.get("deploy") or {}).get("labels") or [])
+    """Container labels (Docker provider) and service labels (Swarm provider); Traefik runs both."""
     out: dict[str, str] = {}
-    for item in raw:
-        key, _, value = str(item).partition("=")
-        out[key.strip()] = value.strip().strip('"')
+    for labels in (service.get("labels"), (service.get("deploy") or {}).get("labels")):
+        labels = labels or []
+        items = labels.items() if isinstance(labels, dict) else (str(x).partition("=")[::2] for x in labels)
+        for key, value in items:
+            out[str(key).strip()] = str(value).strip().strip('"')
     return out
 
 
@@ -55,9 +56,8 @@ def _hosts(rule: str) -> list[str]:
 
 
 def discover() -> tuple[list[dict], list[dict]]:
-    """Return (probed routers, excluded routers with a reason), one entry per hostname."""
+    """Return (probed routers, excluded routers with a reason), one entry per kind and hostname."""
     found: dict[tuple[str, str], dict] = {}
-    excluded: list[dict] = []
     for path in sorted((ROOT / "stacks").glob("*/*.yml")):
         stack = f"{path.parent.name}/{path.stem}"
         services = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("services") or {}
@@ -65,38 +65,52 @@ def discover() -> tuple[list[dict], list[dict]]:
             labels = _labels(service)
             if labels.get("traefik.enable", "true").lower() == "false":
                 continue
-            reason = None
+            service_reason = None
             if (service.get("deploy") or {}).get("replicas") == 0:
-                reason = "paused (replicas: 0)"
+                service_reason = "paused (replicas: 0)"
             elif any("sablier" in f"{k}={v}" for k, v in labels.items()):
-                reason = "scale to zero behind Sablier (a probe would wake it)"
+                service_reason = "scale to zero behind Sablier (a probe would wake it)"
             for key, value in labels.items():
                 m = re.fullmatch(r"traefik\.(http|tcp)\.routers\.([\w-]+)\.rule", key)
                 if not m:
                     continue
                 kind, router = m[1], m[2]
-                eps = labels.get(f"traefik.{kind}.routers.{router}.entrypoints", "websecure")
-                if kind == "http" and "websecure" not in eps.split(","):
-                    continue
-                for host in _hosts(value) or ([] if kind == "http" else []):
+                eps_all = labels.get(f"traefik.{kind}.routers.{router}.entrypoints", "websecure").split(",")
+                eps = "websecure" if kind == "http" and "websecure" in eps_all else eps_all[0]
+                hosts = _hosts(value)
+                if not hosts:
+                    raise SystemExit(f"{stack} router {router}: no Host or HostSNI hostname in the rule")
+                for host in hosts:
+                    reason = service_reason
                     if host == "*":
-                        continue
+                        reason = "wildcard SNI route (a raw game port, not TLS)"
+                    elif kind == "http" and eps != "websecure":
+                        reason = f"entrypoint {eps}, not served over TLS on websecure"
+                    elif kind == "tcp" and eps not in TCP_PORTS:
+                        raise SystemExit(f"{stack} router {router}: no probe port known for entrypoint {eps}")
                     entry = {"stack": stack, "service": sname, "router": router, "kind": kind, "host": host,
-                             "entrypoint": eps.split(",")[0], "path": (PATH.findall(value) or ["/"])[0],
+                             "entrypoint": eps, "path": (PATH.findall(value) or ["/"])[0],
                              "bare": "PathPrefix" not in value, "reason": reason}
                     prev = found.get((kind, host))
-                    if prev is None or (entry["bare"] and not prev["bare"]):
+                    rank = lambda x: (x["reason"] is None, x["bare"])  # noqa: E731 - prefer probed, then whole-host routers
+                    if prev is None or rank(entry) > rank(prev):
                         found[(kind, host)] = entry
-    probed = []
-    for entry in found.values():
-        (excluded if entry["reason"] else probed).append(entry)
+    probed = [e for e in found.values() if not e["reason"]]
+    excluded = [e for e in found.values() if e["reason"]]
     return probed, excluded
 
 
 def build(probes: dict) -> dict:
     over = probes.get("routers") or {}
     manual_excl = probes.get("exclude") or {}
-    probed, auto_excluded = discover()
+    probed, _ = discover()
+    routers = {e["router"] for e in probed}
+    for section in ("routers", "disabled", "exclude", "root_404"):
+        unknown = set(probes.get(section) or {}) - routers
+        if unknown:
+            raise SystemExit(f"probes.yml {section}: no such probed router {sorted(unknown)}")
+    if any(not str(reason).strip() for reason in manual_excl.values()):
+        raise SystemExit("probes.yml exclude: every entry needs a reason")
     endpoints = []
     for e in sorted(probed, key=lambda x: (x["stack"], x["router"])):
         if e["router"] in manual_excl:
@@ -104,7 +118,7 @@ def build(probes: dict) -> dict:
         o = over.get(e["router"]) or {}
         base = {"name": e["router"], "group": e["stack"]}
         if e["kind"] == "tcp":
-            port = "443" if e["entrypoint"] == "websecure" else "${INTERNAL_PORT}"
+            port = TCP_PORTS[e["entrypoint"]]
             ep = {**base, "url": f"tls://{e['host']}:{port}", "interval": o.get("interval", "5m"),
                   "client": {"timeout": "5s"},
                   "conditions": ["[CONNECTED] == true", "[CERTIFICATE_EXPIRATION] > 72h", "[RESPONSE_TIME] < 3000"]}
@@ -114,6 +128,9 @@ def build(probes: dict) -> dict:
             else:
                 # Below 500 means the backend answered (an API root may answer 4xx); 5xx is Traefik or the app failing.
                 status_cond = "[STATUS] < 500"
+                if e["router"] not in (probes.get("root_404") or []):
+                    # A 404 here means Traefik has no route or no backend for the host; root_404 lists the apps whose own root is a 404.
+                    o = {**o, "body": [*o.get("body", []), "[STATUS] != 404"]}
             conditions = ["[CONNECTED] == true", status_cond, "[RESPONSE_TIME] < 3000", "[CERTIFICATE_EXPIRATION] > 72h",
                           *o.get("body", [])]
             ep = {**base, "url": f"https://{e['host']}{o.get('path', e['path'])}", "interval": o.get("interval", "5m"),
@@ -142,10 +159,15 @@ def generate() -> None:
 
 @app.command()
 def coverage() -> None:
-    """Print the probed and excluded hostnames as JSON (used by tests/test_gatus_config.py)."""
+    """Print probed and excluded hostnames as JSON, from the endpoints that generate() would write."""
+    probes = yaml.safe_load(PROBES.read_text(encoding="utf-8"))
     probed, excluded = discover()
-    print(json.dumps({"probed": sorted({e["host"] for e in probed}),
-                      "excluded": {e["host"]: e["reason"] for e in excluded}}))
+    manual = probes.get("exclude") or {}
+    final = {e["host"] for e in probed if e["router"] not in manual}
+    reasons = {e["host"]: e["reason"] for e in excluded}
+    reasons.update({e["host"]: manual[e["router"]] for e in probed if e["router"] in manual})
+    build(probes)  # raises on stale overrides
+    print(json.dumps({"probed": sorted(final), "excluded": reasons}))
 
 
 @app.command()

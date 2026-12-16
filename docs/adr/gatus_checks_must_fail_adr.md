@@ -18,12 +18,12 @@ client default) every minute: a connect timeout. Two defects stood behind the ti
 
 The config also held only three checks while Traefik routes about 80 hostnames, and the first fix probed the internal service
 name, which says nothing about what real clients experience. The monitor was also free to land on the ephemeral desktop node
-(it moved to gabriel-pc-wsl during the first rollout).
+(it moved there during the first rollout).
 
 ## Decision
 
 - Every primary probe reaches the service as a client does: the real hostname, through Traefik, with TLS verified.
-  HTTP routers get `https://<host><path>` with `[CONNECTED] == true`, `[STATUS] < 500` (or an explicit status list and body
+  HTTP routers get `https://<host><path>` with `[CONNECTED] == true`, `[STATUS] < 500` with `[STATUS] != 404` (Traefik answers 404 when no route or backend matches; `root_404` in `probes.yml` lists apps whose own root is a 404) (or an explicit status list and body
   assertion where `probes.yml` pins one: Grafana `/api/health`, Portainer `/api/status`), `[RESPONSE_TIME] < 3000` and
   `[CERTIFICATE_EXPIRATION] > 72h`. TCP routers get `tls://<host>:<entrypoint port>` (a TLS handshake with the route's SNI)
   with `[CONNECTED] == true`, `[CERTIFICATE_EXPIRATION] > 72h` and a response-time bound. Every probe has a 5 s timeout.
@@ -50,12 +50,10 @@ name, which says nothing about what real clients experience. The monitor was als
 
 ## Consequences
 
-- The status page now shows real client-path failures. On 2026-12-16 the first calibration run found, among running
-  services: an expired `influx` certificate (expired 2026-07-12), `apps-pgpool` and `apps-pgpool-tx` closing the TLS
-  handshake, `ontology-neo4j-bolt` with no certificate for its SNI, 502/503 from `jellyfin`, `jellyseerr`, `langfuse`, `n8n`
-  and `actual-health`, and timeouts from `supabase-analytics`, `ollama` and `crowdsec-api`. Those probes stay red until the
-  services are fixed; they are not excluded.
-- About 94 probes at a 5 min interval (1 min for Grafana, Portainer and Postgres) is light load for the monitor.
+- The status page now shows real client-path failures that the single check hid: running services whose TLS route or
+  certificate is broken, services answering 502 or 503, and timeouts. Those probes stay red until the services are fixed;
+  they are not excluded. The list of failing probes at rollout is kept in the private deployment records.
+- About 90 probes at a 5 min interval (1 min for Grafana, Portainer and Postgres) is light load for the monitor.
 - Adding a service means adding a router; regenerate with `scripts/gatus_probes.py generate`.
 
 ## Verification
