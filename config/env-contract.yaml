@@ -1012,15 +1012,6 @@ variables:
   required: true
   description: Image Review service image (tag and digest), built and pushed by the application's release script.
   example: your_image_review_image_reference
-- name: IMAGE_REVIEW_NOTIFIER_SECRET_VERSION
-  kind: literal
-  owner: apps/image-review
-  used_by:
-  - apps/image-review
-  required: false
-  default: '1'
-  description: Version suffix of the Swarm secret image_review_notifier_secret_v<N> (Decision Inbox publisher credential of the service).
-  example: '1'
 - name: INFLUXDB_PASSWORD
   kind: literal
   owner: main/storage
