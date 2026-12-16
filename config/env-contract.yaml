@@ -995,6 +995,32 @@ variables:
   required: true
   description: host ip setting for llms/agents.
   example: your_host_ip
+- name: IMAGE_REVIEW_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret image_review_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: IMAGE_REVIEW_IMAGE
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: true
+  description: Image Review service image (tag and digest), built and pushed by the application's release script.
+  example: your_image_review_image_reference
+- name: IMAGE_REVIEW_NOTIFIER_SECRET_VERSION
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret image_review_notifier_secret_v<N> (Decision Inbox publisher credential of the service).
+  example: '1'
 - name: INFLUXDB_PASSWORD
   kind: literal
   owner: main/storage
@@ -1675,6 +1701,7 @@ variables:
   - admin/dashboards
   - apps/decision-inbox
   - apps/finance-compass
+  - apps/image-review
   - apps/japan-trip-assistant
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
