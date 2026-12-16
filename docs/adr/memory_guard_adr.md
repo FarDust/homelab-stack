@@ -412,3 +412,40 @@ query `time() - max by (host) (...) > 600` filters out the healthy series, retur
 turned that into a firing state. The expression is now `(...) > bool 600` with threshold `gt 0`: a fresh sample gives
 0 (normal), an old one gives 1 (firing), and a missing series still returns nothing, which is the intended `NoData`
 alert. Verified live by listing the rule state after the deploy.
+
+## Addendum 2026-12-16: Codex process fan-out condition (0.7.0)
+
+### Context
+
+On 2026-12-16 the Codex desktop app-server (`codex.exe`) held 642 descendant processes and about 22 GB of private
+bytes: it starts one stdio MCP set per loaded thread and subagent (open upstream issues openai/codex#38754 and
+#25015), and idle threads keep theirs for days. Free virtual memory alone fired only after commit was at 96 %, with no
+hint of the owner beyond a top-10 list that splits the load over hundreds of small `node` processes.
+
+### Decision
+
+Add a fourth condition, `codex_fanout`, evaluated on every run from one process-table pass
+(`adapters/process_tree.py`, library: psutil, already a dependency): the descendants of every `codex.exe` (roots are
+not counted) and the sum of private bytes of the `node` descendants. Either `> 150` descendants or `> 8 GiB` of node
+private bytes breaches; the usual two-sample rule and 30-minute repeat apply. The alert states both numbers with their
+limits, the count of unreadable processes, and the remedy (archive idle threads, whose MCP sets are then released).
+Absence of `codex.exe` is no breach. Limits are settings; the feature has a kill switch
+(`MEMORY_GUARD_CODEX_FANOUT_ENABLED=false`). The guard still touches no process.
+
+### Alternatives
+
+- Killing the idle MCP processes: rejected, the guard never kills and Codex would show broken tools.
+- Alerting on commit only: already exists and is late; it names no owner.
+- A Prometheus rule on a new metric: possible later; the existing alert-command path delivers now.
+
+### Consequences
+
+- One extra process-table walk per run (already done for the top-N list).
+- Sharing the heavy servers (google-maps, mcpfabric, terraform) through loopback endpoints removes most of the
+  fan-out at the source; the guard remains the early warning for what stays per thread (chrome-devtools, lsp proxy).
+
+### Verification
+
+- `tests/test_codex_fanout.py`: boundary values of both limits, roots excluded, nested descendants, unreadable node
+  processes counted, absence of Codex, the alert text, the two-sample rule, recovery, an old state file without the new
+  row, and the settings kill switch.

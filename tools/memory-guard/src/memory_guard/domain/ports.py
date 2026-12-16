@@ -11,6 +11,7 @@ from memory_guard.domain.models import (
     LoadedModel,
     MemorySample,
     PoolDiagnostics,
+    ProcessTreeUsage,
     ProcessUsage,
     ReclaimRecord,
 )
@@ -24,6 +25,12 @@ class MemoryProbe(Protocol):
 class ProcessLister(Protocol):
     def top_by_private_bytes(self, limit: int) -> tuple[list[ProcessUsage], int]:
         """Return the top processes and how many could not be read."""
+        ...
+
+
+class ProcessTreeProbe(Protocol):
+    def usage(self) -> ProcessTreeUsage | None:
+        """Descendants of every root process, or None when no root is running. Raise ProbeError when unreadable."""
         ...
 
 

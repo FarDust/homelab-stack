@@ -11,6 +11,7 @@ from memory_guard.domain.models import (
     Condition,
     GuardState,
     MemorySample,
+    ProcessTreeUsage,
     ReclaimRecord,
     Thresholds,
     gib,
@@ -23,6 +24,7 @@ from memory_guard.domain.ports import (
     MemoryProbe,
     PoolDiagnosticsProbe,
     ProcessLister,
+    ProcessTreeProbe,
     Reclaimer,
     StateStore,
 )
@@ -31,6 +33,7 @@ LABEL = {
     Condition.VIRTUAL: "free virtual memory",
     Condition.RAM: "available RAM (free + standby)",
     Condition.NONPAGED: "kernel non-paged pool",
+    Condition.CODEX_FANOUT: "Codex process fan-out",
 }
 
 
@@ -56,10 +59,22 @@ class CheckMemory:
         reclaimer: Reclaimer | None = None,
         attributor: CauseAttributor | None = None,
         diagnostics: PoolDiagnosticsProbe | None = None,
+        codex_tree: ProcessTreeProbe | None = None,
     ) -> None:
         self._probe, self._processes, self._sink, self._store = probe, processes, sink, store
         self._clock, self._t, self._host, self._top_n = clock, thresholds, host, top_n
         self._reclaimer, self._attributor, self._diagnostics = reclaimer, attributor, diagnostics
+        self._codex_tree = codex_tree
+
+    def _codex_note(self, usage: ProcessTreeUsage) -> str:
+        t = self._t
+        unread = f", {usage.unreadable} unreadable" if usage.unreadable else ""
+        return (
+            f"codex.exe fan-out: {usage.descendants} descendants (limit {t.max_codex_descendants}) under "
+            f"{usage.roots} codex.exe, node private bytes {gib(usage.node_private_bytes)} "
+            f"(limit {gib(t.max_codex_node_bytes)}){unread}; each loaded Codex thread holds its own stdio MCP set, "
+            "archive idle threads to release it"
+        )
 
     def _body(self, sample: MemorySample, notes: list[str]) -> str:
         top, skipped = self._processes.top_by_private_bytes(self._top_n)
@@ -126,7 +141,8 @@ class CheckMemory:
         sample = self._probe.sample()
         now = self._clock.now()
         state: GuardState = self._store.load()
-        breached = self._t.breached(sample)
+        codex = self._codex_tree.usage() if self._codex_tree is not None else None
+        breached = self._t.breached(sample, codex)
         due: list = []
         recovered: list = []
         for cond, hit in breached.items():
@@ -143,6 +159,8 @@ class CheckMemory:
         cause = self._attribute(breached, due, eligible)
         record, reclaim_error = self._reclaim(sample, state, cause)
         notes = [cause.line] if cause else []
+        if codex is not None and Condition.CODEX_FANOUT in due:
+            notes.append(self._codex_note(codex))
         if record:
             notes.append(record.summary())
         elif reclaim_error:
