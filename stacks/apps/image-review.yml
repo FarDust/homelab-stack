@@ -60,7 +60,14 @@ services:
         - traefik.http.routers.image-review.tls=true
         - traefik.http.routers.image-review.tls.certresolver=le-dns
         - traefik.http.routers.image-review.service=image-review
-        - traefik.http.routers.image-review.middlewares=image-review-rate@swarm
+        - traefik.http.routers.image-review.middlewares=image-review-cors@swarm,image-review-rate@swarm
+        # CORS for the web client (stacks/apps/image-review-web.yml): exactly one origin; Traefik answers the preflight.
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolalloworiginlist=https://review-app.${LOCAL_DOMAIN?err}
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolallowmethods=GET,POST,PUT,DELETE,OPTIONS
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolallowheaders=authorization,content-type,x-sha256,if-none-match
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolexposeheaders=etag,x-request-id
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolmaxage=600
+        - traefik.http.middlewares.image-review-cors.headers.addvaryheader=true
         - traefik.http.middlewares.image-review-rate.ratelimit.average=60
         - traefik.http.middlewares.image-review-rate.ratelimit.burst=120
 networks:
