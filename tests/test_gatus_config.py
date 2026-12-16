@@ -1,48 +1,93 @@
-"""Every Gatus check must be able to fail.
+"""Every Gatus probe must reach the service as a client does, and must be able to fail.
 
-Decision record: docs/adr/gatus_checks_must_fail_adr.md. For a TCP endpoint `[STATUS] == 0` is also
-what a failed connect returns, so a check built on it always passes.
+Decision record: docs/adr/gatus_checks_must_fail_adr.md. The probes are generated from the Traefik routers by
+scripts/gatus_probes.py; these tests keep the generated file current, require every router hostname to have a probe
+(or a stated reason), and reject conditions that cannot fail.
 """
 
+import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 
-CONFIG = Path(__file__).parents[1] / "stacks/main/configs/gatus/config.yml"
+ROOT = Path(__file__).parents[1]
+CONFIG = ROOT / "stacks/main/configs/gatus/config.yml"
+PROBES = ROOT / "stacks/main/configs/gatus/probes.yml"
+UPTIME = ROOT / "stacks/main/uptime.yml"
+SCRIPT = ROOT / "scripts/gatus_probes.py"
 ENDPOINTS = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["endpoints"]
-IDS = [e["name"] for e in ENDPOINTS]
+DIAGNOSTIC = "diagnostic-internal-path"
+PRIMARY = [e for e in ENDPOINTS if e["group"] != DIAGNOSTIC]
+IDS = [f"{e['group']}/{e['name']}" for e in PRIMARY]
+# Router hostnames that are intentionally not probed, with the reason.
+UNPROBED = {
+    "*": "Factorio game entrypoint: a raw game port, not TLS",
+    "sablier.${LOCAL_DOMAIN}": "served on the plain web entrypoint, not behind websecure",
+}
 
 
-def test_config_declares_endpoints() -> None:
-    assert ENDPOINTS
+def _run(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["uv", "run", "--script", str(SCRIPT), *args], capture_output=True, text=True, check=False)
 
 
-@pytest.mark.parametrize("endpoint", ENDPOINTS, ids=IDS)
-def test_endpoint_requires_a_successful_connection(endpoint: dict) -> None:
-    assert "[CONNECTED] == true" in endpoint["conditions"]
+def test_generated_config_is_current() -> None:
+    result = _run("check")
+    assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("endpoint", ENDPOINTS, ids=IDS)
-def test_endpoint_bounds_response_time(endpoint: dict) -> None:
-    assert any(c.startswith("[RESPONSE_TIME] <") for c in endpoint["conditions"])
+def test_every_router_hostname_has_a_probe_or_a_reason() -> None:
+    coverage = json.loads(_run("coverage").stdout)
+    known = set(coverage["probed"]) | set(coverage["excluded"]) | set(UNPROBED)
+    raw: set[str] = set()
+    for stack in (ROOT / "stacks").glob("*/*.yml"):
+        for rule in re.findall(r"traefik\.(?:http|tcp)\.routers\.[\w-]+\.rule=[^\n]*", stack.read_text(encoding="utf-8")):
+            raw |= {re.sub(r"\$\{(\w+)[^}]*\}", r"${\1}", h) for h in re.findall(r"Host(?:SNI)?\(`([^`]+)`", rule)}
+    assert raw - known == set(), "router hostnames without a probe"
+    assert len(PRIMARY) > 50
 
 
-@pytest.mark.parametrize("endpoint", ENDPOINTS, ids=IDS)
-def test_endpoint_does_not_accept_status_zero(endpoint: dict) -> None:
-    assert not any(c.replace(" ", "") == "[STATUS]==0" for c in endpoint["conditions"])
+@pytest.mark.parametrize("endpoint", PRIMARY, ids=IDS)
+def test_primary_probe_goes_through_traefik_with_tls(endpoint: dict) -> None:
+    assert re.match(r"(https|tls)://", endpoint["url"]), "primary probes use the client path, never tcp:// or an internal name"
+    assert "[CERTIFICATE_EXPIRATION] > 72h" in endpoint["conditions"]
 
 
-@pytest.mark.parametrize("endpoint", ENDPOINTS, ids=IDS)
-def test_endpoint_timeout_is_shorter_than_the_default(endpoint: dict) -> None:
+@pytest.mark.parametrize("endpoint", ENDPOINTS, ids=[f"{e['group']}/{e['name']}" for e in ENDPOINTS])
+def test_probe_can_fail(endpoint: dict) -> None:
+    conditions = endpoint["conditions"]
+    assert "[CONNECTED] == true" in conditions
+    assert any(c.startswith("[RESPONSE_TIME] <") for c in conditions)
+    assert not any(c.replace(" ", "") == "[STATUS]==0" for c in conditions)
     match = re.fullmatch(r"(\d+)(ms|s)", endpoint["client"]["timeout"])
     assert match, "timeout must be an integer in ms or s"
-    seconds = int(match[1]) / (1000 if match[2] == "ms" else 1)
-    assert seconds < 10
+    assert int(match[1]) / (1000 if match[2] == "ms" else 1) < 10
 
 
-@pytest.mark.parametrize("endpoint", [e for e in ENDPOINTS if e["url"].startswith("tcp://")], ids=lambda e: e["name"])
-def test_tcp_endpoint_does_not_target_an_sni_routed_ingress_name(endpoint: dict) -> None:
-    # A plain connect to the Traefik SNI route never completes; use the Swarm service on the shared network.
-    assert "LOCAL_DOMAIN" not in endpoint["url"]
+def test_diagnostic_internal_path_is_secondary() -> None:
+    internal = [e for e in ENDPOINTS if e["url"].startswith("tcp://")]
+    assert internal and all(e["group"] == DIAGNOSTIC for e in internal)
+
+
+def test_postgres_probe_dials_the_traefik_entrypoint_port() -> None:
+    postgres = next(e for e in PRIMARY if e["name"] == "postgres")
+    assert postgres["url"].startswith("tls://postgres.${LOCAL_DOMAIN}:${INTERNAL_PORT}")
+    env = {item.split("=", 1)[0]: item.split("=", 1)[1] for item in _gatus_service()["environment"]}
+    assert env["INTERNAL_PORT"].startswith("${INTERNAL_PORT"), "INTERNAL_PORT is Traefik's TCP entrypoint, not the database port"
+
+
+def _gatus_service() -> dict:
+    return yaml.safe_load(UPTIME.read_text(encoding="utf-8"))["services"]["gatus"]
+
+
+def test_gatus_declares_every_variable_the_probes_use() -> None:
+    used = set(re.findall(r"\$\{(\w+)\}", "".join(e["url"] for e in ENDPOINTS)))
+    declared = {item.split("=", 1)[0] for item in _gatus_service()["environment"]}
+    assert used - declared == set()
+
+
+def test_gatus_stays_off_the_ephemeral_node() -> None:
+    constraints = _gatus_service()["deploy"]["placement"]["constraints"]
+    assert "node.labels.node.ephemeral != true" in constraints

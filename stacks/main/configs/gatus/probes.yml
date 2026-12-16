@@ -1,0 +1,45 @@
+# Overrides for scripts/gatus_probes.py; the probes themselves come from the Traefik routers.
+# routers: per router name (status list, path, extra conditions, interval). exclude: router name -> reason.
+routers:
+  grafana-web:
+    path: /api/health
+    interval: 1m
+    status: [200]
+    body: ["[BODY].database == ok"]
+  portainer:
+    path: /api/status
+    interval: 1m
+    status: [200]
+    body: ["[BODY] == pat(*Version*)"]
+  postgres:
+    interval: 1m
+exclude: {}
+# Probes kept in the config but switched off because the service is not running in the live Swarm (checked 2026-12-16
+# against `docker service ls`; the source still declares the router). Re-enable by deleting the entry.
+disabled:
+  sandbox-executor: not deployed
+  homeassistant: not deployed
+  boinc: not deployed
+  opencode: not deployed
+  metaflow: not deployed
+  metaflow-ui: not deployed
+  cubejs: not deployed
+  dnscrypt-server: not deployed
+  pihole: not deployed
+  bazarr: scaled to 0
+  qbittorrent: scaled to 0
+  radarr: scaled to 0
+  sonarr: scaled to 0
+  ragflow: scaled to 0
+  ragflow-mcp: scaled to 0
+  comfy-gpu: scaled to 0
+# Secondary checks that use the internal service path; labelled as diagnostics, never the primary signal.
+diagnostics:
+  - name: Postgres service (internal path)
+    url: "tcp://main-storage_postgres:${POSTGRES_INTERNAL_PORT}"
+    interval: 5m
+    client:
+      timeout: 5s
+    conditions:
+      - "[CONNECTED] == true"
+      - "[RESPONSE_TIME] < 1000"

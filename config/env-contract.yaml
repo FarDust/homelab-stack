@@ -40,6 +40,7 @@ variables:
   owner: apps/dist
   used_by:
   - apps/dist
+  - main/uptime
   required: true
   description: Read hostname of the internal app-distribution origin (signed F-Droid-style repository).
   example: apps.${LOCAL_DOMAIN}
@@ -56,6 +57,7 @@ variables:
   owner: apps/dist
   used_by:
   - apps/dist
+  - main/uptime
   required: true
   description: Write (WebDAV PUT, no delete, APKs create-only) hostname of the internal app-distribution origin.
   example: apps-publish.${LOCAL_DOMAIN}
@@ -644,6 +646,7 @@ variables:
   owner: main/feature-flags
   used_by:
   - main/feature-flags
+  - main/uptime
   required: true
   description: Host of the application that evaluates flags same-origin under /flags/api/frontend.
   example: app.example.com
@@ -1034,6 +1037,7 @@ variables:
   - llms/monitoring
   - main/logging
   - main/traefik
+  - main/uptime
   required: false
   default: '5578'
   description: Internal TCP entrypoint port (host-internal, e.g. for Postgres TLS proxy)
@@ -1092,6 +1096,7 @@ variables:
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
   - apps/japan-trip-realtime
+  - main/uptime
   - productivity/static-journey
   required: true
   description: journey hostname setting for productivity/static-journey.
