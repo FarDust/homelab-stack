@@ -4,9 +4,7 @@ version: '3.9'
 # Tailnet only: private host review.${LOCAL_DOMAIN}; every endpoint validates Keycloak JWTs itself (audience image-review).
 #
 # Environment (.env): IMAGE_REVIEW_IMAGE (image with digest), LOCAL_DOMAIN.
-# Swarm secrets: image_review_db_dsn_v<N> (secrets/image-review/postgres_dsn, cluster-utils db write-dsn),
-#                image_review_notifier_secret_v<N> (client secret file of the image-review-notifier service account,
-#                written by cluster-utils keycloak upsert-oidc-client under secrets/image-review-notifier/).
+# Swarm secret: image_review_db_dsn_v<N> (secrets/image-review/postgres_dsn, cluster-utils db write-dsn).
 services:
   api:
     image: ${IMAGE_REVIEW_IMAGE?err}
@@ -24,21 +22,12 @@ services:
         target: image_review_db_dsn
         uid: '10001'
         mode: 0400
-      - source: image_review_notifier_secret
-        target: image_review_notifier_secret
-        uid: '10001'
-        mode: 0400
     environment:
       IMAGE_REVIEW_DATABASE_DSN_FILE: /run/secrets/image_review_db_dsn
       IMAGE_REVIEW_ISSUERS: >-
         [{"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "audience": "image-review"},
         {"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services", "audience": "image-review"}]
       IMAGE_REVIEW_BLOB_STORE: postgres
-      IMAGE_REVIEW_DECISION_INBOX_URL: https://decision-inbox.${LOCAL_DOMAIN?err}
-      IMAGE_REVIEW_DECISION_INBOX_TOKEN_URL: https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services/protocol/openid-connect/token
-      IMAGE_REVIEW_DECISION_INBOX_CLIENT_ID: image-review-notifier
-      IMAGE_REVIEW_DECISION_INBOX_CLIENT_SECRET_FILE: /run/secrets/image_review_notifier_secret
-      IMAGE_REVIEW_REVIEW_URL: https://review.${LOCAL_DOMAIN?err}
     deploy:
       replicas: 1
       placement:
@@ -83,6 +72,3 @@ secrets:
   image_review_db_dsn:
     external: true
     name: image_review_db_dsn_v${IMAGE_REVIEW_DB_SECRET_VERSION:-1}
-  image_review_notifier_secret:
-    external: true
-    name: image_review_notifier_secret_v${IMAGE_REVIEW_NOTIFIER_SECRET_VERSION:-1}
