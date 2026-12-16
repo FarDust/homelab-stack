@@ -134,3 +134,29 @@ tests:
       - eval_time: 6m
         alertname: SwarmReplicatedServiceUnderDesired
         exp_alerts: []
+  - name: zero running tasks for 30 minutes escalates to critical
+    interval: 1m
+    input_series:
+      - series: 'swarm_replica_snapshot_timestamp_seconds{job="node-exporter",instance="manager:9100"}'
+        values: '0+60x40'
+      - series: 'swarm_replica_tasks_desired{job="node-exporter",instance="manager:9100",service_id="a",service_name="prober"}'
+        values: '1+0x40'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="manager:9100",service_id="a",service_name="prober"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: SwarmServiceNoRunningReplicas
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: SwarmServiceNoRunningReplicas
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              tier: core
+              job: node-exporter
+              instance: manager:9100
+              service_id: a
+              service_name: prober
+            exp_annotations:
+              summary: Swarm service prober has had no running task for 30 minutes
+              description: "Desired replicas are above zero and none run. Runbook: docker service ps --no-trunc prober; read the task errors (image pull, placement, restart policy exhausted) and fix the stack file through the canonical deploy path."

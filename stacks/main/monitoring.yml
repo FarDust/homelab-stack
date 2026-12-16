@@ -142,11 +142,15 @@ services:
     deploy:
       mode: replicated
       replicas: 1
+      # Keep the prober off ephemeral nodes: they restart with an empty image
+      # cache and no network, so the pull fails and the exporter never starts.
+      placement:
+        constraints:
+          - node.labels.node.ephemeral != true
+      # No max_attempts: giving up after 3 tries left the exporter down for hours.
       restart_policy:
         condition: any
-        delay: 5s
-        max_attempts: 3
-        window: 60s
+        delay: 30s
       labels:
         - "traefik.enable=false"
         - "traefik.swarm.network=traefik"
