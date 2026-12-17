@@ -5,7 +5,7 @@ version: '3.9'
 # (comfy.${LOCAL_DOMAIN}), the flag service (flags.${LOCAL_DOMAIN}) and Keycloak directly; the CSP of the image allows only those
 # origins, and their routers allow only this origin (CORS middlewares in stacks/vision/generation.yml and stacks/main/feature-flags.yml).
 #
-# Environment (.env): INPAINTER_WEB_IMAGE (image with digest), LOCAL_DOMAIN.
+# Environment (.env): INPAINTER_WEB_IMAGE (image with digest), INPAINTER_COMFY_USER (ComfyUI user profile id), LOCAL_DOMAIN.
 # Swarm secret: inpainter_web_flags_token_v1 from secrets/inpainter-launcher/flags_frontend_token (Unleash frontend token,
 #   browser-grade and low privilege; written by deploy/inpainter_flag.py). The entrypoint puts it in /config.json.
 # Runtime config: the container writes /config.json from the IL_* variables at start, so one image runs anywhere.
@@ -28,6 +28,7 @@ services:
       IL_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore
       IL_CLIENT_ID: inpainter-launcher-web
       IL_COMFY_BASE: https://comfy.${LOCAL_DOMAIN?err}
+      IL_COMFY_USER: ${INPAINTER_COMFY_USER?err}
       IL_REVIEW_BASE: https://review.${LOCAL_DOMAIN?err}/api/v1
       IL_FLAGS_BASE: https://flags.${LOCAL_DOMAIN?err}
       IL_FLAGS_TOKEN_FILE: /run/secrets/inpainter_web_flags_token

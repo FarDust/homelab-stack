@@ -1054,6 +1054,14 @@ variables:
   default: '300'
   description: Interval (seconds) for inotify reconciliation loop
   example: '60'
+- name: INPAINTER_COMFY_USER
+  kind: literal
+  owner: apps/inpainter-web
+  used_by:
+  - apps/inpainter-web
+  required: true
+  description: ComfyUI user profile id the Inpainter web client sends as the comfy user (private identifier, set in the manager environment only).
+  example: your_comfy_user_id
 - name: INPAINTER_WEB_IMAGE
   kind: literal
   owner: apps/inpainter-web
