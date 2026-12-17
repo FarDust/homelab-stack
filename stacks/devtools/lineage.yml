@@ -58,6 +58,57 @@ services:
         - "traefik.http.routers.lineage-marquez-api.tls=true"
         - "traefik.http.routers.lineage-marquez-api.tls.certresolver=le-dns"
         - "traefik.http.services.lineage-marquez-api.loadbalancer.server.port=5000"
+        # Authenticated lineage writes: POST /api/v1/lineage on marquez-lineage.<domain> needs a cluster-services JWT
+        # (audience marquez-lineage-gate) validated by the lineage-gate forwardAuth. The anonymous marquez-api route stays for
+        # the other emitters until each one is migrated (alc docs/adr/lineage_auth_adr.md).
+        - "traefik.http.routers.lineage-marquez-write.rule=Host(`marquez-lineage.${LOCAL_DOMAIN?err}`) && Method(`POST`) && Path(`/api/v1/lineage`)"
+        - "traefik.http.routers.lineage-marquez-write.entrypoints=websecure"
+        - "traefik.http.routers.lineage-marquez-write.tls=true"
+        - "traefik.http.routers.lineage-marquez-write.tls.certresolver=le-dns"
+        - "traefik.http.routers.lineage-marquez-write.middlewares=lineage-gate@swarm"
+        - "traefik.http.routers.lineage-marquez-write.service=lineage-marquez-api"
+        - "traefik.swarm.network=traefik"
+        - "com.centurylinklabs.watchtower.enable=false"
+
+  lineage-gate:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.9.0
+    command:
+      - --config=/etc/oauth2-proxy/oauth2-proxy.cfg
+      - --client-secret-file=/run/secrets/lineage_gate_client_secret
+    networks:
+      - traefik
+    configs:
+      - source: lineage_gate_cfg
+        target: /etc/oauth2-proxy/oauth2-proxy.cfg
+    secrets:
+      - lineage_gate_client_secret
+    extra_hosts:
+      - "idp.${LOCAL_DOMAIN?err}:${TRAEFIK_VIP?err}"
+    environment:
+      - OAUTH2_PROXY_OIDC_ISSUER_URL=https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services
+      - OAUTH2_PROXY_CLIENT_ID=marquez-lineage-gate
+      # Required by oauth2-proxy even though a bearer-only gate issues no cookie; held in the git-ignored .env like the shared proxy.
+      - OAUTH2_PROXY_COOKIE_SECRET=${LINEAGE_GATE_COOKIE_SECRET?err}
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.swarm.leader == true
+      restart_policy:
+        condition: any
+        delay: ${RESTART_DELAY_STANDARD}
+        max_attempts: 0
+        window: 120s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+        monitor: ${UPDATE_MONITOR_STANDARD}
+        max_failure_ratio: 0.3
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.middlewares.lineage-gate.forwardauth.address=http://devtools-lineage_lineage-gate:4180/oauth2/auth"
+        - "traefik.http.middlewares.lineage-gate.forwardauth.trustForwardHeader=true"
         - "traefik.swarm.network=traefik"
         - "com.centurylinklabs.watchtower.enable=false"
 
@@ -96,11 +147,16 @@ services:
         - "com.centurylinklabs.watchtower.enable=false"
 
 configs:
+  lineage_gate_cfg:
+    name: lineage_gate_cfg-${CONFIG_VERSION:-0}
+    file: ./configs/lineage/lineage-gate.cfg
   lineage_marquez_config_yml:
     file: ./configs/lineage/marquez-config.yml
   lineage_marquez_entrypoint_sh:
     file: ./configs/lineage/marquez-entrypoint-secret-wrapper.sh
 
 secrets:
+  lineage_gate_client_secret:
+    file: ../../secrets/marquez-lineage/gate_client_secret
   marquez_postgres_password:
     file: ../../secrets/marquez/postgres_password
