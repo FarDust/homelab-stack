@@ -75,7 +75,6 @@ services:
     command:
       - --config=/etc/oauth2-proxy/oauth2-proxy.cfg
       - --client-secret-file=/run/secrets/lineage_gate_client_secret
-      - --cookie-secret-file=/run/secrets/lineage_gate_cookie_secret
     networks:
       - traefik
     configs:
@@ -83,12 +82,13 @@ services:
         target: /etc/oauth2-proxy/oauth2-proxy.cfg
     secrets:
       - lineage_gate_client_secret
-      - lineage_gate_cookie_secret
     extra_hosts:
       - "idp.${LOCAL_DOMAIN?err}:${TRAEFIK_VIP?err}"
     environment:
       - OAUTH2_PROXY_OIDC_ISSUER_URL=https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services
       - OAUTH2_PROXY_CLIENT_ID=marquez-lineage-gate
+      # Required by oauth2-proxy even though a bearer-only gate issues no cookie; held in the git-ignored .env like the shared proxy.
+      - OAUTH2_PROXY_COOKIE_SECRET=${LINEAGE_GATE_COOKIE_SECRET?err}
     deploy:
       mode: replicated
       replicas: 1
@@ -158,7 +158,5 @@ configs:
 secrets:
   lineage_gate_client_secret:
     file: ../../secrets/marquez-lineage/gate_client_secret
-  lineage_gate_cookie_secret:
-    file: ../../secrets/marquez-lineage/gate_cookie_secret
   marquez_postgres_password:
     file: ../../secrets/marquez/postgres_password
