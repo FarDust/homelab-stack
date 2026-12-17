@@ -1054,6 +1054,14 @@ variables:
   default: '300'
   description: Interval (seconds) for inotify reconciliation loop
   example: '60'
+- name: INPAINTER_WEB_IMAGE
+  kind: literal
+  owner: apps/inpainter-web
+  used_by:
+  - apps/inpainter-web
+  required: true
+  description: Inpainter web image (tag and digest), built and pushed by the application's web release script.
+  example: your_inpainter_web_image_reference
 - name: INTERNAL_PORT
   kind: literal
   owner: main/logging
@@ -1702,6 +1710,7 @@ variables:
   - apps/finance-compass
   - apps/image-review
   - apps/image-review-web
+  - apps/inpainter-web
   - apps/japan-trip-assistant
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
