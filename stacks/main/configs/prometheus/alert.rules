@@ -657,3 +657,37 @@ groups:
     annotations:
       summary: "Finance Compass sync metrics are missing or no source is bound"
       description: "Prometheus has no finance_compass_bound_sources series (service down or not scraped) or no Firefly source is bound."
+
+# Bucket egress guard, as decided in docs/adr/gcp_egress_guard_adr.md.
+# Series come from main-monitoring_gcp-egress-exporter (Cloud Monitoring network/sent_bytes_count of one bucket).
+- name: gcp-egress-guard
+  rules:
+  - alert: GcpBucketEgressDailyHigh
+    # 20 GiB a day is about 1.7 USD a day at the observed 0.087 USD per GiB; the November baseline was far below it
+    # and the December incident days read 74 to 223 GiB.
+    expr: sum by (bucket_name) (increase(stackdriver_gcs_bucket_storage_googleapis_com_network_sent_bytes_count[24h])) > 20 * 1024 * 1024 * 1024
+    for: 10m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Bucket {{ $labels.bucket_name }} sent more than 20 GiB to the internet in 24 h"
+      description: "Reads from the bucket outside Google are billed as egress. Find the reader (rclone mount cache eviction, a restore or sync job) before the day closes; see docs/adr/gcp_egress_guard_adr.md."
+  - alert: GcpBucketEgressBurst
+    expr: sum by (bucket_name) (increase(stackdriver_gcs_bucket_storage_googleapis_com_network_sent_bytes_count[1h])) > 10 * 1024 * 1024 * 1024
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Bucket {{ $labels.bucket_name }} sent more than 10 GiB to the internet in 1 h"
+      description: "A burst of this size repeats the December model re-download pattern. Check which mount or job is reading the bucket now; see docs/adr/gcp_egress_guard_adr.md."
+  - alert: GcpEgressExporterDown
+    expr: up{job="gcp-egress-exporter"} == 0
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "The bucket egress exporter has been unreachable for 30 minutes"
+      description: "Without it the egress alerts cannot fire. Read the main-monitoring_gcp-egress-exporter logs (credential or Cloud Monitoring API errors)."

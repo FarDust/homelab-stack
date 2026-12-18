@@ -166,6 +166,17 @@ scrape_configs:
         type: "A"
         port: 9464
 
+  # Paused with its service (replicas 0) until the read-only credential exists; no tasks, no targets.
+  # As decided in docs/adr/gcp_egress_guard_adr.md.
+  - job_name: "gcp-egress-exporter"
+    scrape_interval: 60s
+    scrape_timeout: 30s
+    dns_sd_configs:
+      - names:
+          - "tasks.gcp-egress-exporter"
+        type: "A"
+        port: 9255
+
   - job_name: "postgres-exporter"
     scrape_interval: 15s
     dns_sd_configs:

@@ -773,6 +773,24 @@ variables:
   required: true
   description: gatus db user; read by unreferenced-in-tracked-files, not by a stack.
   example: your_gatus_db_user
+- name: GCP_EGRESS_BUCKET_NAME
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ''
+  description: Name of the bucket whose internet egress the bucket egress exporter reports; empty while the exporter is paused.
+  example: ''
+- name: GCP_EGRESS_PROJECT_ID
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ''
+  description: Cloud project that owns the monitored bucket; empty while the bucket egress exporter is paused.
+  example: ''
 - name: GCS_SYNC_STORAGE_BUCKET
   kind: literal
   owner: main/maintenance
