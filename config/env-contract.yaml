@@ -2487,6 +2487,42 @@ variables:
   default: '45 5 * * 0'
   description: Cron schedule (UTC) of the weekly restic check, restore check and retention
   example: '45 5 * * 0'
+- name: NODE_MEDIA_BACKUP_CHECK_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 2 * *'
+  description: Cron schedule (UTC) of the monthly metadata-only restic check of the media repository
+  example: '30 5 2 * *'
+- name: NODE_MEDIA_BACKUP_RCLONE_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5'
+  description: Pinned rclone image of the append-only media repository server
+  example: 'rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5'
+- name: NODE_MEDIA_BACKUP_RESTORE_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 3 1,4,7,10 *'
+  description: Cron schedule (UTC) of the quarterly one-file restore check of the media repository
+  example: '30 5 3 1,4,7,10 *'
+- name: NODE_MEDIA_BACKUP_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 1 * *'
+  description: Cron schedule (UTC) of the monthly restic snapshot of the media disk
+  example: '30 5 1 * *'
 - name: NTFY_CONFIG_SECRET_VERSION
   kind: literal
   owner: apps/ntfy

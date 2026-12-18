@@ -474,6 +474,37 @@ groups:
       summary: "Node volume backup metrics missing"
       description: "Prometheus has no metrics from main-backup_volume-backup, main-backup_mongodb-dump or main-backup_clickhouse-dump; the services, the textfile path or scraping may be down."
 
+  # Append-only media backup (restic to Coldline), as decided in docs/adr/node_media_restic_backup_adr.md
+  - alert: NodeMediaBackupFailed
+    expr: node_media_backup_last_run_success == 0
+    for: 15m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Media backup {{ $labels.kind }} failed on {{ $labels.host }}"
+      description: "The last media {{ $labels.kind }} attempt failed or saved a snapshot with unreadable files (node_media_backup_last_run_partial). Read the main-backup_media-backup logs; earlier snapshots remain in the append-only repository."
+
+  - alert: NodeMediaBackupStale
+    expr: (time() - node_media_backup_last_success_timestamp_seconds{kind="backup"} > 3024000) or (time() - node_media_backup_last_success_timestamp_seconds{kind="check"} > 3110400) or (time() - node_media_backup_last_success_timestamp_seconds{kind="restore"} > 8640000)
+    for: 1h
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Media backup {{ $labels.kind }} stale on {{ $labels.host }}"
+      description: "No successful media {{ $labels.kind }} within its window (35 days for the snapshot, 36 days for the metadata check, 100 days for the one-file restore)."
+
+  - alert: NodeMediaBackupMetricsMissing
+    expr: absent(node_media_backup_last_run_success{kind="backup"})
+    for: 2d
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Media backup metrics missing"
+      description: "Prometheus has no node_media_backup metrics; main-backup_media-backup is down, the textfile path is not scraped, or the first snapshot has not finished."
+
   - alert: DatabaseDumpFailed
     expr: mongodb_dump_last_run_success == 0 or clickhouse_dump_last_run_success == 0 or (time() - clickhouse_dump_last_success_timestamp_seconds > 129600) or (time() - mongodb_dump_last_success_timestamp_seconds > 129600)
     for: 15m
