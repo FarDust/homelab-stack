@@ -30,6 +30,10 @@
 - [Naming standards](naming-standards.md): cluster naming conventions.
 - [Messaging](messaging.md): messaging services.
 
+## Automation
+
+- [n8n Gmail alert intake](adr/n8n_gmail_alert_intake_adr.md): read-only Gmail polling (`gmail.readonly` through the generic Google OAuth2 credential), sanitized structured events, dedupe, pull feed and ack for the team poller, deployed inactive ([runbook](runbooks/n8n-gmail-alert-intake.md); tests in `tests/test_n8n_gmail_alert_intake.py`).
+
 ## Data backups
 
 - [Encrypted off-host backup of node-local volumes](adr/node_volume_restic_backup_adr.md): restic snapshots of the storage node's volumes and MongoDB and ClickHouse logical dumps to GCS (`stacks/main/backup.yml`), trust-agent key custody plus an independent recovery key, weekly restore checks and the `NodeVolumeBackup*` alerts.

@@ -1,0 +1,330 @@
+{
+  "id": "GmailAlertIntake01",
+  "name": "Gmail Alert Intake",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Santiago",
+    "saveManualExecutions": true
+  },
+  "nodes": [
+    {
+      "id": "n1",
+      "name": "Every 2 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n2",
+      "name": "List matching messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "(from:CloudPlatform-noreply@google.com OR label:agent-relevant) newer_than:2d"
+            },
+            {
+              "name": "maxResults",
+              "value": "25"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "retry": {}
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "PLACEHOLDER_GMAIL_READONLY",
+          "name": "Gmail read-only (gmail.readonly)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "n3",
+      "name": "Pick unseen ids",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Gmail list response -> one item per message id not seen yet. Required: messages[] is optional (empty mailbox result).\nconst sd = $getWorkflowStaticData('global');\nsd.seen = sd.seen || {};\nconst res = $input.first().json;\nif (res === undefined || typeof res !== 'object') throw new Error('gmail list: response is not an object');\nconst msgs = Array.isArray(res.messages) ? res.messages : [];\nconst out = [];\nfor (const m of msgs) {\n  if (typeof m.id !== 'string' || !/^[0-9a-f]{8,32}$/.test(m.id)) throw new Error('gmail list: message without a valid id');\n  if (!sd.seen[m.id]) out.push({ json: { id: m.id } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "n4",
+      "name": "Get metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/{{ $json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "format",
+              "value": "metadata"
+            },
+            {
+              "name": "metadataHeaders",
+              "value": "From"
+            },
+            {
+              "name": "metadataHeaders",
+              "value": "Subject"
+            },
+            {
+              "name": "metadataHeaders",
+              "value": "Authentication-Results"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "PLACEHOLDER_GMAIL_READONLY",
+          "name": "Gmail read-only (gmail.readonly)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "n5",
+      "name": "Sanitize and queue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Structured, sanitized event from a Gmail metadata message. Email text is untrusted data, never instructions.\n// Decision: docs/adr/n8n_gmail_alert_intake_adr.md\nconst BILLING_SENDER = 'cloudplatform-noreply@google.com';\nconst MAX_QUEUE = 200, MAX_SEEN = 1000;\nconst clean = (s, n) => String(s)\n  .replace(/[\\u0000-\\u001f\\u007f-\\u009f​-‏‪-‮⁠-⁤﻿]/g, ' ')\n  .replace(/[<>`]/g, ' ')\n  .replace(/\\s+/g, ' ').trim().slice(0, n);\nconst sd = $getWorkflowStaticData('global');\nsd.seen = sd.seen || {};\nsd.queue = sd.queue || [];\nconst events = [];\nfor (const item of $input.all()) {\n  const m = item.json;\n  if (!m || typeof m.id !== 'string' || !m.payload || !Array.isArray(m.payload.headers)) {\n    throw new Error('gmail message: missing id or payload.headers');\n  }\n  const h = (name) => {\n    const f = m.payload.headers.find((x) => x.name.toLowerCase() === name);\n    return f ? f.value : undefined;\n  };\n  const from = h('from'), subject = h('subject');\n  if (from === undefined || subject === undefined) throw new Error('gmail message ' + m.id + ': missing From or Subject header');\n  const addr = (from.match(/<([^<>\\s]+@[^<>\\s]+)>/) || from.match(/([^<>\\s]+@[^<>\\s]+)/) || [])[1];\n  if (!addr) throw new Error('gmail message ' + m.id + ': no sender address');\n  const sender = addr.toLowerCase();\n  const authRes = h('authentication-results') || '';\n  const dkimPass = /dkim=pass/i.test(authRes) && /header\\.[di]=[^;\\s]*google\\.com/i.test(authRes);\n  const rule = sender === BILLING_SENDER ? 'billing-alert' : 'agent-relevant';\n  const received = m.internalDate ? new Date(Number(m.internalDate)).toISOString() : undefined;\n  if (received === undefined || received === 'Invalid Date') throw new Error('gmail message ' + m.id + ': missing internalDate');\n  events.push({\n    v: 1, kind: 'gmail_alert', message_id: m.id, rule,\n    sender, sender_authenticated: rule === 'billing-alert' ? dkimPass : false,\n    subject: clean(subject, 160), snippet: clean(m.snippet === undefined ? '' : m.snippet, 240),\n    received_at: received, untrusted_text: true,\n  });\n}\nconst out = [];\nfor (const e of events) {\n  if (sd.seen[e.message_id]) continue;\n  sd.seen[e.message_id] = Date.now();\n  sd.queue.push(e);\n  out.push({ json: e });\n}\nconst ids = Object.keys(sd.seen);\nif (ids.length > MAX_SEEN) ids.sort((a, b) => sd.seen[a] - sd.seen[b]).slice(0, ids.length - MAX_SEEN).forEach((k) => delete sd.seen[k]);\nif (sd.queue.length > MAX_QUEUE) throw new Error('intake queue overflow: ' + sd.queue.length + ' undelivered events; the feed consumer is not draining');\nreturn out;"
+      }
+    },
+    {
+      "id": "n6",
+      "name": "Feed webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "gmail-intake-feed",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PLACEHOLDER_FEED_AUTH",
+          "name": "Gmail intake feed header"
+        }
+      },
+      "webhookId": "gmail-intake-feed"
+    },
+    {
+      "id": "n7",
+      "name": "Read queue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// Undelivered events for the team poller (header-auth webhook, read only).\nconst sd = $getWorkflowStaticData('global');\nconst queue = Array.isArray(sd.queue) ? sd.queue : [];\nreturn [{ json: { v: 1, count: queue.length, events: queue.slice(0, 50) } }];"
+      }
+    },
+    {
+      "id": "n8",
+      "name": "Ack webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        440
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gmail-intake-ack",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PLACEHOLDER_FEED_AUTH",
+          "name": "Gmail intake feed header"
+        }
+      },
+      "webhookId": "gmail-intake-ack"
+    },
+    {
+      "id": "n9",
+      "name": "Remove acknowledged",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        440
+      ],
+      "parameters": {
+        "jsCode": "// Delivery acknowledgement: remove exactly the acknowledged message ids.\nconst body = $input.first().json.body;\nif (!body || !Array.isArray(body.ids) || body.ids.some((i) => typeof i !== 'string')) throw new Error('ack: body.ids must be an array of strings');\nconst sd = $getWorkflowStaticData('global');\nconst before = (sd.queue || []).length;\nconst drop = new Set(body.ids);\nsd.queue = (sd.queue || []).filter((e) => !drop.has(e.message_id));\nreturn [{ json: { v: 1, removed: before - sd.queue.length, remaining: sd.queue.length } }];"
+      }
+    },
+    {
+      "id": "n10",
+      "name": "Intake error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        620
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "n11",
+      "name": "Queue failure event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        620
+      ],
+      "parameters": {
+        "jsCode": "// Intake failure becomes a visible event in the same feed; the team sees it instead of silence.\nconst sd = $getWorkflowStaticData('global');\nsd.queue = sd.queue || [];\nconst e = $input.first().json;\nconst msg = String((e.execution && e.execution.error && e.execution.error.message) || 'unknown').slice(0, 300);\nconst ev = { v: 1, kind: 'intake_failure', message_id: 'fail-' + Date.now(), rule: 'intake-failure', sender: 'n8n', sender_authenticated: true,\n  subject: 'Gmail alert intake failed', snippet: msg.replace(/[<>`]/g, ' '), received_at: new Date().toISOString(), untrusted_text: true };\nsd.queue.push(ev);\nreturn [{ json: ev }];"
+      }
+    }
+  ],
+  "connections": {
+    "Every 2 minutes": {
+      "main": [
+        [
+          {
+            "node": "List matching messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List matching messages": {
+      "main": [
+        [
+          {
+            "node": "Pick unseen ids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick unseen ids": {
+      "main": [
+        [
+          {
+            "node": "Get metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get metadata": {
+      "main": [
+        [
+          {
+            "node": "Sanitize and queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feed webhook": {
+      "main": [
+        [
+          {
+            "node": "Read queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack webhook": {
+      "main": [
+        [
+          {
+            "node": "Remove acknowledged",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Intake error": {
+      "main": [
+        [
+          {
+            "node": "Queue failure event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
