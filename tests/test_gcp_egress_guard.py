@@ -67,8 +67,27 @@ def test_scrape_job_matches_the_service_and_port() -> None:
 def test_alert_group_covers_daily_burst_and_exporter_down() -> None:
     groups = {g["name"]: g for g in yaml.safe_load(RULES.read_text(encoding="utf-8"))["groups"]}
     rules = {r["alert"]: r for r in groups["gcp-egress-guard"]["rules"]}
-    assert set(rules) == {"GcpBucketEgressDailyHigh", "GcpBucketEgressBurst", "GcpEgressExporterDown"}
+    assert set(rules) == {
+        "GcpBucketEgressDailyHigh",
+        "GcpBucketEgressBurst",
+        "GcpEgressExporterScrapeFailing",
+        "GcpEgressExporterScrapeStale",
+        "GcpEgressMetricAbsent",
+        "GcpEgressExporterDown",
+    }
     assert "20 * 1024 * 1024 * 1024" in rules["GcpBucketEgressDailyHigh"]["expr"]
     assert "10 * 1024 * 1024 * 1024" in rules["GcpBucketEgressBurst"]["expr"]
-    for rule in rules.values():
-        assert rule["labels"] == {"severity": "warning", "tier": "maintenance"}
+    for name, rule in rules.items():
+        severity = "info" if name == "GcpEgressMetricAbsent" else "warning"
+        assert rule["labels"] == {"severity": severity, "tier": "maintenance"}
+
+
+def test_scrape_does_not_honor_exporter_timestamps_and_failures_are_alerted() -> None:
+    jobs = {j["job_name"]: j for j in yaml.safe_load(PROMETHEUS.read_text(encoding="utf-8"))["scrape_configs"]}
+    assert jobs["gcp-egress-exporter"]["honor_timestamps"] is False
+    groups = {g["name"]: g for g in yaml.safe_load(RULES.read_text(encoding="utf-8"))["groups"]}
+    rules = {r["alert"]: r for r in groups["gcp-egress-guard"]["rules"]}
+    assert "stackdriver_monitoring_last_scrape_error" in rules["GcpEgressExporterScrapeFailing"]["expr"]
+    assert "stackdriver_monitoring_last_scrape_timestamp" in rules["GcpEgressExporterScrapeStale"]["expr"]
+    for name in ("GcpBucketEgressDailyHigh", "GcpBucketEgressBurst"):
+        assert "upper bound" in rules[name]["annotations"]["description"]

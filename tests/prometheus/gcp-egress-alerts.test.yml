@@ -17,8 +17,8 @@ tests:
               tier: maintenance
               bucket_name: example-bucket
             exp_annotations:
-              summary: "Bucket example-bucket sent more than 10 GiB to the internet in 1 h"
-              description: "A burst of this size repeats the December model re-download pattern. Check which mount or job is reading the bucket now; see docs/adr/gcp_egress_guard_adr.md."
+              summary: "Bucket example-bucket sent more than 10 GiB in 1 h"
+              description: "The metric counts all bytes the bucket sent (an upper bound of billed internet egress). A burst of this size repeats the December model re-download pattern. Check which mount or job is reading the bucket now; see docs/adr/gcp_egress_guard_adr.md."
       - eval_time: 4h
         alertname: GcpBucketEgressDailyHigh
         exp_alerts:
@@ -27,8 +27,8 @@ tests:
               tier: maintenance
               bucket_name: example-bucket
             exp_annotations:
-              summary: "Bucket example-bucket sent more than 20 GiB to the internet in 24 h"
-              description: "Reads from the bucket outside Google are billed as egress. Find the reader (rclone mount cache eviction, a restore or sync job) before the day closes; see docs/adr/gcp_egress_guard_adr.md."
+              summary: "Bucket example-bucket sent more than 20 GiB in 24 h"
+              description: "The metric counts all bytes the bucket sent (an upper bound: same-region reads by Google services are free, internet reads are billed). Find the reader (rclone mount cache eviction, a restore or sync job) before the day closes; see docs/adr/gcp_egress_guard_adr.md."
 
   # Ordinary traffic (1 GiB in total) stays quiet.
   - interval: 10m
@@ -57,8 +57,8 @@ tests:
               tier: maintenance
               bucket_name: example-bucket
             exp_annotations:
-              summary: "Bucket example-bucket sent more than 10 GiB to the internet in 1 h"
-              description: "A burst of this size repeats the December model re-download pattern. Check which mount or job is reading the bucket now; see docs/adr/gcp_egress_guard_adr.md."
+              summary: "Bucket example-bucket sent more than 10 GiB in 1 h"
+              description: "The metric counts all bytes the bucket sent (an upper bound of billed internet egress). A burst of this size repeats the December model re-download pattern. Check which mount or job is reading the bucket now; see docs/adr/gcp_egress_guard_adr.md."
 
   # The exporter target down for 30 minutes fires; a paused service has no target and stays quiet.
   - interval: 5m
@@ -87,4 +87,82 @@ tests:
     alert_rule_test:
       - eval_time: 1h
         alertname: GcpEgressExporterDown
+        exp_alerts: []
+
+  # The exporter is up but Cloud Monitoring reads fail (bad access or API error): scrape error alert fires after 15 minutes.
+  - interval: 5m
+    input_series:
+      - series: 'up{job="gcp-egress-exporter",instance="10.0.1.5:9255"}'
+        values: '1x20'
+      - series: 'stackdriver_monitoring_last_scrape_error{job="gcp-egress-exporter",instance="10.0.1.5:9255",project_id="example-project"}'
+        values: '0 0 1x18'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GcpEgressExporterScrapeFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: GcpEgressExporterScrapeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              project_id: example-project
+            exp_annotations:
+              summary: "The bucket egress exporter cannot read Cloud Monitoring (project example-project)"
+              description: "The last scrapes ended in an error (credential, permission or Monitoring API failure), so the egress alerts cannot fire. Read the main-monitoring_gcp-egress-exporter logs."
+      - eval_time: 30m
+        alertname: GcpEgressExporterDown
+        exp_alerts: []
+
+  # A stale last-scrape timestamp (the exporter answers but never completes a scrape) fires after 10 minutes beyond 15.
+  - interval: 5m
+    input_series:
+      - series: 'stackdriver_monitoring_last_scrape_timestamp{job="gcp-egress-exporter",instance="10.0.1.5:9255",project_id="example-project"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GcpEgressExporterScrapeStale
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: GcpEgressExporterScrapeStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              project_id: example-project
+            exp_annotations:
+              summary: "The bucket egress exporter has not completed a Cloud Monitoring scrape for 15 minutes (project example-project)"
+              description: "The exporter answers but its last successful scrape is old. Check the exporter logs and the Monitoring API."
+
+  # Up and scraping for 25 hours with no bucket series at all (wrong bucket filter or an idle bucket): info alert.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="gcp-egress-exporter",instance="10.0.1.5:9255"}'
+        values: '1x1800'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: GcpEgressMetricAbsent
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: GcpEgressMetricAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              tier: maintenance
+              job: gcp-egress-exporter
+              instance: "10.0.1.5:9255"
+            exp_annotations:
+              summary: "The bucket egress exporter has exported no egress series for 24 hours"
+              description: "A scrape works but no bucket series exists. The bucket may be idle, or GCP_EGRESS_BUCKET_NAME may not match; check the console."
+
+  # The same exporter with a bucket series present stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="gcp-egress-exporter",instance="10.0.1.5:9255"}'
+        values: '1x1800'
+      - series: 'stackdriver_gcs_bucket_storage_googleapis_com_network_sent_bytes_count{bucket_name="example-bucket"}'
+        values: '0x1800'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: GcpEgressMetricAbsent
         exp_alerts: []

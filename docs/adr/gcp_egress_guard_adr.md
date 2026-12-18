@@ -13,7 +13,12 @@ Cloud Monitoring publishes `storage.googleapis.com/network/sent_bytes_count` per
 - Alert in group `gcp-egress-guard` of `stacks/main/configs/prometheus/alert.rules`, routed by the existing single Alertmanager route (warning, tier maintenance, no new receiver):
   - `GcpBucketEgressDailyHigh`: more than 20 GiB in 24 h for 10 minutes (about 1.7 USD a day at the observed 0.087 USD per GiB);
   - `GcpBucketEgressBurst`: more than 10 GiB in 1 h for 5 minutes (the early signal: the December days averaged 9 GiB per hour for a day);
-  - `GcpEgressExporterDown`: the target unreachable for 30 minutes (no target exists while the service is paused).
+  - `GcpEgressExporterDown`: the target unreachable for 30 minutes (no target exists while the service is paused);
+  - `GcpEgressExporterScrapeFailing`: `stackdriver_monitoring_last_scrape_error == 1` for 15 minutes. The exporter stays up (`up == 1`) when access or the Monitoring API fails, so `up` alone would leave the guard silently blind;
+  - `GcpEgressExporterScrapeStale`: the last scrape timestamp older than 15 minutes for 10 minutes;
+  - `GcpEgressMetricAbsent` (info): the exporter is up but no bucket series exists for 24 hours (a wrong bucket filter, or an idle bucket: series live 26 hours after the last data point and an idle bucket has none, so the alert asks for a console check instead of asserting a fault).
+- The metric counts all bytes the bucket sent. Cloud Monitoring offers no label that separates internet egress from same-region reads by Google services (free), so the alerts measure an upper bound of billed egress and say so in their descriptions.
+- The scrape job sets `honor_timestamps: false`. The exporter keeps exporting uncollected delta counters at their current value with the old Cloud Monitoring timestamp; with timestamps honored (the default) Prometheus rejects those samples as a duplicate timestamp with a different value, and the next sample then looks like a larger increase (the exporter's delta-aggregation guide). Scrape time is used instead, so `increase()` sees every sample.
 - Bucket and project come from `GCP_EGRESS_BUCKET_NAME` and `GCP_EGRESS_PROJECT_ID` (environment contract, empty defaults, no identifiers in the repository). The credential is the Swarm secret `gcp_egress_exporter_credentials`.
 - Deploy the service paused (`replicas: 0`) because its credential does not exist yet. Creating it is an identity change that goes through the trust agent and the infrastructure repository, not through this change.
 
