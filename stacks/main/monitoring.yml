@@ -129,6 +129,45 @@ services:
         delay: 5s
         max_attempts: 3
         window: 60s
+  gcp-egress-exporter:
+    # Cloud Monitoring bucket egress as Prometheus series, for the GcpBucketEgress* alerts.
+    # As decided in docs/adr/gcp_egress_guard_adr.md (read-only metrics, paused until its credential exists).
+    image: quay.io/prometheuscommunity/stackdriver-exporter:v0.20.0
+    networks:
+      - traefik
+    secrets:
+      - source: gcp_egress_exporter_credentials
+        target: /run/secrets/gcp_egress_exporter_credentials
+    environment:
+      - GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/gcp_egress_exporter_credentials
+    command:
+      - --web.listen-address=:9255
+      - --google.project-ids=${GCP_EGRESS_PROJECT_ID:-}
+      - --monitoring.metrics-prefixes=storage.googleapis.com/network/sent_bytes_count
+      - --monitoring.filters=storage.googleapis.com/network/sent_bytes_count:resource.labels.bucket_name="${GCP_EGRESS_BUCKET_NAME:-}"
+      - --monitoring.metrics-interval=5m
+      - --monitoring.metrics-offset=3m
+      - --monitoring.aggregate-deltas
+      - --monitoring.aggregate-deltas-ttl=26h
+    deploy:
+      mode: replicated
+      # Paused until the read-only credential exists: see docs/adr/gcp_egress_guard_adr.md.
+      replicas: 0
+      placement:
+        constraints:
+          - node.labels.node.ephemeral != true
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 64M
+        reservations:
+          memory: 16M
+      labels:
+        - "traefik.enable=false"
+        - "traefik.swarm.network=traefik"
+      restart_policy:
+        condition: any
+        delay: 30s
   blackbox-exporter:
     image: prom/blackbox-exporter:latest
     networks:
@@ -295,3 +334,6 @@ secrets:
   postgres_exporter_db_password:
     name: postgres_exporter_db_password-${CONFIG_VERSION:-0}
     file: ../../secrets/postgres_exporter/db_password
+  gcp_egress_exporter_credentials:
+    name: gcp_egress_exporter_credentials-${CONFIG_VERSION:-0}
+    file: ../../secrets/gcp_egress_exporter/credentials
