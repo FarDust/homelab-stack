@@ -47,6 +47,7 @@ def run(dirs: Path, mode: str, restic: str, extra: dict[str, str] | None = None)
         "MB_METRICS_FILE": (dirs / "mb.prom").as_posix(),
         "MB_PSI_FILE": (dirs / "absent").as_posix(),
         "MB_VERIFY_ROOT": (dirs / "verify").as_posix(),
+        "TMPDIR": (dirs / "tmp").as_posix(),
         "RESTIC_REPOSITORY": "synthetic",
         "RESTIC_PASSWORD_FILE": (dirs / "password").as_posix(),
         **(extra or {}),
@@ -140,3 +141,19 @@ restore) mkdir -p "{verify}/restore$(dirname "{old.as_posix()}")"; cp "{old.as_p
 
 def test_metrics_are_readable_by_node_exporter() -> None:
     assert 'chmod 0644 "$tmp" && mv -f' in SCRIPT.read_text()
+
+
+def test_tmpdir_is_created_and_required(dirs: Path) -> None:
+    result = run(dirs, "run", 'case "$1" in cat) exit 0 ;; esac; echo "snapshot abc123 saved"')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (dirs / "tmp").is_dir()
+    env = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
+    missing = subprocess.run([BASH, SCRIPT.as_posix(), "run"], env={**env, "MB_HOST": "node", "RESTIC_REPOSITORY": "x",
+                             "RESTIC_PASSWORD_FILE": (dirs / "password").as_posix()}, capture_output=True, text=True, timeout=30, check=False)
+    assert missing.returncode != 0
+
+
+def test_upload_is_rate_limited(dirs: Path) -> None:
+    result = run(dirs, "run", 'case "$1" in cat) exit 0 ;; backup) echo "ARGS $*" ;; esac; echo "snapshot abc123 saved"')
+    assert "--limit-upload 24576" in result.stdout
+    assert "--read-concurrency 1" in result.stdout

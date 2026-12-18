@@ -27,6 +27,9 @@ VERIFY_ROOT=${MB_VERIFY_ROOT:-/verify}
 MIN_FILE_BYTES=${MB_RESTORE_MIN_BYTES:-4096}
 MAX_FILE_BYTES=${MB_RESTORE_MAX_BYTES:-1048576}
 MIN_FILE_AGE_DAYS=${MB_RESTORE_MIN_AGE_DAYS:-30}
+# Cap on the upload rate, which also bounds how fast the failing source disk is read (KiB/s; the
+# scheduler of the disk is mq-deadline, so the idle I/O class does not throttle it).
+LIMIT_UPLOAD=${MB_LIMIT_UPLOAD_KIB:-24576}
 # Wait for another restic client (a manual restore) instead of failing on its lock.
 export RESTIC_RETRY_LOCK=${MB_RETRY_LOCK:-2h}
 ENV_FILE=/run/media-backup.env
@@ -37,6 +40,9 @@ log() { printf '%s media-backup: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 : "${RESTIC_REPOSITORY:?RESTIC_REPOSITORY is required}"
 : "${RESTIC_PASSWORD_FILE:?RESTIC_PASSWORD_FILE is required}"
 [ -s "$RESTIC_PASSWORD_FILE" ] || { log "ERROR: password file $RESTIC_PASSWORD_FILE is missing or empty"; exit 1; }
+# Temporary packs belong on the Docker volume; without TMPDIR restic would fall back to the full root filesystem.
+: "${TMPDIR:?TMPDIR is required (a directory on the Docker volume)}"
+mkdir -p "$TMPDIR" || { log "ERROR: cannot create TMPDIR $TMPDIR"; exit 1; }
 
 # State lives in small files so the metrics survive container restarts.
 # record <kind> <outcome ok|partial|failed> [duration seconds]
@@ -114,7 +120,7 @@ run_backup() {
   # nice and ionice idle class: the source disk is failing and shared with the stateful services.
   { rc=0
     nice -n 19 ionice -c3 restic backup --retry-lock "$RESTIC_RETRY_LOCK" --host "$HOST_TAG" --tag "$TAG" \
-      --pack-size "$PACK_SIZE" --read-concurrency 1 --exclude "$SOURCE/lost+found" "$SOURCE" || rc=$?
+      --pack-size "$PACK_SIZE" --limit-upload "$LIMIT_UPLOAD" --read-concurrency 1 --exclude "$SOURCE/lost+found" "$SOURCE" || rc=$?
     echo "$rc" > "$rcfile"; } 2>&1 | tee "$out"
   rc=$(cat "$rcfile" 2>/dev/null || echo 1)
   dur=$(( $(date +%s) - started ))
@@ -148,7 +154,7 @@ run_check() {
 # Pick a small regular file older than the age floor, so the source copy has not changed since the snapshot.
 pick_file() {
   cutoff=$(date -u -d "@$(( $(date +%s) - MIN_FILE_AGE_DAYS * 86400 ))" +%F)
-  restic ls -l --retry-lock "$RESTIC_RETRY_LOCK" latest --host "$HOST_TAG" --tag "$TAG" 2>/dev/null \
+  restic ls -l --retry-lock "$RESTIC_RETRY_LOCK" latest --host "$HOST_TAG" --tag "$TAG" 2>"$STATE_DIR/ls.err" \
     | awk -v lo="$MIN_FILE_BYTES" -v hi="$MAX_FILE_BYTES" -v cut="$cutoff" \
         '$1 ~ /^-/ && $4 >= lo && $4 <= hi && $5 < cut { n++; print }' \
     | awk -v seed="$(date +%s)" 'BEGIN{srand(seed)} {l[NR]=$0} END{if(NR) print l[int(rand()*NR)+1]}' \
@@ -158,16 +164,16 @@ pick_file() {
 run_restore() {
   started=$(date +%s)
   ensure_repository || { record restore failed 0; emit_metrics; exit 1; }
-  rm -rf "${VERIFY_ROOT:?}/restore"; mkdir -p "$VERIFY_ROOT/restore"
+  rm -rf "${VERIFY_ROOT:?}/restore"; mkdir -p "$VERIFY_ROOT/restore" "$STATE_DIR"
   path=$(pick_file)
-  [ -n "$path" ] || { log "ERROR: no regular file of ${MIN_FILE_BYTES}-${MAX_FILE_BYTES} bytes older than ${MIN_FILE_AGE_DAYS} days in the newest snapshot"; record restore failed 0; emit_metrics; exit 1; }
+  [ -n "$path" ] || { log "ERROR: no regular file of ${MIN_FILE_BYTES}-${MAX_FILE_BYTES} bytes older than ${MIN_FILE_AGE_DAYS} days in the newest snapshot (listing: $(tail -n 1 "$STATE_DIR/ls.err" 2>/dev/null))"; record restore failed 0; emit_metrics; exit 1; }
   # Escape glob characters so --include matches exactly this path.
   pattern=$(printf '%s' "$path" | sed 's/[][*?\\]/\\&/g')
   if restic restore latest --retry-lock "$RESTIC_RETRY_LOCK" --host "$HOST_TAG" --tag "$TAG" --target "$VERIFY_ROOT/restore" \
        --include "$pattern" --verify >"$STATE_DIR/restore.out" 2>&1 \
      && [ -f "$VERIFY_ROOT/restore$path" ]; then
     restored=$(sha256sum "$VERIFY_ROOT/restore$path" | cut -d' ' -f1)
-    original=$(sha256sum "$path" | cut -d' ' -f1) || original=unreadable
+    if original=$(sha256sum "$path" 2>"$STATE_DIR/source.err"); then original=${original%% *}; else original=unreadable; fi
     if [ "$restored" = "$original" ]; then
       log "restored $(stat -c %s "$VERIFY_ROOT/restore$path") bytes, sha256 ${restored} matches the source"; record restore ok "$(( $(date +%s) - started ))"
     else
