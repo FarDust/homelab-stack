@@ -686,3 +686,36 @@ Consequences: a later build in such a tree starts cold. A project written by not
 output loses it after 48 h; release web bundles belong in an artifact store. `NODE_RETENTION_BUILD_OUTPUT_ENABLED=false`
 turns the rule off. Verification: `tools/node-retention/tests/test_build_outputs.py`; on the node, `plan` and the
 apply manifest after deployment.
+
+## Framing retention writes (0.15.1, 2026-12-20)
+
+Context: Retention and JRA publish to the same local append-only ledger. A previous partial append could join the next
+retention event into one malformed line. Recent corrupt rows block guarded cleanup because they may carry evidence of an
+active job. The reader accepts empty framing lines and keeps physical line numbers when diagnosing corrupt records.
+
+Decision: Emit the leading newline, the unchanged JSON object and the trailing newline with one write on a local
+`O_APPEND` descriptor. Preserve the existing record schema and configured ledger. An unsuccessful or partial write
+raises a typed error and the next writer supplies its own boundary. Keep the original fragment so the retention reader
+continues applying its existing malformed-row policy. No second repair write races with another writer.
+
+Alternatives: The existing JRA CLI validates admission events and bounds their payload. Retention's `io-light` start
+describes a cleanup run without claiming a JRA admission envelope. Its tree GC note can carry multiple removal
+diagnostics. Reusing the admission command would require a new compatible observer interface or lose evidence. Use the
+same framing protocol through the standard native file API until there is a compatible publisher interface. Inspecting
+the tail before appending races with another writer. A lock or replacing the file disturbs independent writers.
+
+Consequences: Framing adds blank lines. Retention's reader already skips them, but older JRA readers take fixed physical
+tails of 12,000 lines for live jobs, 400 for free-core estimation and 4,000 for reports. Those readers can lose recent
+records sooner even when the JSON still parses. The compatible JRA reader uses logical records and fails closed when
+its bounded scan cannot establish the window. This change preserves retention's manifest, event data and read policy.
+
+Rollout: Deploy the JRA reader with logical windows and fail-closed admission first. Before enabling framed writes,
+verify it on isolated legacy, framed and mixed ledgers, including recovery from extra blank lines and admission
+refusal when the bounded scan is insufficient. Roll out the compatible writer release to both Retention installations
+(the apply/guard runtime and the dedicated tmpfs collector) and verify each unit and its ledger events independently.
+Full protection requires every remaining writer of the shared ledger to use the new framing. If either writer needs
+a rollback, keep the compatible JRA reader installed. Earlier framed rows remain readable only with the correct
+logical horizon, even after a writer rolls back.
+
+Verification: `tools/node-retention/tests/test_ledger_schema.py` covers a torn legacy/JRA row before a retention
+append, a short retention append before a framed successor, physical line diagnostics and failed writes.

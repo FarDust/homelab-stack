@@ -17,6 +17,7 @@ from node_retention.domain.errors import (
     IncompleteTreeError,
     LedgerRowInvalidError,
     LedgerUnreadableError,
+    LedgerWriteError,
     PartialPruneError,
 )
 from node_retention.domain.ledger_rows import check_row
@@ -308,10 +309,21 @@ class JsonlLedger:
         return rows
 
     def append(self, row: dict[str, object]) -> None:
-        line = json.dumps(row, separators=(",", ":")) + "\n"
-        # One O_APPEND write per row; the ledger is advisory and never a lock.
-        with self._path.open("a", encoding="utf-8") as handle:
-            handle.write(line)
+        # Every writer supplies a read boundary in the same append as its row. See docs/adr/node_disk_retention_adr.md.
+        payload = ("\n" + json.dumps(row, separators=(",", ":")) + "\n").encode("utf-8")
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+        if os.name == "nt":
+            flags |= os.O_BINARY
+        try:
+            fd = os.open(self._path, flags, 0o666)
+            try:
+                written = os.write(fd, payload)
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            raise LedgerWriteError(f"cannot append to job ledger {self._path}: {exc.strerror}") from exc
+        if written != len(payload):
+            raise LedgerWriteError(f"short write to job ledger {self._path}: {written} of {len(payload)} bytes")
 
 
 class SystemClock:
