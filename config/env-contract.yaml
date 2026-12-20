@@ -1080,6 +1080,40 @@ variables:
   required: true
   description: ComfyUI user profile id the Inpainter web client sends as the comfy user (private identifier, set in the manager environment only).
   example: your_comfy_user_id
+- name: INPAINTER_DATA_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm database DSN secret delivered by the trusted deployment workflow.
+  example: '1'
+- name: INPAINTER_DATA_IMAGE
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: Inpainter data API image repository and release version tag.
+  example: example.invalid/registry/service:0.1.0
+- name: INPAINTER_DATA_IMAGE_DIGEST
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: The 64 hexadecimal digits of the signed release image's SHA-256 manifest digest.
+  example: '0000000000000000000000000000000000000000000000000000000000000000'
+- name: INPAINTER_DATA_ROUTE_ENABLED
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: false
+  default: 'false'
+  description: Registers the private HTTPS route once the deployment owner verifies the private edge policy.
+  example: 'false'
 - name: INPAINTER_WEB_IMAGE
   kind: literal
   owner: apps/inpainter-web
@@ -1736,6 +1770,7 @@ variables:
   - apps/finance-compass
   - apps/image-review
   - apps/image-review-web
+  - apps/inpainter-data
   - apps/inpainter-web
   - apps/japan-trip-assistant
   - apps/japan-trip-backend

@@ -1,0 +1,76 @@
+version: '3.9'
+# Inpainter data: per-user gallery, uploads, tags, modes and presets (docs/adr/inpainter_data_stack_adr.md).
+# Tailnet only: private host inpainter-data.${LOCAL_DOMAIN}; the API validates Keycloak JWTs on sync routes.
+# Environment: INPAINTER_DATA_IMAGE (versioned image), INPAINTER_DATA_IMAGE_DIGEST (SHA-256 hex), LOCAL_DOMAIN.
+# Swarm entry: inpainter_data_db_dsn_v<N> (database role created through cluster-utils db, DSN through trust-agent).
+services:
+  api:
+    image: ${INPAINTER_DATA_IMAGE:?err}@sha256:${INPAINTER_DATA_IMAGE_DIGEST:?err}
+    networks: [traefik, traefik-public]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 16777216
+    secrets:
+      - source: inpainter_data_db_dsn
+        target: inpainter_data_db_dsn
+        uid: '10001'
+        mode: 0400
+    environment:
+      INPAINTER_DATA_DATABASE_DSN_FILE: /run/secrets/inpainter_data_db_dsn
+      INPAINTER_DATA_ISSUERS: >-
+        [{"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "audience": "inpainter-data"}]
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.load.tier == light
+          - node.labels.node.ephemeral != true
+      resources:
+        reservations:
+          memory: 96M
+        limits:
+          memory: 384M
+          cpus: '0.5'
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 10
+        window: 300s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      labels:
+        - traefik.enable=${INPAINTER_DATA_ROUTE_ENABLED:-false}
+        - traefik.swarm.network=traefik-public
+        - traefik.swarm.lbswarm=true
+        - traefik.http.services.inpainter-data.loadbalancer.server.port=8000
+        - traefik.http.routers.inpainter-data.rule=Host(`inpainter-data.${LOCAL_DOMAIN?err}`)
+        - traefik.http.routers.inpainter-data.entrypoints=websecure
+        - traefik.http.routers.inpainter-data.tls=true
+        - traefik.http.routers.inpainter-data.tls.certresolver=le-dns
+        - traefik.http.routers.inpainter-data.service=inpainter-data
+        - traefik.http.routers.inpainter-data.middlewares=inpainter-data-rate@swarm,inpainter-data-cors@swarm
+        - traefik.http.middlewares.inpainter-data-rate.ratelimit.average=60
+        - traefik.http.middlewares.inpainter-data-rate.ratelimit.burst=120
+        # Only the web client's origin needs CORS; the phone and the Deck apps send no Origin header.
+        - traefik.http.middlewares.inpainter-data-cors.headers.accesscontrolalloworiginlist=https://inpainter-app.${LOCAL_DOMAIN?err}
+        - traefik.http.middlewares.inpainter-data-cors.headers.accesscontrolallowmethods=GET,POST,PUT,HEAD,OPTIONS
+        - traefik.http.middlewares.inpainter-data-cors.headers.accesscontrolallowheaders=Authorization,Content-Type
+        - traefik.http.middlewares.inpainter-data-cors.headers.accesscontrolmaxage=600
+        - traefik.http.middlewares.inpainter-data-cors.headers.addvaryheader=true
+networks:
+  traefik:
+    external: true
+  traefik-public:
+    external: true
+secrets:
+  inpainter_data_db_dsn:
+    external: true
+    name: inpainter_data_db_dsn_v${INPAINTER_DATA_DB_SECRET_VERSION:-1}
