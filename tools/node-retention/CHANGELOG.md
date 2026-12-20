@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.1
+
+- Append each retention ledger record together with its leading and trailing newline in one local append write. A previous
+  partial append stays isolated, the next complete record remains readable, and a short write reports failure.
+
 ## 0.15.0
 
 - New rule `build-output`, active by default in `plan`, `apply` and `guard`: in job dirs without Git below the CI job

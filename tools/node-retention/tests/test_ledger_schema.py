@@ -3,7 +3,9 @@ of the wrong type stops plan and apply instead of being skipped, so a live job a
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -11,7 +13,7 @@ import pytest
 from node_retention.adapters.local import JsonlLedger
 from node_retention.application.applying import Applier
 from node_retention.application.planning import Planner, Ports
-from node_retention.domain.errors import LedgerRowInvalidError, LedgerUnreadableError
+from node_retention.domain.errors import LedgerRowInvalidError, LedgerUnreadableError, LedgerWriteError
 from node_retention.domain.models import Category, Outcome
 from node_retention.domain.rules import running_job_paths
 from tests.fakes import (
@@ -175,3 +177,72 @@ def test_r16b_apply_re_reads_the_ledger_and_deletes_nothing(tmp_path: Path) -> N
     assert all("LedgerRowInvalidError" in e.detail and "field 'id'" in e.detail for e in manifest.entries)
     assert runs.rows[-1]["event"] == "end" and runs.rows[-1]["result"] == "exit=1"
     assert 'node_retention_last_run_success{host="node-a"} 0' in pub.files["node_retention_run.prom"]
+
+
+def test_retention_append_separates_torn_legacy_row_and_preserves_physical_offsets(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.jsonl"
+    prior = b'{"event":"end","id":"earlier"}\n'
+    legacy_fragment = b'{"ts":"2000-01-01T00:00:00Z","event":"start","id":"torn",'
+    path.write_bytes(prior + legacy_fragment)
+    row = {"event": "end", "id": "retention", "class": "io-light"}
+    ledger = JsonlLedger(path, malformed_tolerance_s=48 * 3600)
+
+    ledger.append(row)
+
+    assert path.read_bytes().startswith(prior + legacy_fragment + b"\n")
+    assert ledger.rows() == [{"event": "end", "id": "earlier"}, row]
+    assert ledger.skipped_lines == [2]
+    with pytest.raises(LedgerUnreadableError, match="line 2"):
+        JsonlLedger(path).rows()
+
+
+def test_retention_short_write_leaves_fragment_for_the_next_framed_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "ledger.jsonl"
+    before = b'{"event":"end","id":"earlier"}\n'
+    path.write_bytes(before)
+    real_write = os.write
+    fragment = b'\n{"ts":"2000-01-01T00:00:00Z","event":"start",'
+    calls = 0
+
+    def write_short(fd: int, data: bytes) -> int:
+        nonlocal calls
+        calls += 1
+        assert data.startswith(fragment)
+        return real_write(fd, data[: len(fragment)])
+
+    with monkeypatch.context() as patches:
+        patches.setattr(os, "write", write_short)
+        with pytest.raises(LedgerWriteError, match="short write"):
+            JsonlLedger(path).append({"ts": "2000-01-01T00:00:00Z", "event": "start", "id": "torn"})
+
+    assert calls == 1
+    assert path.read_bytes() == before + fragment
+    with path.open("ab", buffering=0) as stream:
+        stream.write(b'\n{"event":"end","id":"next-jra"}\n')
+
+    ledger = JsonlLedger(path, malformed_tolerance_s=48 * 3600)
+    assert ledger.rows() == [{"event": "end", "id": "earlier"}, {"event": "end", "id": "next-jra"}]
+    assert ledger.skipped_lines == [3]
+
+
+def test_retention_append_failure_produces_no_success_or_repair_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "ledger.jsonl", [{"event": "end", "id": "earlier"}])
+    before = path.read_bytes()
+    calls = 0
+
+    def write_full_disk(_fd: int, _data: bytes) -> int:
+        nonlocal calls
+        calls += 1
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(os, "write", write_full_disk)
+        with pytest.raises(LedgerWriteError, match="No space left on device"):
+            JsonlLedger(path).append({"event": "end", "id": "retention"})
+
+    assert calls == 1
+    assert path.read_bytes() == before
