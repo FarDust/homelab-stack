@@ -337,6 +337,7 @@ variables:
   owner: apps/supabase
   used_by:
   - apps/dist
+  - apps/inpainter-web
   - apps/supabase
   - devtools/notebooks
   - devtools/pr-agent

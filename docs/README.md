@@ -16,6 +16,7 @@
 ## App distribution
 
 - [Inpainter data API deployment](adr/inpainter_data_stack_adr.md)
+- [Inpainter Web sync connection policy](adr/inpainter_web_sync_csp_adr.md)
 
 - [Internal app-distribution origin](adr/app_distribution_internal_adr.md): circle 0 origin of the distribution circles, a signed F-Droid-style repository on a read-only host with Range/ETag and an add-only WebDAV publish host, rollback by republishing, no deletion by the publisher, index-key custody (tests in `tests/test_apps_dist_stack.py`).
 
