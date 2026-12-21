@@ -16,6 +16,12 @@ the existing private ingress. It stays unregistered by default so the container 
 HTTPS surface. Only the configured web client origin may make cross-origin requests. Readiness checks PostgreSQL.
 Application HTTP requests require the application's OIDC audience and role.
 
+For PostgreSQL, keep `sslmode=verify-full` in the managed DSN and set `PGSSLROOTCERT` to the image's OS CA
+bundle at `/etc/ssl/certs/ca-certificates.crt`. asyncpg uses an explicit root CA path with this SSL mode.
+This keeps hostname and certificate verification and gives the read-only container's non-root process a
+readable CA path. See the [asyncpg connection reference](https://magicstack.github.io/asyncpg/current/api/index.html).
+The immutable 0.1.0 image reproduced the missing-root error with the original settings. With the bundle set, the same image, network, DSN and query reported TLS active in `pg_stat_ssl`.
+
 Use a 96 MiB memory reservation and a 384 MiB memory limit. Swarm has no independent per-task swap setting.
 The node's existing swap policy applies. This stack leaves the node policy unchanged.
 
@@ -30,7 +36,8 @@ The node's existing swap policy applies. This stack leaves the node policy uncha
 Run the repository's Compose validation. Match the resulting image and digest to the signed release receipt.
 Verify the private edge policy while preparing rollout, then verify inside access and outside denial before
 enabling the client flag. With the first release running, verify health, PostgreSQL readiness and the migration
-receipt. Roll back if readiness fails even while the Swarm task is healthy.
+receipt. Verify that the managed connection uses TLS and that the image can read the configured CA bundle.
+Roll back if readiness fails even while the Swarm task is healthy.
 Use distinct QA subjects to verify that one user's sync records stay invisible to the other. Check auth and CORS
 in a clean browser session before evaluating the client flag for the intended user. Keep the feature dark until
 the checks pass.
