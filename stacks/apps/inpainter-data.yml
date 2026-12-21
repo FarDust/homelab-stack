@@ -22,6 +22,8 @@ services:
         mode: 0400
     environment:
       INPAINTER_DATA_DATABASE_DSN_FILE: /run/secrets/inpainter_data_db_dsn
+      # asyncpg needs an explicit CA bundle for verify-full. See docs/adr/inpainter_data_stack_adr.md.
+      PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
       INPAINTER_DATA_ISSUERS: >-
         [{"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "audience": "inpainter-data"}]
     deploy:
