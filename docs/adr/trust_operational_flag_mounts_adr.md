@@ -19,3 +19,9 @@ Deployments rendering this stack must supply both source-file variables. For rol
 ## Verification
 
 Check the environment contract and render without displaying values. Verify the two Swarm secret references, Trust Agent health and authorization through its consumer route. Treat unconfirmed side effects as unknown and preserve the prior release for rollback.
+
+## Inpainter owner scope
+
+The fixed Inpainter tags route consumes the existing versioned flag administration mount. A separate versioned Swarm secret contains the independently verified application owner subject and grants no account authority. Before mounting it, the manager compares the exact Keycloak subject against the enabled Inpainter queue and gallery owner rule. The route accepts only a realm administrator, the fixed production tags flag and that matched owner.
+
+For rollback, keep the prior image and credential references. The owner-only switch-off is separate from the image rollback. Verify the consumer evaluation for the owner, unrelated users and anonymous requests.

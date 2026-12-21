@@ -36,6 +36,8 @@ services:
       - FIREFLY_BASE_URL=https://fireflyiii.${LOCAL_DOMAIN?err}/api/v1
       - FIREFLY_PAT_FILE=/run/secrets/trust_agent_firefly_accounting_api_token
       - OPERATIONAL_FLAG_ADMIN_TOKEN_FILE=/run/secrets/trust_agent_unleash_admin
+      - INPAINTER_TAGS_FLAG_ADMIN_TOKEN_FILE=/run/secrets/trust_agent_unleash_admin
+      - INPAINTER_TAGS_OWNER_SUBJECT_FILE=/run/secrets/trust_agent_inpainter_tags_owner
       - OPERATIONAL_FLAG_SERVICE_SECRET_FILE=/run/secrets/trust_agent_japan_service_credential
       # Registry read tokens for the CI worker; registry identity is supplied by configuration.
       - REGISTRY_TOKEN_REPOSITORY=${TRUST_AGENT_REGISTRY_TOKEN_REPOSITORY:?err}
@@ -46,6 +48,8 @@ services:
     secrets:
       - source: trust_agent_unleash_admin
         target: trust_agent_unleash_admin
+      - source: trust_agent_inpainter_tags_owner
+        target: trust_agent_inpainter_tags_owner
       - source: trust_agent_japan_service_credential
         target: trust_agent_japan_service_credential
       - source: trust_agent_oidc_secret
@@ -148,6 +152,9 @@ services:
         - "traefik.swarm.network=trust-internal"
 
 secrets:
+  trust_agent_inpainter_tags_owner:
+    name: trust_agent_inpainter_tags_owner-${TRUST_AGENT_CONFIG_VERSION:?err}
+    file: ../../secrets/inpainter-launcher/trust-tags-owner-subject
   trust_agent_unleash_admin:
     name: trust_agent_unleash_admin-${TRUST_AGENT_CONFIG_VERSION:?err}
     file: ${TRUST_AGENT_UNLEASH_ADMIN_SECRET_FILE:?err}
