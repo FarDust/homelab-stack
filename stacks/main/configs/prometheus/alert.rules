@@ -621,6 +621,36 @@ groups:
       description: "Healthchecks time out and Swarm restarts services at this level. Read the manager-admission-guard ledger (/var/lib/manager-admission-guard/decisions.jsonl) and the user.slice processes (agent test runs, builds) before touching services."
       runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/manager_admission_guard_adr.md"
 
+# Fast block-I/O pressure alert (frost-fang saturation, 2026-12-22 21:25Z to 21:42Z). HostIoPressureSustained needs 30 % for 30 minutes
+# and cannot fire inside a 17 minute event that makes healthchecks time out. node_pressure_io_waiting_seconds_total is the
+# node-exporter counter of /proc/pressure/io "some"; its 1 m rate x 100 is the percentage of time some task waited on I/O.
+# The annotation names the top container writers from cAdvisor (container_fs_writes_bytes_total) when the alert fires.
+# See docs/adr/node_block_io_pressure_alert_adr.md.
+- name: node-block-io-pressure
+  rules:
+  - record: node:io_psi_some_pct:rate1m
+    expr: |
+      100 * rate(node_pressure_io_waiting_seconds_total[1m])
+        * on (job, instance) group_left (nodename) node_uname_info
+  - record: container:fs_writes_bytes:rate2m
+    # cAdvisor reports the same I/O on every layer of a stacked device (dm-5 over sdc, plus the cache disk), so take the busiest
+    # device per container instead of summing them.
+    expr: max by (name) (rate(container_fs_writes_bytes_total{name!=""}[2m]))
+  # container_fs_io_time_seconds_total is the device's busy time (identical for every container on one device), so it cannot rank
+  # containers; read bytes can saturate a disk as well.
+  - record: container:fs_reads_bytes:rate2m
+    expr: max by (name) (rate(container_fs_reads_bytes_total{name!=""}[2m]))
+  - alert: NodeBlockIoPressureHigh
+    expr: node:io_psi_some_pct:rate1m > 40
+    for: 3m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: 'Block I/O pressure on {{ $labels.nodename }}: {{ $value | printf "%.0f" }} % of time some task waited on I/O (PSI some > 40 % for 3 min)'
+      description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): {{ range query "topk(3, container:fs_writes_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}top container readers: {{ range query "topk(3, container:fs_reads_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md"
+
 # Finance Compass scheduled Firefly sync (apps-finance-compass_sync, twice daily in America/Santiago).
 # Decision: FarDust/finance-compass docs/adr/private_deployment_adr.md ("Scheduled Firefly sync in the cluster").
 - name: finance-compass-sync
