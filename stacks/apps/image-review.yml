@@ -5,6 +5,8 @@ version: '3.9'
 #
 # Environment (.env): IMAGE_REVIEW_IMAGE (image with digest), LOCAL_DOMAIN.
 # Swarm secret: image_review_db_dsn_v<N> (secrets/image-review/postgres_dsn, cluster-utils db write-dsn).
+# S3 (service 0.8.0): needs secrets/image-review/s3_access_key and s3_secret_key on the deploying manager (bucket-scoped
+# RustFS user for bucket image-review, not the root key). IMAGE_REVIEW_BLOB_STORE_MODE (default postgres) is the cutover flag.
 services:
   api:
     image: ${IMAGE_REVIEW_IMAGE?err}
