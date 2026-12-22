@@ -23,7 +23,9 @@ Node facts measured on 2026-12-22: RTX 5090 with 32 607 MiB, 13 628 MiB already 
 4. Weights: quantisation `UD-IQ2_M` (26.6 GB in two shards). Stored on the node's own guest disk at `/var/lib/ai-models/qwen4-35b-a3b-abliterated`, mounted read-only through a local-driver bind volume whose directory is an environment default. Not on Windows drives, not in the Docker data root (13 GB free), not on the rclone bucket (egress).
 5. Flags: `--jinja` (tool calling), `--flash-attn on`, `--parallel 1`, `--n-gpu-layers 99`, expert placement and context set from the measurements below.
    Memory budget: limit 8G, reservation 2G. The weights are memory-mapped file pages (reclaimable page cache) and the engram table is read lazily from disk, so the resident set is the CPU-side experts plus buffers. Swarm has no per-task swap knob; the intended swap budget is none, so the limit protects the host commit rather than relying on swap.
-6. Client path: OpenChamber and OpenCode call the Traefik route directly (`/v1/chat/completions`, OpenAI-compatible); the LiteLLM route is not added. See Alternatives and Verification.
+6. Client path (decision, supersedes the first draft that skipped LiteLLM): the dual path is the decision. OpenChamber and OpenCode reach each model both through LiteLLM (`qwen4-35b-a3b-abliterated`, `qwen4-35b-a3b`, with `disable_background_health_check: true` and `health_check_skip_disabled_background_models: true` so the gateway never wakes the engine) and directly against the Traefik/Sablier route. Both paths wake through Sablier.
+7. Competitor: the original model `unsloth/Qwen4-35B-A3B-GGUF` runs as `llamacpp-qwen4-unsloth` with the same image, flags and quantisation, in its own Sablier group. Both services share the one 5090, so only one is awake at a time; Sablier sleeps the idle one after 10 minutes.
+8. Final flags: `--jinja --ctx-size 65536 --n-cpu-moe 22 --n-gpu-layers 99 --flash-attn on --parallel 1 --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --spec-type draft-mtp --spec-draft-n-max 2`. The 64k context is required because OpenCode sends about 61k tokens of system prompt and tool definitions; at 8192 it fails with "request exceeds the available context size". With 65536 tokens, 22 CPU expert layers load on the shared card (about 10.5 GB of VRAM); 12 layers fail to create the context.
 
 ## Quantisation choice
 
@@ -55,7 +57,30 @@ The card is shared with the desktop and ComfyUI (13.6 GB in use at the measureme
 
 ## Verification
 
-Filled in at deploy time; see the pull request description for the measured wake, completion, tokens per second, VRAM and sleep timings.
+Measured on 2026-12-22 on the RTX 5090 node, `UD-IQ2_M`, MTP on, same image digest for both models.
+
+| Metric | Abliterated, direct | Abliterated, LiteLLM | Original (Unsloth), direct | Original, LiteLLM |
+| --- | --- | --- | --- | --- |
+| Prefill, 2.9k prompt tokens | 246 to 287 tok/s | not clean | 1168 tok/s (warm) | 19 tok/s (cold cache) |
+| Decode | 12 to 24 tok/s | similar | 20.6 tok/s | 5.1 tok/s (first run) |
+| Stream TTFT | 2.3 s (11.9 s cold prompt) | 2.8 s | 2.2 s | 4.4 s |
+| Tools: single, multi-step, parallel | pass | pass | pass | pass |
+| Tools: malformed-argument recovery | partial (retries with `path`) | partial | partial | partial |
+| Tools: 20 repeats | 20/20 | 20/20 | 20/20 | 20/20 |
+| Prompts: Spanish, coding, instruction, retrieval | pass | pass | pass | not run |
+| Cold wake via Sablier | 439 s (two OOM restarts first) | - | 76 s | - |
+
+Sablier: a POST to the route scaled the service from 0 to 1 and held the request until `/health` passed; a `GET /v1/models` on the cold service returned 502 in 3.8 s and left replicas at 0. The abliterated service returned to 0/0 at 20:05 UTC, about 10 minutes after its last request (`instance expired` in the Sablier log).
+
+LiteLLM overhead: tool-battery outcomes are identical on both paths; the timing columns are not a clean comparison because LiteLLM runs were taken at different cache states. The gateway adds one hop and no failures were observed.
+
+Limits of this verification:
+
+- vLLM, SGLang, ik_llama.cpp, the 3-bit rows and Q4/Q5 rows were not run: the guest root disk had 9 to 11 GB free and Windows commit free fell to 7.4 GB. llama.cpp mainline is the default because it is the only runtime with verified Qwen4 support here.
+- Equal-footprint quantisation pairs were not run for the same reason.
+- The low-VRAM profile measured is `--n-cpu-moe 20` at 8k context (about 9 GB of VRAM); 12 layers on the GPU is faster but fails to allocate when ComfyUI holds memory.
+- The real OpenCode run with a read tool failed at an 8192 context (101k tokens requested) and was retried at 65536 after this change; the node's WSL VM was re-created during that retry (Hyper-V switch events at 18:21 and 18:25 Santiago time), so the run was not completed. Treat OpenCode-through-llama.cpp as unverified until it is rerun.
+- Default recommendation: the original Unsloth model for general use (equal tool results, faster cold wake in this run); the abliterated model stays installed and served as published for the cases that need it.
 
 ## Rollback
 
