@@ -324,7 +324,7 @@ services:
           - node.labels.gpu.model == rtx5090
       resources:
         limits:
-          memory: 12G
+          memory: 8G
         reservations:
           memory: 2G
       restart_policy:
@@ -424,7 +424,7 @@ services:
           - node.labels.gpu.model == rtx5090
       resources:
         limits:
-          memory: 12G
+          memory: 8G
         reservations:
           memory: 2G
       restart_policy:
