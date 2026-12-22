@@ -267,6 +267,23 @@ groups:
       summary: "Host {{ $labels.instance }} has low swap available"
       description: "{{ $labels.instance }} has less than 25% swap free for more than 10 minutes. Check Netdata, memory-heavy workloads, recent deploys, and swap growth before changing placements or host daemons."
 
+  # The CI job gate refuses a job (exit 75) once SwapFree is under 3 GiB and the headroom after the job is short
+  # (LANES_MIN_SWAP_FREE_KB, host-config/ci-job-admission). On 2026-12-22 cold tmpfs pages of finished lanes held
+  # 4.8 GB of swap. Compare `df /dev/shm` with the node exporter's Shmem, run `node-retention shm-gc --dry-run` and read
+  # its skipped reasons. See docs/adr/node_disk_retention_adr.md, "Regenerable subtrees and finished-lane directories".
+  - alert: HostSwapFreeBelowGateFloor
+    expr: |
+      node_memory_SwapTotal_bytes > 0
+      and on(instance, job)
+      (node_memory_SwapFree_bytes < 3 * 1024 * 1024 * 1024)
+    for: 10m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Host {{ $labels.instance }} has under 3 GiB of swap free"
+      description: "{{ $labels.instance }} has had less than 3 GiB of swap free for 10 minutes, the floor below which the CI job gate refuses jobs. Find what holds the swap: per-process VmSwap, and tmpfs pages (/dev/shm used well above Shmem in meminfo means swapped-out tmpfs files). Reclaim finished-lane scratch through node-retention shm-gc; a lock or lower concurrency is not the fix."
+
   # A saturated disk makes every job on the node slow; investigate the consumer
   # instead of queueing work behind it. See docs/adr/hdd_node_io_budget_adr.md.
   - alert: HostIoPressureSustained

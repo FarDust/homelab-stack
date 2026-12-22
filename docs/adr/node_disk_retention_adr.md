@@ -719,3 +719,49 @@ logical horizon, even after a writer rolls back.
 
 Verification: `tools/node-retention/tests/test_ledger_schema.py` covers a torn legacy/JRA row before a retention
 append, a short retention append before a framed successor, physical line diagnostics and failed writes.
+
+## Regenerable subtrees and finished-lane directories (0.16.0, 2026-12-22)
+
+Context: on a CI build node swap sat at 15.7 of 16 GB and the job gate refused a declared 5 GB job after its whole
+admission window (`SwapFree 611 MB < 3072 MB`, exit 75). About 4.8 GB of that swap was tmpfs pages: files under
+`/dev/shm` are swap-backed, and memory pressure pushed finished lanes' scratch there, where it sat cold. Two gaps in
+`shm-gc` explained why the hourly collector left it: (1) a tree holding a bare Git repository or unpushed refs is kept
+whole by source custody, although most of its bytes were a regenerable `.venv` or test scratch; (2) directories
+directly under `/dev/shm` followed only the 48 h stray window, however clearly their lane had ended, and the stray
+rule also kept the custody-guarded ones whole. The gate itself behaved as designed (`gate_admission_rules_adr.md`).
+
+Decision. (1) A tree kept because source custody found work kept nowhere else (not one whose custody is unknown)
+gives up its regenerable subtrees: directories named in `shm_regenerable_names` (`.venv`, `node_modules`,
+`.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `pytest-of-*`; runner-specific names such as a test base temp are added
+through `NODE_RETENTION_SHM_REGENERABLE_NAMES`), found by the `FileSystem.find_dirs` port at most six levels down,
+outermost only, never inside `.git`, through a link or onto another filesystem mounted in the tree, and at least
+16 MiB; the names are validated (no path, `.git` or catch-all glob). The cap pass never reclaims parts: a tree it
+reaches for size goes whole or stays. Each subtree goes through the planner's gate
+again (idle window of the rule that reached the tree, open file, container mount, running job, socket) and through its
+own custody check, so a repository nested in it keeps it, and the applier repeats both just before removal. Bare
+repositories, refs, bundles, receipts and evidence beside the subtree stay. A tree held open by a process, of a running
+lane, or with unknown custody gives up nothing. (2) A directory directly under `/dev/shm` whose name starts with a
+finished lane of the job ledger uses the job-tree window (`shm_idle_minutes`, 120), and one whose name carries a pid
+(`<label>-<pid>` or `<label>-<pid>-<suffix>`, the pid directly after the label, 5 to 7 digits up to `pid_max`) that no longer exists uses `shm_dead_idle_hours` (1). Every
+other directory keeps the 48 h window. Ownership, symlink, socket, running-job and custody checks are those of the
+stray rule. (3) The `HostSwapFreeBelowGateFloor` alert fires when `SwapFree` stays under 3 GiB for 10 minutes, the
+floor the gate itself uses; it reads the node exporter, so no exporter or metric code was added (library-first).
+
+Alternatives: deleting a whole custody-kept tree after pushing or bundling its refs elsewhere (the commits were on no
+remote; the evidence is not ours to discard); matching `.venv` by name without a custody check of the subtree (a
+repository nested in a dependency directory is already a tested custody case); a shorter stray window for every
+directory (a read refreshes an atime only once per day under `relatime`, so a reader could be missed; the lane and pid
+signals are exact); a `tmpfs` size cap on `/dev/shm` itself (changes every job's behavior and fails writes instead of
+reclaiming cold pages); an alert on tmpfs share inside the rule (the node exporter has no per-tree share, the
+description names the check).
+
+Consequences: a custody-kept tree stays on tmpfs with its repositories and evidence, and its next run recreates the
+venv with `uv sync`. A directory named `<lane>-<anything>` of a finished lane loses its window from 48 h to 2 h, so jobs
+that park results there must write them elsewhere; the ledger lane must be known for the shortcut, and an active lane
+keeps the 48 h window. A pid-like number in a name (5 to 7 digits) reads as a dead creator: the 1 h window still needs
+no open file, mount or running job, and custody keeps any repository work.
+
+Verification: `tools/node-retention/tests/test_shm_regenerable_and_lane_dirs.py` (the cases above, the real
+`LocalFileSystem.find_dirs` and `GitCustody` on a bare repository), `tests/prometheus/low-swap-alerts.test.yml` (promtool).
+On the node after deployment: `node-retention shm-gc --dry-run` lists the subtrees with reason "regenerable subtree of a
+tree kept for source custody"; SwapFree is recorded over 24 h before and after.
