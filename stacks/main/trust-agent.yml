@@ -45,6 +45,8 @@ services:
       - REGISTRY_TOKEN_INDEX_URL=${TRUST_AGENT_REGISTRY_TOKEN_INDEX_URL:?err}
       - REGISTRY_TOKEN_LIFETIME_S=600
       - REGISTRY_TOKEN_SOURCE_CREDENTIALS_FILE=/run/secrets/trust_agent_gcp_registry_token_source
+      # Node-IP check OFF by Gabriel verdict of card 3802cd65 (Swarm ingress rewrites the source to 10.0.0.2); rollback: true. See docs/adr/federated_agent_identities_adr.md.
+      - FEDERATED_ENFORCE_NODE_IP=false
     secrets:
       - source: trust_agent_unleash_admin
         target: trust_agent_unleash_admin
