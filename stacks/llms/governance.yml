@@ -284,11 +284,11 @@ services:
       - "8080"
       - --jinja
       - --ctx-size
-      - "8192"
+      - "65536"
       - --n-gpu-layers
       - "99"
       - --n-cpu-moe
-      - "12"
+      - "22"
       - --flash-attn
       - "on"
       - --parallel
@@ -384,11 +384,11 @@ services:
       - "8080"
       - --jinja
       - --ctx-size
-      - "8192"
+      - "65536"
       - --n-gpu-layers
       - "99"
       - --n-cpu-moe
-      - "12"
+      - "22"
       - --flash-attn
       - "on"
       - --parallel
