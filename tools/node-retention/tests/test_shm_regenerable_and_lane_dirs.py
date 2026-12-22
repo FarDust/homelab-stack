@@ -277,7 +277,11 @@ def test_local_find_dirs_does_not_enter_another_filesystem(tmp_path: Path, monke
 
     class OtherDevice:
         def __init__(self, st: os.stat_result) -> None:
+            self._st = st
             self.st_dev = st.st_dev + 1
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self._st, name)
 
     def lstat(path, *args, **kwargs):
         st = real_lstat(path, *args, **kwargs)
