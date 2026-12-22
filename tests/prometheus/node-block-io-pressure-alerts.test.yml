@@ -1,0 +1,72 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 15s
+tests:
+  # Sustained 60 % block I/O wait on one node while two containers write: the alert fires after 3 minutes and its
+  # annotation names the top writers from cAdvisor (10 MiB/s and 1 MiB/s, which humanize1024 prints as 1024kiB/s after float rounding) and their device busy time (50 % and 10 %).
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="10.0.0.9:9100"}'
+        values: '0+9x400'
+      - series: 'node_uname_info{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+        values: '1x400'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="il-gate-heavy",device="/dev/dm-5"}'
+        values: '0+157286400x400'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="main-db_postgres.1.abc",device="/dev/dm-5"}'
+        values: '0+15728640x400'
+      - series: 'container_fs_io_time_seconds_total{job="cadvisor",instance="10.0.0.5:8080",name="il-gate-heavy",device="/dev/dm-5"}'
+        values: '0+7.5x400'
+      - series: 'container_fs_io_time_seconds_total{job="cadvisor",instance="10.0.0.5:8080",name="main-db_postgres.1.abc",device="/dev/dm-5"}'
+        values: '0+1.5x400'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NodeBlockIoPressureHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: NodeBlockIoPressureHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              instance: 10.0.0.9:9100
+              nodename: build-node
+            exp_annotations:
+              summary: 'Block I/O pressure on build-node: 60 % of time some task waited on I/O (PSI some > 40 % for 3 min)'
+              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): il-gate-heavy 10MiB/s; main-db_postgres.1.abc 1024kiB/s; top by device busy time: il-gate-heavy 50%; main-db_postgres.1.abc 10%; Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+              runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md
+
+  # 20 % of the time waiting on I/O is busy but below the 40 % threshold.
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="10.0.0.9:9100"}'
+        values: '0+3x400'
+      - series: 'node_uname_info{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+        values: '1x400'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: NodeBlockIoPressureHigh
+        exp_alerts: []
+
+  # Recording rules: per-node PSI percentage, and the busiest device per container (dm-5 and sdc carry the same writes).
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="10.0.0.9:9100"}'
+        values: '0+9x400'
+      - series: 'node_uname_info{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+        values: '1x400'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="il-gate-heavy",device="/dev/dm-5"}'
+        values: '0+157286400x400'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="il-gate-heavy",device="/dev/sdc"}'
+        values: '0+157286400x400'
+    promql_expr_test:
+      - expr: node:io_psi_some_pct:rate1m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'node:io_psi_some_pct:rate1m{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+            value: 60
+      - expr: container:fs_writes_bytes:rate2m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'container:fs_writes_bytes:rate2m{name="il-gate-heavy"}'
+            value: 10485759.999999998
