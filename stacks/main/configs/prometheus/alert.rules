@@ -636,8 +636,10 @@ groups:
     # cAdvisor reports the same I/O on every layer of a stacked device (dm-5 over sdc, plus the cache disk), so take the busiest
     # device per container instead of summing them.
     expr: max by (name) (rate(container_fs_writes_bytes_total{name!=""}[2m]))
-  - record: container:fs_io_time_seconds:rate2m
-    expr: max by (name) (rate(container_fs_io_time_seconds_total{name!=""}[2m]))
+  # container_fs_io_time_seconds_total is the device's busy time (identical for every container on one device), so it cannot rank
+  # containers; read bytes can saturate a disk as well.
+  - record: container:fs_reads_bytes:rate2m
+    expr: max by (name) (rate(container_fs_reads_bytes_total{name!=""}[2m]))
   - alert: NodeBlockIoPressureHigh
     expr: node:io_psi_some_pct:rate1m > 40
     for: 3m
@@ -646,7 +648,7 @@ groups:
       tier: maintenance
     annotations:
       summary: 'Block I/O pressure on {{ $labels.nodename }}: {{ $value | printf "%.0f" }} % of time some task waited on I/O (PSI some > 40 % for 3 min)'
-      description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): {{ range query "topk(3, container:fs_writes_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}top by device busy time: {{ range query "topk(3, container:fs_io_time_seconds:rate2m)" }}{{ .Labels.name }} {{ .Value | humanizePercentage }}; {{ end }}Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+      description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): {{ range query "topk(3, container:fs_writes_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}top container readers: {{ range query "topk(3, container:fs_reads_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
       runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md"
 
 # Finance Compass scheduled Firefly sync (apps-finance-compass_sync, twice daily in America/Santiago).
