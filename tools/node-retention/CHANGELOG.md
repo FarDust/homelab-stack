@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.16.0
+
+- Fix (reclaim): a tmpfs tree that source custody keeps (a bare repository, unpushed refs, uncommitted work) now gives
+  up its regenerable subtrees. `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` and
+  `pytest-of-*` of at least 16 MiB are candidates behind the same idle, open-file, mount and running-job gates as the
+  tree, plus a custody check of the subtree itself (a repository nested in it keeps it). The repositories, refs, bundles
+  and evidence files beside them stay. A tree whose custody is unknown gives up nothing. Settings:
+  `NODE_RETENTION_SHM_REGENERABLE_NAMES` (JSON list; `[]` disables the rule, extend it with runner-specific scratch
+  names), `..._DEPTH` (6), `..._MIN_MIB` (16). On 2026-12-22 this kind of tree kept about 4.8 GB of cold swap-backed pages
+  and the CI gate refused jobs (`SwapFree` 611 MB).
+- Fix (scope): a directory directly under `/dev/shm` whose name starts with a finished lane of the job ledger goes after
+  `shm_idle_minutes` (120 min) instead of the 48 h stray window; one that names a dead pid (`<label>-<pid>-<suffix>`)
+  goes after `shm_dead_idle_hours` (1 h). Custody, open-file, mount, socket, running-job and ownership checks are unchanged.
+- New alert `HostSwapFreeBelowGateFloor` (`SwapFree` under 3 GiB for 10 minutes, the CI gate's own floor), with a
+  promtool test in `tests/prometheus/low-swap-alerts.test.yml`. The signal is the node exporter's, no new exporter.
+- `FileSystem.find_dirs` port method (`LocalFileSystem`, `FakeFs`).
+
 ## 0.15.1
 
 - Append each retention ledger record together with its leading and trailing newline in one local append write. A previous

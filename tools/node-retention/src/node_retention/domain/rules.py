@@ -26,6 +26,22 @@ def job_pid(dir_name: str) -> int | None:
     return int(match.group("pid")) if match else None
 
 
+PID_TOKEN = re.compile(r"^\d{5,7}$")
+PID_MAX = 4_194_304  # the Linux ceiling of `kernel.pid_max`
+
+
+def stray_name_pid(dir_name: str) -> int | None:
+    """First dash- or underscore-separated token of a name that reads as a pid (5 to 7 digits up to `pid_max`).
+
+    Job runners name scratch `<label>-<pid>-<suffix>`. The token is only a hint that a creator may be gone: the
+    caller still applies the idle window, the open-file and mount checks and Git custody.
+    """
+    for token in re.split(r"[-_]", dir_name):
+        if PID_TOKEN.match(token) and 0 < int(token) <= PID_MAX:
+            return int(token)
+    return None
+
+
 def pytest_run_pid(dir_name: str) -> int | None:
     """PID encoded in a pytest owned-scratch directory name (`run-<pid>-<random>`), if any."""
     match = PYTEST_RUN_DIR.match(dir_name)
