@@ -95,7 +95,8 @@ class ShmTreePolicy:
             for path, _ in sorted(waiting, key=lambda item: (item[0] in kept_for_lane, item[1].newest_ts)):
                 if remaining <= s.shm_cap_bytes:
                     break
-                cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_cap_min_idle_minutes * MINUTE)
+                # The cap may reach a tree whose lane still runs: such a tree gives up nothing but its whole self.
+                cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_cap_min_idle_minutes * MINUTE, reclaim=False)
                 if cand is not None:
                     chosen.append(cand)
                     remaining -= cand.size_bytes
@@ -255,7 +256,14 @@ class ShmTreePolicy:
             return
         reason = f"regenerable subtree of a tree kept for source custody ({kept_for})"
         for sub in p.fs.find_dirs(tree, s.shm_regenerable_names, s.shm_regenerable_depth):
-            if sub in self._reclaimed or p.fs.stats(sub).size_bytes < s.shm_regenerable_min_mib * 1024**2:
+            if sub in self._reclaimed:
+                continue
+            try:
+                if p.fs.stats(sub).size_bytes < s.shm_regenerable_min_mib * 1024**2:
+                    continue
+            except IncompleteTreeError as exc:
+                # A subtree that changes while it is read is in use; it must not stop the rest of the run.
+                self._skipped.append(Skipped(path=sub, size_bytes=0, reason=f"unreadable while judged: {exc}"))
                 continue
             cand = self._gate(sub, Category.SHM, 0.0, reason, idle_s, reclaim=False)
             if cand is not None:

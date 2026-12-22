@@ -734,13 +734,15 @@ Decision. (1) A tree kept because source custody found work kept nowhere else (n
 gives up its regenerable subtrees: directories named in `shm_regenerable_names` (`.venv`, `node_modules`,
 `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `pytest-of-*`; runner-specific names such as a test base temp are added
 through `NODE_RETENTION_SHM_REGENERABLE_NAMES`), found by the `FileSystem.find_dirs` port at most six levels down,
-outermost only, never inside `.git` or through a link, and at least 16 MiB. Each subtree goes through the planner's gate
+outermost only, never inside `.git`, through a link or onto another filesystem mounted in the tree, and at least
+16 MiB; the names are validated (no path, `.git` or catch-all glob). The cap pass never reclaims parts: a tree it
+reaches for size goes whole or stays. Each subtree goes through the planner's gate
 again (idle window of the rule that reached the tree, open file, container mount, running job, socket) and through its
 own custody check, so a repository nested in it keeps it, and the applier repeats both just before removal. Bare
 repositories, refs, bundles, receipts and evidence beside the subtree stay. A tree held open by a process, of a running
 lane, or with unknown custody gives up nothing. (2) A directory directly under `/dev/shm` whose name starts with a
 finished lane of the job ledger uses the job-tree window (`shm_idle_minutes`, 120), and one whose name carries a pid
-(`<label>-<pid>-<suffix>`, 5 to 7 digits up to `pid_max`) that no longer exists uses `shm_dead_idle_hours` (1). Every
+(`<label>-<pid>` or `<label>-<pid>-<suffix>`, the pid directly after the label, 5 to 7 digits up to `pid_max`) that no longer exists uses `shm_dead_idle_hours` (1). Every
 other directory keeps the 48 h window. Ownership, symlink, socket, running-job and custody checks are those of the
 stray rule. (3) The `HostSwapFreeBelowGateFloor` alert fires when `SwapFree` stays under 3 GiB for 10 minutes, the
 floor the gate itself uses; it reads the node exporter, so no exporter or metric code was added (library-first).

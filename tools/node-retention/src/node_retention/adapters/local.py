@@ -43,6 +43,10 @@ class LocalFileSystem:
 
     def find_dirs(self, path: str, names: list[str], max_depth: int) -> list[str]:
         found: list[str] = []
+        try:
+            root_dev = os.lstat(path).st_dev
+        except FileNotFoundError:
+            return []
         # A folder that cannot be listed is passed over: onerror=None skips it, so nothing in it is proposed.
         for current, dirs, _files in os.walk(path, followlinks=False):
             depth = len(Path(current).relative_to(path).parts) + 1
@@ -50,6 +54,12 @@ class LocalFileSystem:
             for name in sorted(dirs):
                 full = os.path.join(current, name)
                 if name == ".git" or os.path.islink(full):
+                    continue
+                try:
+                    # Another filesystem mounted inside the tree is not the tree's to remove from.
+                    if os.lstat(full).st_dev != root_dev:
+                        continue
+                except FileNotFoundError:
                     continue
                 if any(fnmatch(name, glob) for glob in names):
                     found.append(full)

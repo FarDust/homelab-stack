@@ -105,6 +105,24 @@ def test_applying_removes_only_the_regenerable_subtrees_and_keeps_custody_and_ev
     assert fs.exists(f"{tree}/dep.git") and fs.exists(f"{tree}/evidence.json")
 
 
+def test_the_cap_does_not_reclaim_inside_a_tree_of_a_running_lane(tmp_path: Path) -> None:
+    # Review finding: the cap pass reaches trees whose lane still runs; it may take them whole, never their parts.
+    fs = FakeFs(root_free=20 * GIB)
+    tree = f"{ROOT}/busy-g1"
+    fs.add(tree, 10 * GIB, 100 * 60.0)
+    fs.add(f"{tree}/dep.git", MB, 100 * 60.0)
+    fs.add(f"{tree}/.venv", 600 * MB, 100 * 60.0)
+    rows = [_row("start", "b", "busy", pid=7)]
+    _, _, plan = _plan(tmp_path, fs, FakeCustody(work={tree: BARE}), rows, FakeProcs(alive={7}))
+    assert plan.candidates == []
+
+
+@pytest.mark.parametrize("name", ["", "*", "**", "a/b", ".git"])
+def test_regenerable_names_must_be_specific(tmp_path: Path, name: str) -> None:
+    with pytest.raises(ValueError, match="shm_regenerable_names"):
+        make_settings(tmp_path, shm_regenerable_names=[name])
+
+
 def test_a_subtree_that_holds_unpreserved_git_work_of_its_own_is_kept(tmp_path: Path) -> None:
     fs = FakeFs(root_free=20 * GIB)
     tree = f"{ROOT}/fix1-g1"
@@ -220,6 +238,8 @@ def test_a_finished_lane_directory_with_unpreserved_work_is_kept_under_the_same_
         ("build-20261220", None),
         ("pr451-wip", None),
         ("x-9999999-y", None),
+        ("export-2026-12345-x", None),  # the pid must directly follow the label
+        ("12345-run", None),
     ],
 )
 def test_pid_in_a_directory_name(name: str, pid: int | None) -> None:
@@ -234,7 +254,7 @@ def test_local_find_dirs_returns_outermost_matches_and_never_enters_git_or_links
     (tmp_path / "a" / "web" / "node_modules" / "pkg").mkdir(parents=True)
     (tmp_path / "a" / ".git" / "node_modules").mkdir(parents=True)
     (tmp_path / "deep" / "1" / "2" / "3" / "4" / "node_modules").mkdir(parents=True)
-    (tmp_path / "pytest-of-atelo" / "pytest-0").mkdir(parents=True)
+    (tmp_path / "pytest-of-user" / "pytest-0").mkdir(parents=True)
     try:
         (tmp_path / "link").symlink_to(tmp_path / "a" / "web", target_is_directory=True)
         (tmp_path / "b").mkdir()
@@ -245,9 +265,27 @@ def test_local_find_dirs_returns_outermost_matches_and_never_enters_git_or_links
     assert found == [
         str(tmp_path / "a" / ".venv"),
         str(tmp_path / "a" / "web" / "node_modules"),
-        str(tmp_path / "pytest-of-atelo"),
+        str(tmp_path / "pytest-of-user"),
     ]
     assert LocalFileSystem().find_dirs(str(tmp_path / "absent"), ["node_modules"], 3) == []
+
+
+def test_local_find_dirs_does_not_enter_another_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "mounted" / "node_modules").mkdir(parents=True)
+    (tmp_path / "plain" / "node_modules").mkdir(parents=True)
+    real_lstat = os.lstat
+
+    class OtherDevice:
+        def __init__(self, st: os.stat_result) -> None:
+            self.st_dev = st.st_dev + 1
+
+    def lstat(path, *args, **kwargs):
+        st = real_lstat(path, *args, **kwargs)
+        return OtherDevice(st) if os.fspath(path).endswith("mounted") else st
+
+    monkeypatch.setattr("node_retention.adapters.local.os.lstat", lstat)
+    found = LocalFileSystem().find_dirs(str(tmp_path), ["node_modules"], 3)
+    assert found == [str(tmp_path / "plain" / "node_modules")]
 
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")

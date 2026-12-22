@@ -155,6 +155,15 @@ class Settings(BaseSettings):
     def _empty_disables_strays(cls, value: object) -> object:
         return None if value == "" else value
 
+    @field_validator("shm_regenerable_names")
+    @classmethod
+    def _regenerable_names_are_specific(cls, names: list[str]) -> list[str]:
+        """A name is one directory name or glob: never a path, `.git`, or a pattern that matches everything."""
+        for name in names:
+            if not name.strip("*?") or "/" in name or name == ".git":
+                raise ValueError(f"shm_regenerable_names holds {name!r}: use specific directory names or globs")
+        return names
+
     @model_validator(mode="after")
     def _pytest_scratch_is_bounded(self) -> Settings:
         """A zero idle gate would delete a run that just failed; a non-positive cap would delete every dead run."""
