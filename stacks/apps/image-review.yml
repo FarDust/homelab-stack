@@ -40,7 +40,7 @@ services:
       # Cutover flag (docs/adr/s3_object_store_adr.md): keep postgres until the RustFS restore check and the migration are
       # verified; then set IMAGE_REVIEW_BLOB_STORE_MODE=s3 in the manager .env. The S3 values below are inert while postgres.
       IMAGE_REVIEW_BLOB_STORE: ${IMAGE_REVIEW_BLOB_STORE_MODE:-postgres}
-      IMAGE_REVIEW_S3_ENDPOINT_URL: http://main-rustfs_rustfs:9000
+      IMAGE_REVIEW_S3_ENDPOINT_URL: http://rustfs:9000
       IMAGE_REVIEW_S3_BUCKET: image-review
       IMAGE_REVIEW_S3_ACCESS_KEY_FILE: /run/secrets/image_review_s3_access_key
       IMAGE_REVIEW_S3_SECRET_KEY_FILE: /run/secrets/image_review_s3_secret_key
