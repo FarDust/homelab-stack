@@ -79,7 +79,7 @@ Limits of this verification:
 - vLLM, SGLang, ik_llama.cpp, the 3-bit rows and Q4/Q5 rows were not run: the guest root disk had 9 to 11 GB free and Windows commit free fell to 7.4 GB. llama.cpp mainline is the default because it is the only runtime with verified Qwen4 support here.
 - Equal-footprint quantisation pairs were not run for the same reason.
 - The low-VRAM profile measured is `--n-cpu-moe 20` at 8k context (about 9 GB of VRAM); 12 layers on the GPU is faster but fails to allocate when ComfyUI holds memory.
-- The real OpenCode run with a read tool failed at an 8192 context (101k tokens requested) and was retried at 65536 after this change; the node's WSL VM was re-created during that retry (Hyper-V switch events at 18:21 and 18:25 Santiago time), so the run was not completed. Treat OpenCode-through-llama.cpp as unverified until it is rerun.
+- The real OpenCode run with a read tool failed at an 8192 context (101k tokens requested). At 65536 it passed through the direct route: `opencode run` called the read tool on `notes.txt` and returned the file's codename (wake plus run took 13 minutes at 21:18 to 21:31 UTC). The node's WSL VM was re-created twice during that window (Hyper-V switch events 18:21 and 18:25 Santiago time) and the Swarm node showed Down for several minutes; the cause is not established and is tracked with the WSL panic lane.
 - Default recommendation: the original Unsloth model for general use (equal tool results, faster cold wake in this run); the abliterated model stays installed and served as published for the cases that need it.
 
 ## Rollback
