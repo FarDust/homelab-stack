@@ -22,6 +22,7 @@ Node facts measured on 2026-12-22: RTX 5090 with 32 607 MiB, 13 628 MiB already 
 3. Placement by labels `gpu == true` and `gpu.model == rtx5090`; no hostname pins.
 4. Weights: quantisation `UD-IQ2_M` (26.6 GB in two shards). Stored on the node's own guest disk at `/var/lib/ai-models/qwen4-35b-a3b-abliterated`, mounted read-only through a local-driver bind volume whose directory is an environment default. Not on Windows drives, not in the Docker data root (13 GB free), not on the rclone bucket (egress).
 5. Flags: `--jinja` (tool calling), `--flash-attn on`, `--parallel 1`, `--n-gpu-layers 99`, expert placement and context set from the measurements below.
+   Memory budget: limit 8G, reservation 2G. The weights are memory-mapped file pages (reclaimable page cache) and the engram table is read lazily from disk, so the resident set is the CPU-side experts plus buffers. Swarm has no per-task swap knob; the intended swap budget is none, so the limit protects the host commit rather than relying on swap.
 6. Client path: OpenChamber and OpenCode call the Traefik route directly (`/v1/chat/completions`, OpenAI-compatible); the LiteLLM route is not added. See Alternatives and Verification.
 
 ## Quantisation choice
