@@ -51,14 +51,16 @@ def test_every_volume_of_the_gpu_node_has_a_cap_and_the_shared_floor() -> None:
     volumes = _node_volumes()
     assert {"generation/comfyui_models", "governance/ollama_data"} <= set(volumes)
     for name, options in volumes.items():
+        if name in _parents(volumes):
+            continue
         assert options.get("vfs_cache_max_size"), f"{name} has no size cap"
         assert options.get("vfs_cache_min_free_space") == "6G", f"{name} lacks the free-space floor"
 
 
-def _parents(volumes: dict[str, dict[str, str]]) -> dict[str, str]:
-    """Volumes whose remote contains another volume's remote, with that volume: both use the same cache files."""
+def _parents(volumes: dict[str, dict[str, str]]) -> set[str]:
+    """Volumes whose remote contains another volume's remote: both use the same cache files."""
     remotes = {name: options["remote"] for name, options in volumes.items()}
-    return {a: b for a in remotes for b in remotes if a != b and remotes[b].startswith(remotes[a] + "/")}
+    return {a for a in remotes for b in remotes if a != b and remotes[b].startswith(remotes[a] + "/")}
 
 
 def test_the_caps_together_fit_the_disk() -> None:
@@ -68,13 +70,11 @@ def test_the_caps_together_fit_the_disk() -> None:
     assert sum(caps.values()) <= TOTAL, caps
 
 
-def test_a_parent_volume_does_not_evict_the_cache_of_its_child() -> None:
+def test_the_cleaner_of_a_parent_volume_is_off() -> None:
     volumes = _node_volumes()
-    shared = _parents(volumes)
-    assert shared == {"generation/comfyui_data": "generation/comfyui_models"}
-    for parent, child in shared.items():
-        assert _size(volumes[parent]["vfs_cache_max_size"]) >= _size(volumes[child]["vfs_cache_max_size"])
-        assert volumes[parent]["vfs_cache_max_age"] == "8760h"
+    parents = _parents(volumes)
+    assert parents == {"generation/comfyui_data"}
+    assert all(volumes[name]["vfs_cache_poll_interval"] == "0s" for name in parents)
 
 
 def test_the_models_cap_holds_the_largest_workflow() -> None:
@@ -115,4 +115,46 @@ def test_only_files_waiting_for_upload_are_pending(tmp_path: Path) -> None:
     (tmp_path / "sub/new.png").write_text(json.dumps({"Dirty": True}))
     (tmp_path / "model").write_text(json.dumps({"Dirty": False}))
     assert _tool().pending_uploads(tmp_path) == [tmp_path / "sub/new.png"]
-    assert _tool().pending_uploads(tmp_path / "missing") == []
+
+
+def test_an_unknown_upload_state_is_an_error(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="unknown"):
+        _tool().pending_uploads(tmp_path / "missing")
+    (tmp_path / "cut").write_text("")
+    with pytest.raises(RuntimeError, match="cut"):
+        _tool().pending_uploads(tmp_path)
+
+
+@pytest.mark.parametrize(("user", "dirty", "refusal"), [("", False, None), ("comfy (running)", False, "used by"), ("", True, "upload")])
+def test_release_drops_every_mount_only_when_idle_and_uploaded(tmp_path, monkeypatch, user, dirty, refusal) -> None:
+    import httpx
+    from typer.testing import CliRunner
+
+    tool = _tool()
+    state = [{"name": "models", "fs": "gcs:bucket/a/models", "options": {}, "mounts": ["one", "two"]}]
+    (tmp_path / "docker-plugin.state").write_text(json.dumps(state))
+    meta = tmp_path / "vfsMeta/gcs/bucket/a/models"
+    meta.mkdir(parents=True)
+    (meta / "file").write_text(json.dumps({"Dirty": dirty}))
+
+    def plugin(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/VolumeDriver.Unmount"
+        state[0]["mounts"].remove(json.loads(request.content)["ID"])
+        (tmp_path / "docker-plugin.state").write_text(json.dumps(state))
+        return httpx.Response(200, json={"Err": ""})
+
+    client = httpx.Client(transport=httpx.MockTransport(plugin), base_url="http://plugin")
+    monkeypatch.setattr(tool, "docker", lambda *_: user)
+    monkeypatch.setattr(tool, "plugin_client", lambda: client)
+    result = CliRunner().invoke(tool.app, ["release", "models", "--cache-dir", str(tmp_path)])
+    assert result.exit_code == (1 if refusal else 0), result.output
+    assert state[0]["mounts"] == (["one", "two"] if refusal else [])
+    assert (refusal or "released 2") in result.output
+
+
+def test_a_refused_unmount_stops_with_the_plugin_error() -> None:
+    import httpx
+
+    answer = httpx.MockTransport(lambda _: httpx.Response(500, json={"Err": "device busy"}))
+    with httpx.Client(transport=answer, base_url="http://plugin") as client, pytest.raises(RuntimeError, match="device busy"):
+        _tool().unmount(client, "models", "one")

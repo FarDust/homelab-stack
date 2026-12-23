@@ -17,19 +17,19 @@ Measured that day:
 
 ## Decision
 
-Every rclone volume whose service can run on the GPU node declares a cap and the same floor of 6G. The caps add up to 27.1 GiB, counting the shared `comfyui_data` cache once:
+Every rclone volume whose service can run on the GPU node declares a cap and the same floor of 6G, except `comfyui_data`. The caps add up to 27.1 GiB:
 
 | Volume | Cap |
 | --- | --- |
 | `comfyui_models` | 23G |
 | `ollama_data` | 2G |
 | `comfyui_output`, `comfyui_custom_nodes`, `jupyter_tensorflow_shared_venvs_gcs_v3` | 512M each |
-| `comfyui_data` | 23G, shared with `comfyui_models` |
+| `comfyui_data` | none, its cleaner is off (see below) |
 | `comfyui_config`, `jupyter_tensorflow_shared_work_gcs_v2`, `open_webui_data` | 128M each |
 | `open_terminal_persistent`, `ragflow_logs`, `browser_neko_brave_data`, `actual_data_backups` | 64M each |
 
 - The models cap comes from the largest saved ComfyUI workflow, whose models add up to 24.4 GB (22.7 GiB). The next ones need 21.2 GB and 20.6 GB.
-- `comfyui_data` (`comfyui/data`) is the parent directory of `comfyui_models` (`comfyui/data/models`), so both volumes use the same cache files. rclone loads every cached file under a volume's directory when it mounts it, and its cleaner then applies that volume's own limits. A small cap on the parent would delete the cached models at each start. The parent therefore has the same cap and an age of 8760h. Under the free-space floor it can still evict a model that is in use elsewhere.
+- `comfyui_data` (`comfyui/data`) is the parent directory of `comfyui_models` (`comfyui/data/models`), so both volumes use the same cache files. rclone loads every cached file under a volume's directory when it mounts it, and its cleaner then applies that volume's own limits to them, with its own view of what is old or waiting for upload. The cleaner of the parent is therefore off (`vfs_cache_poll_interval: 0s`), and only `comfyui_models` evicts. ComfyUI reads its models through `comfyui_models`; files read through the parent are never evicted and are not part of the total. Write models only through the mount of `comfyui_models`: its cleaner can remove a model that is being changed through the parent.
 - `comfyui_models` and `ollama_data` are checked every 15 seconds, because a download at the observed 57 MB/s adds about 3.4 GB in a minute.
 - `scripts/rclone_volume_limits.py check` compares Docker's record with the plugin's state and fails on a difference. A systemd timer on the node runs `publish` every hour, node-exporter picks up the result, and the alerts `RcloneVolumeLimitsNotApplied` and `RcloneVolumeLimitsCheckStale` report a difference or a check that stopped.
 - This follows the operator's direction of 2026-12-23 for the cluster's AI models: the bucket is the central, shared store, and the node keeps only a bounded read-through copy.
@@ -42,14 +42,14 @@ Every rclone volume whose service can run on the GPU node declares a cap and the
 
 ## Consequences
 
-- An Ollama model larger than 2G is downloaded from the bucket again after its files are evicted, which is billed egress. Raise the cap when the disk has more room.
+- An Ollama model larger than 2G is downloaded from the bucket again after its files are evicted, which is billed egress. A larger model can also be evicted while it loads. The low-end Ollama service uses the same definition, so its node gets the 2G cap when the volume is recreated there. Raise the cap when the disk has more room.
 - When other data grows on the disk, the floor evicts cache first and models are downloaded again. The floor does not stop that other growth.
-- Files waiting for upload are never evicted, so a large burst of new outputs can pass its cap until it is uploaded.
+- A volume's cleaner does not evict files that wait for upload, so a large burst of new outputs can pass its cap until it is uploaded.
 - Volumes created before this change keep their old options until they are recreated, see [the procedure](../troubleshoot/rclone.md#volume-options-that-never-took-effect).
 - The cache of volumes that are not mounted is not cleaned. It was 1.2 GB on 2026-12-23.
 
 ## Verification
 
-- `tests/test_rclone_cache_budget.py`: every volume of the node has a cap and the floor, the caps fit 27.5 GiB, the models cap holds the largest workflow, a parent volume does not evict the cache of its child, and the check reports a limit the plugin never applied.
+- `tests/test_rclone_cache_budget.py`: every volume of the node except the parent has a cap and the floor, the caps fit 27.5 GiB, the models cap holds the largest workflow, the cleaner of the parent is off, the check reports a limit the plugin never applied, and `release` refuses while the volume is in use or an upload is pending or unknown.
 - `tests/prometheus/rclone-volume-limits-alerts.test.yml` covers both alerts.
 - On the node: `check` passes after the volumes are recreated, the cache of each volume stays under its cap, and at least 6G stays available.
