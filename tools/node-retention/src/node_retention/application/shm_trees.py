@@ -14,7 +14,12 @@ Rules, evaluated per tree and then for the whole directory:
 
 Under every rule a tree that holds Git work kept nowhere else (uncommitted or untracked changes, commits, tags or
 stashes on no remote-tracking branch), or whose custody cannot be observed, is kept (section "Tmpfs collection apart
-from the root hold").
+from the root hold"). A tree kept for the work it holds still gives up its regenerable subtrees (`.venv`,
+`node_modules`, test scratch), each behind the same gates and its own custody check; a tree whose custody is unknown
+gives up nothing (section "Regenerable subtrees and finished-lane directories").
+
+Directories directly under `/dev/shm` follow the stray rule: 48 h idle, or `shm_idle_minutes` when their name starts
+with a finished lane of the ledger, or `shm_dead_idle_hours` when a pid in the name is gone.
 """
 
 from __future__ import annotations
@@ -28,7 +33,15 @@ from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
 from node_retention.domain.models import Candidate, Category, Skipped, TreeStats
-from node_retention.domain.rules import in_use, job_lanes, job_pid, lane_of, overlaps, parse_job_record
+from node_retention.domain.rules import (
+    in_use,
+    job_lanes,
+    job_pid,
+    lane_of,
+    overlaps,
+    parse_job_record,
+    stray_name_pid,
+)
 
 if TYPE_CHECKING:
     from node_retention.application.planning import Ports
@@ -57,6 +70,7 @@ class ShmTreePolicy:
         self._policy_gate = gate
         self._skipped = skipped
         self._now = now
+        self._reclaimed: dict[str, Candidate] = {}  # regenerable subtrees of custody-kept trees, by path
 
     def candidates(self) -> list[Candidate]:
         s, p = self._s, self._p
@@ -89,18 +103,26 @@ class ShmTreePolicy:
             for path, _ in sorted(waiting, key=lambda item: (item[0] in kept_for_lane, item[1].newest_ts)):
                 if remaining <= s.shm_cap_bytes:
                     break
+                # The cap may reach a tree whose lane still runs: such a tree gives up nothing but its whole self.
                 try:
-                    cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_cap_min_idle_minutes * MINUTE)
+                    cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_cap_min_idle_minutes * MINUTE, reclaim=False)
                 except IncompleteTreeError as exc:
                     self._keep_unobserved(path, exc)
                     continue
                 if cand is not None:
                     chosen.append(cand)
                     remaining -= cand.size_bytes
-        return chosen + self._strays()
+        chosen += self._strays(known, active)
+        # Checked after every rule has run: a subtree is proposed once, and never beside its own whole tree.
+        whole = [c.path for c in chosen]
+        return chosen + [c for path, c in self._reclaimed.items() if not any(overlaps(path, w) for w in whole)]
 
-    def _strays(self) -> list[Candidate]:
-        """This user's tmpfs entries outside the job trees: untouched, unused, unnamed by a running job."""
+    def _strays(self, known: set[str], active: set[str]) -> list[Candidate]:
+        """This user's tmpfs entries outside the job trees: untouched, unused, unnamed by a running job.
+
+        The idle window shortens when the name shows the job is over: a lane of the ledger with no job running (the
+        job-tree window) or a dead pid in the name (the dead-pid window). Any other directory keeps the stray window.
+        """
         s, p = self._s, self._p
         if s.shm_stray_root is None:
             return []
@@ -117,12 +139,12 @@ class ShmTreePolicy:
             # A symlink or another user's entry is not this tool's to remove.
             if p.fs.resolve(path) != path or any(overlaps(path, r) for r in roots):
                 continue
-            reason = f"stray tmpfs directory untouched for {s.shm_stray_hours:g} h and used by no running job"
+            reason, idle_s = self._stray_window(name, known, active)
             try:
                 # Files may be the only copy of an archive, and a tree with another user's files is not ours.
                 if not p.fs.is_dir(path) or not p.fs.owned_throughout(path):
                     continue
-                cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_stray_hours * HOUR)
+                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s)
             except IncompleteTreeError as exc:
                 self._keep_unobserved(path, exc)
                 continue
@@ -132,6 +154,20 @@ class ShmTreePolicy:
 
     def _keep_unobserved(self, path: str, exc: IncompleteTreeError) -> None:
         self._skipped.append(unobserved_skip(path, exc))
+
+    def _stray_window(self, name: str, known: set[str], active: set[str]) -> tuple[str, float]:
+        """(reason, idle seconds) for a stray directory: the finished-lane and dead-pid windows, else the stray one."""
+        s, p = self._s, self._p
+        lane = lane_of(name, known)
+        if lane is not None and lane not in active:
+            reason = f"stray tmpfs directory untouched for {s.shm_idle_minutes:g} min; lane {lane} has no job running"
+            return reason, s.shm_idle_minutes * MINUTE
+        pid = stray_name_pid(name)
+        if pid is not None and lane is None and not p.procs.is_alive(pid):
+            reason = f"stray tmpfs directory untouched for {s.shm_dead_idle_hours:g} h; pid {pid} in its name is gone"
+            return reason, s.shm_dead_idle_hours * HOUR
+        reason = f"stray tmpfs directory untouched for {s.shm_stray_hours:g} h and used by no running job"
+        return reason, s.shm_stray_hours * HOUR
 
     def _judge(self, path: str, st: TreeStats, known: set[str], active: set[str]) -> tuple[Candidate | None, bool]:
         """(candidate, evictable by the cap). A tree in use or owned by a live pid is never evictable."""
@@ -186,19 +222,33 @@ class ShmTreePolicy:
         return None, self._usable(path)
 
     def _gate(
-        self, path: str, category: Category, min_age_s: float, reason: str, idle_s: float | None
+        self,
+        path: str,
+        category: Category,
+        min_age_s: float,
+        reason: str,
+        idle_s: float | None,
+        *,
+        reclaim: bool = True,
     ) -> Candidate | None:
         """The planner's gate, then source custody: a tree holding Git work kept nowhere else, or whose custody
-        cannot be observed, is never a candidate under any rule, the cap included."""
+        cannot be observed, is never a candidate under any rule, the cap included.
+
+        A tree kept because it holds such work (not one whose custody is unknown) still gives up its regenerable
+        subtrees (`reclaim`): see `_reclaim_regenerable`."""
         cand = self._policy_gate(path, category, min_age_s, reason, idle_s)
         if cand is None:
             return None
+        known_work = False
         try:
             unpreserved = self._p.custody.unpreserved_work(path)
+            known_work = unpreserved is not None
         except SourceCustodyUnknownError as exc:
             unpreserved = f"source custody unknown: {exc}"
         if unpreserved is not None:
             self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=unpreserved))
+            if known_work and reclaim:
+                self._reclaim_regenerable(path, unpreserved, idle_s)
             return None
         # The custody check reads `.git` and may refresh atimes; a write during it keeps the tree, and apply then
         # compares against what was seen after the check instead of the idle window.
@@ -208,6 +258,30 @@ class ShmTreePolicy:
             self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=reason))
             return None
         return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
+
+    def _reclaim_regenerable(self, tree: str, kept_for: str, idle_s: float | None) -> None:
+        """Propose the regenerable subtrees (`.venv`, `node_modules`, test scratch) of a tree that source custody keeps.
+
+        The tree passed its idle, open-file and mount gates; each subtree then passes them again on its own, and its
+        own custody check, so a repository nested inside it is kept. The bare repositories, refs, bundles and evidence
+        files beside it stay. Large trees only: a handful of megabytes is not worth a removal."""
+        s, p = self._s, self._p
+        if not s.shm_regenerable_names:
+            return
+        reason = f"regenerable subtree of a tree kept for source custody ({kept_for})"
+        for sub in p.fs.find_dirs(tree, s.shm_regenerable_names, s.shm_regenerable_depth):
+            if sub in self._reclaimed:
+                continue
+            try:
+                if p.fs.stats(sub).size_bytes < s.shm_regenerable_min_mib * 1024**2:
+                    continue
+            except IncompleteTreeError as exc:
+                # A subtree that changes while it is read is in use; it must not stop the rest of the run.
+                self._skipped.append(Skipped(path=sub, size_bytes=0, reason=f"unreadable while judged: {exc}"))
+                continue
+            cand = self._gate(sub, Category.SHM, 0.0, reason, idle_s, reclaim=False)
+            if cand is not None:
+                self._reclaimed[sub] = cand
 
     def _usable(self, path: str) -> bool:
         """True unless a process or container uses the tree (the cap never evicts those)."""

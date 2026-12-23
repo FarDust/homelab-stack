@@ -40,6 +40,7 @@ variables:
   owner: apps/dist
   used_by:
   - apps/dist
+  - main/uptime
   required: true
   description: Read hostname of the internal app-distribution origin (signed F-Droid-style repository).
   example: apps.${LOCAL_DOMAIN}
@@ -56,6 +57,7 @@ variables:
   owner: apps/dist
   used_by:
   - apps/dist
+  - main/uptime
   required: true
   description: Write (WebDAV PUT, no delete, APKs create-only) hostname of the internal app-distribution origin.
   example: apps-publish.${LOCAL_DOMAIN}
@@ -335,6 +337,7 @@ variables:
   owner: apps/supabase
   used_by:
   - apps/dist
+  - apps/inpainter-web
   - apps/supabase
   - devtools/notebooks
   - devtools/pr-agent
@@ -410,6 +413,33 @@ variables:
   required: true
   description: Decision Inbox image (tag and digest), built and pushed by the application's release script.
   example: your_decision_inbox_image_reference
+- name: DECISION_INBOX_NTFY_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_ntfy_token_v<N> (write-only ntfy publish token).
+  example: '1'
+- name: DECISION_INBOX_PUSH_RECIPIENTS
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '[]'
+  description: JSON list of OIDC subjects that receive instant push; empty keeps push off.
+  example: '["subject-id"]'
+- name: DECISION_INBOX_PUSH_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_push_topic_key_v<N> (HMAC key of the push topics).
+  example: '1'
 - name: DOMAIN_NAME
   kind: literal
   owner: main/traefik
@@ -617,6 +647,7 @@ variables:
   owner: main/feature-flags
   used_by:
   - main/feature-flags
+  - main/uptime
   required: true
   description: Host of the application that evaluates flags same-origin under /flags/api/frontend.
   example: app.example.com
@@ -743,6 +774,24 @@ variables:
   required: true
   description: gatus db user; read by unreferenced-in-tracked-files, not by a stack.
   example: your_gatus_db_user
+- name: GCP_EGRESS_BUCKET_NAME
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ''
+  description: Name of the bucket whose internet egress the bucket egress exporter reports; empty while the exporter is paused.
+  example: ''
+- name: GCP_EGRESS_PROJECT_ID
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ''
+  description: Cloud project that owns the monitored bucket; empty while the bucket egress exporter is paused.
+  example: ''
 - name: GCS_SYNC_STORAGE_BUCKET
   kind: literal
   owner: main/maintenance
@@ -859,6 +908,48 @@ variables:
   required: true
   description: Loki URL used by Grafana datasource and vector/otel forwarder
   example: https://loki.local.yourdomain.com
+- name: HEALTH_TRACKER_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret health_tracker_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: HEALTH_TRACKER_ENABLED_SUBS
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: JSON list of OIDC subjects the Health Tracker API admits (dark launch allow-list); an empty list admits every valid token.
+  example: '["subject-id"]'
+- name: HEALTH_TRACKER_IMAGE
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: Health Tracker backend image (tag and digest), built and pushed by the application's release procedure.
+  example: your_health_tracker_image_reference
+- name: HEALTH_TRACKER_SUBJECT_ALIASES
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: JSON map from a service-account subject to the owner subject whose rows it reads and writes.
+  example: '{"agent-subject": "owner-subject"}'
+- name: HEALTH_TRACKER_S3_SECRET_VERSION
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secrets health_tracker_s3_access_key and health_tracker_s3_secret_key (files in secrets/health-tracker).
+  example: '1'
 - name: HERMES_CONFIG_FORCE_REFRESH
   kind: literal
   owner: llms/agents
@@ -965,6 +1056,49 @@ variables:
   required: true
   description: host ip setting for llms/agents.
   example: your_host_ip
+- name: IMAGE_REVIEW_BLOB_STORE_MODE
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: s3
+  description: Image Review object store, the cutover flag; s3 since the verified RustFS migration (2026-12-22), postgres is the rollback value.
+  example: s3
+- name: IMAGE_REVIEW_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret image_review_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: IMAGE_REVIEW_IMAGE
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: true
+  description: Image Review service image (tag and digest), built and pushed by the application's release script.
+  example: your_image_review_image_reference
+- name: IMAGE_REVIEW_S3_SECRET_VERSION
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secrets image_review_s3_access_key and image_review_s3_secret_key (files in secrets/image-review).
+  example: '1'
+- name: IMAGE_REVIEW_WEB_IMAGE
+  kind: literal
+  owner: apps/image-review-web
+  used_by:
+  - apps/image-review-web
+  required: true
+  description: Image Review web image (tag and digest), built and pushed by the application's web release script.
+  example: your_image_review_web_image_reference
 - name: INFLUXDB_PASSWORD
   kind: literal
   owner: main/storage
@@ -999,6 +1133,56 @@ variables:
   default: '300'
   description: Interval (seconds) for inotify reconciliation loop
   example: '60'
+- name: INPAINTER_COMFY_USER
+  kind: literal
+  owner: apps/inpainter-web
+  used_by:
+  - apps/inpainter-web
+  required: true
+  description: ComfyUI user profile id the Inpainter web client sends as the comfy user (private identifier, set in the manager environment only).
+  example: your_comfy_user_id
+- name: INPAINTER_DATA_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm database DSN secret delivered by the trusted deployment workflow.
+  example: '1'
+- name: INPAINTER_DATA_IMAGE
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: Inpainter data API image repository and release version tag.
+  example: example.invalid/registry/service:0.1.0
+- name: INPAINTER_DATA_IMAGE_DIGEST
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: The 64 hexadecimal digits of the signed release image's SHA-256 manifest digest.
+  example: '0000000000000000000000000000000000000000000000000000000000000000'
+- name: INPAINTER_DATA_ROUTE_ENABLED
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: false
+  default: 'false'
+  description: Registers the private HTTPS route once the deployment owner verifies the private edge policy.
+  example: 'false'
+- name: INPAINTER_WEB_IMAGE
+  kind: literal
+  owner: apps/inpainter-web
+  used_by:
+  - apps/inpainter-web
+  required: true
+  description: Inpainter web image (tag and digest), built and pushed by the application's web release script.
+  example: your_inpainter_web_image_reference
 - name: INTERNAL_PORT
   kind: literal
   owner: main/logging
@@ -1007,6 +1191,7 @@ variables:
   - llms/monitoring
   - main/logging
   - main/traefik
+  - main/uptime
   required: false
   default: '5578'
   description: Internal TCP entrypoint port (host-internal, e.g. for Postgres TLS proxy)
@@ -1065,6 +1250,7 @@ variables:
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
   - apps/japan-trip-realtime
+  - main/uptime
   - productivity/static-journey
   required: true
   description: journey hostname setting for productivity/static-journey.
@@ -1636,6 +1822,14 @@ variables:
   description: Node hostname for hermes, honcho, openhands (e.g. frost-fang or manager-primary)
   example: manager-primary
   exported: false
+- name: LMSTUDIO_DELTA_FLYER_API_BASE
+  kind: literal
+  owner: llms/governance
+  used_by:
+  - llms/governance
+  required: true
+  description: Tailnet https URL ending in /v1 of the LM Studio server on delta-flyer; the LiteLLM service refuses to start when unset or not https (docs/adr/litellm_lmstudio_delta_flyer_adr.md). The token is a Swarm secret, not a variable.
+  example: https://lmstudio-host.example.invalid:1234/v1
 - name: LOCAL_DOMAIN
   kind: literal
   owner: main/bridges
@@ -1643,9 +1837,15 @@ variables:
   - admin/dashboards
   - apps/decision-inbox
   - apps/finance-compass
+  - apps/health-tracker
+  - apps/image-review
+  - apps/image-review-web
+  - apps/inpainter-data
+  - apps/inpainter-web
   - apps/japan-trip-assistant
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
+  - apps/ntfy
   - apps/supabase
   - apps/web
   - compute/execution
@@ -2410,6 +2610,60 @@ variables:
   default: '45 5 * * 0'
   description: Cron schedule (UTC) of the weekly restic check, restore check and retention
   example: '45 5 * * 0'
+- name: NODE_MEDIA_BACKUP_CHECK_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 2 * *'
+  description: Cron schedule (UTC) of the monthly metadata-only restic check of the media repository
+  example: '30 5 2 * *'
+- name: NODE_MEDIA_BACKUP_RCLONE_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5'
+  description: Pinned rclone image of the append-only media repository server
+  example: 'rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5'
+- name: NODE_MEDIA_BACKUP_RESTORE_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 3 1,4,7,10 *'
+  description: Cron schedule (UTC) of the quarterly one-file restore check of the media repository
+  example: '30 5 3 1,4,7,10 *'
+- name: NODE_MEDIA_BACKUP_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 1 * *'
+  description: Cron schedule (UTC) of the monthly restic snapshot of the media disk
+  example: '30 5 1 * *'
+- name: NTFY_CONFIG_SECRET_VERSION
+  kind: literal
+  owner: apps/ntfy
+  used_by:
+  - apps/ntfy
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret ntfy_server_config_v<N> (ntfy config with users, tokens and ACL).
+  example: '1'
+- name: NTFY_IMAGE
+  kind: literal
+  owner: apps/ntfy
+  used_by:
+  - apps/ntfy
+  required: false
+  default: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+  description: ntfy image (tag and digest); the stack pins the reviewed upstream image by default.
+  example: binwiederhier/ntfy:v2.38.4
 - name: NTOPNG_INTERFACE_DOCKER
   kind: literal
   owner: external

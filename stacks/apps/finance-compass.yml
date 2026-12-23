@@ -114,8 +114,8 @@ services:
         mode: 0400
     environment:
       FINANCE_DATABASE_URL_FILE: /run/secrets/finance_owner_dsn
-      FINANCE_SYNC_CRON: ${FINANCE_COMPASS_SYNC_CRON:-15 6,18 * * *}
-      FINANCE_SYNC_WINDOW_DAYS: '30'
+      FINANCE_SYNC_CRON: ${FINANCE_COMPASS_SYNC_CRON:-5 * * * *}
+      FINANCE_SYNC_WINDOW_DAYS: '366'
       FINANCE_SYNC_SNAPSHOT_ROOT: /var/lib/finance-compass/snapshots
       FINANCE_SYNC_METRICS_PORT: '9464'
     deploy:

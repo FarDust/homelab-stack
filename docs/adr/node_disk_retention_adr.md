@@ -712,3 +712,112 @@ Decision: after such a successful run the guard waits 6 h or until free space dr
 below 2 GiB free. The scheduled `apply` is
 unchanged, and the free-space metric and its alert still publish every 10 minutes. Alternative: lowering the floor,
 which would silence the alert that reports the real condition. Verification: the same test file.
+
+## Build output in non-git job dirs (0.15.0, 2026-12-08, review 2026-12-22)
+
+Context: CI job trees unpacked without `.git` are kept whole by the custody rules, so their Flutter build output
+(`build`, `.dart_tool`) accumulated for more than a week and the root filesystem fell under its floor while the guard
+planned nothing.
+
+Decision: a `build-output` rule, active by default, below the CI job roots and non-kept scratch roots. A candidate is a
+directory holding `pubspec.yaml` and `pubspec.lock` with no `.git` at it, above it up to the root, or inside its output.
+Nothing in the project may have been written for 48 h or read for the idle window, and at least 32 MiB must be
+removable. A running ledger job, a mount point, an open file, or a process or container mount at the project or one of
+its folders below the root keeps it. Only `build` and `.dart_tool` content goes; `build/app/outputs` (APK, AAB, R8
+mapping, in any module) and any `*.apk`, `*.aab`, `*.apk.idsig`, `*.ipa`, `*.symbols`, `mapping.txt` or
+obfuscation map JSON stay. Folder times are restored after each removal so the other age rules are not reset, and a job
+dir the floor step-down takes whole (existing rule) replaces the build-output entries inside it. A folder that cannot
+be listed is reported and passed over. A bare Git repository in the output keeps the project, and protected paths inside
+it stay. The ledger and activity checks repeat after the apply-time scans. The manifest lists every removal and kept artifact before
+anything is deleted, `plan` and the journal show the same list, and `apply` repeats the checks, removes only the listed
+paths and verifies the kept artifacts afterwards. The rule runs on every `apply`, above or below the floor, because the
+output is rebuildable and idle; it does not need pressure to justify it.
+
+Alternatives: removing the whole job dir (rejected: sources there have no custody); only under the floor (rejected:
+the floor was already violated when this was found, and idle output has no value); also `node_modules`, `.venv` and
+`target` (not taken: some are deployed runtimes used in place; add a kind when evidence shows it accumulating); `git
+clean` or `flutter clean` (the trees have no Git, and `flutter clean` deletes the artifacts and needs the SDK).
+
+Consequences: a later build in such a tree starts cold. A project written by nothing but still wanted for its web
+output loses it after 48 h; release web bundles belong in an artifact store. `NODE_RETENTION_BUILD_OUTPUT_ENABLED=false`
+turns the rule off. Verification: `tools/node-retention/tests/test_build_outputs.py`; on the node, `plan` and the
+apply manifest after deployment.
+
+## Framing retention writes (0.15.1, 2026-12-20)
+
+Context: Retention and JRA publish to the same local append-only ledger. A previous partial append could join the next
+retention event into one malformed line. Recent corrupt rows block guarded cleanup because they may carry evidence of an
+active job. The reader accepts empty framing lines and keeps physical line numbers when diagnosing corrupt records.
+
+Decision: Emit the leading newline, the unchanged JSON object and the trailing newline with one write on a local
+`O_APPEND` descriptor. Preserve the existing record schema and configured ledger. An unsuccessful or partial write
+raises a typed error and the next writer supplies its own boundary. Keep the original fragment so the retention reader
+continues applying its existing malformed-row policy. No second repair write races with another writer.
+
+Alternatives: The existing JRA CLI validates admission events and bounds their payload. Retention's `io-light` start
+describes a cleanup run without claiming a JRA admission envelope. Its tree GC note can carry multiple removal
+diagnostics. Reusing the admission command would require a new compatible observer interface or lose evidence. Use the
+same framing protocol through the standard native file API until there is a compatible publisher interface. Inspecting
+the tail before appending races with another writer. A lock or replacing the file disturbs independent writers.
+
+Consequences: Framing adds blank lines. Retention's reader already skips them, but older JRA readers take fixed physical
+tails of 12,000 lines for live jobs, 400 for free-core estimation and 4,000 for reports. Those readers can lose recent
+records sooner even when the JSON still parses. The compatible JRA reader uses logical records and fails closed when
+its bounded scan cannot establish the window. This change preserves retention's manifest, event data and read policy.
+
+Rollout: Deploy the JRA reader with logical windows and fail-closed admission first. Before enabling framed writes,
+verify it on isolated legacy, framed and mixed ledgers, including recovery from extra blank lines and admission
+refusal when the bounded scan is insufficient. Roll out the compatible writer release to both Retention installations
+(the apply/guard runtime and the dedicated tmpfs collector) and verify each unit and its ledger events independently.
+Full protection requires every remaining writer of the shared ledger to use the new framing. If either writer needs
+a rollback, keep the compatible JRA reader installed. Earlier framed rows remain readable only with the correct
+logical horizon, even after a writer rolls back.
+
+Verification: `tools/node-retention/tests/test_ledger_schema.py` covers a torn legacy/JRA row before a retention
+append, a short retention append before a framed successor, physical line diagnostics and failed writes.
+
+## Regenerable subtrees and finished-lane directories (0.16.0, 2026-12-22)
+
+Context: on a CI build node swap sat at 15.7 of 16 GB and the job gate refused a declared 5 GB job after its whole
+admission window (`SwapFree 611 MB < 3072 MB`, exit 75). About 4.8 GB of that swap was tmpfs pages: files under
+`/dev/shm` are swap-backed, and memory pressure pushed finished lanes' scratch there, where it sat cold. Two gaps in
+`shm-gc` explained why the hourly collector left it: (1) a tree holding a bare Git repository or unpushed refs is kept
+whole by source custody, although most of its bytes were a regenerable `.venv` or test scratch; (2) directories
+directly under `/dev/shm` followed only the 48 h stray window, however clearly their lane had ended, and the stray
+rule also kept the custody-guarded ones whole. The gate itself behaved as designed (`gate_admission_rules_adr.md`).
+
+Decision. (1) A tree kept because source custody found work kept nowhere else (not one whose custody is unknown)
+gives up its regenerable subtrees: directories named in `shm_regenerable_names` (`.venv`, `node_modules`,
+`.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `pytest-of-*`; runner-specific names such as a test base temp are added
+through `NODE_RETENTION_SHM_REGENERABLE_NAMES`), found by the `FileSystem.find_dirs` port at most six levels down,
+outermost only, never inside `.git`, through a link or onto another filesystem mounted in the tree, and at least
+16 MiB; the names are validated (no path, `.git` or catch-all glob). The cap pass never reclaims parts: a tree it
+reaches for size goes whole or stays. Each subtree goes through the planner's gate
+again (idle window of the rule that reached the tree, open file, container mount, running job, socket) and through its
+own custody check, so a repository nested in it keeps it, and the applier repeats both just before removal. Bare
+repositories, refs, bundles, receipts and evidence beside the subtree stay. A tree held open by a process, of a running
+lane, or with unknown custody gives up nothing. (2) A directory directly under `/dev/shm` whose name starts with a
+finished lane of the job ledger uses the job-tree window (`shm_idle_minutes`, 120), and one whose name carries a pid
+(`<label>-<pid>` or `<label>-<pid>-<suffix>`, the pid directly after the label, 5 to 7 digits up to `pid_max`) that no longer exists uses `shm_dead_idle_hours` (1). Every
+other directory keeps the 48 h window. Ownership, symlink, socket, running-job and custody checks are those of the
+stray rule. (3) The `HostSwapFreeBelowGateFloor` alert fires when `SwapFree` stays under 3 GiB for 10 minutes, the
+floor the gate itself uses; it reads the node exporter, so no exporter or metric code was added (library-first).
+
+Alternatives: deleting a whole custody-kept tree after pushing or bundling its refs elsewhere (the commits were on no
+remote; the evidence is not ours to discard); matching `.venv` by name without a custody check of the subtree (a
+repository nested in a dependency directory is already a tested custody case); a shorter stray window for every
+directory (a read refreshes an atime only once per day under `relatime`, so a reader could be missed; the lane and pid
+signals are exact); a `tmpfs` size cap on `/dev/shm` itself (changes every job's behavior and fails writes instead of
+reclaiming cold pages); an alert on tmpfs share inside the rule (the node exporter has no per-tree share, the
+description names the check).
+
+Consequences: a custody-kept tree stays on tmpfs with its repositories and evidence, and its next run recreates the
+venv with `uv sync`. A directory named `<lane>-<anything>` of a finished lane loses its window from 48 h to 2 h, so jobs
+that park results there must write them elsewhere; the ledger lane must be known for the shortcut, and an active lane
+keeps the 48 h window. A pid-like number in a name (5 to 7 digits) reads as a dead creator: the 1 h window still needs
+no open file, mount or running job, and custody keeps any repository work.
+
+Verification: `tools/node-retention/tests/test_shm_regenerable_and_lane_dirs.py` (the cases above, the real
+`LocalFileSystem.find_dirs` and `GitCustody` on a bare repository), `tests/prometheus/low-swap-alerts.test.yml` (promtool).
+On the node after deployment: `node-retention shm-gc --dry-run` lists the subtrees with reason "regenerable subtree of a
+tree kept for source custody"; SwapFree is recorded over 24 h before and after.

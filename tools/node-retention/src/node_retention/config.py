@@ -72,6 +72,20 @@ class Settings(BaseSettings):
     shm_stray_root: Path | None = Path("/dev/shm")
     shm_stray_hours: float = Field(default=48.0, ge=25.0)
     shm_stray_keep_names: list[str] = ["agent-jobs", "lt-*", "sem.*"]
+    # Regenerable subtrees inside a tmpfs tree that source custody keeps (a bare repository, unpushed refs): swap-backed
+    # pages of venvs and test scratch are the bulk of what such trees hold, and `uv sync` or the next run rebuilds them.
+    # Directory names or globs; an empty list disables the rule (docs/adr/node_disk_retention_adr.md, "Regenerable
+    # subtrees and finished-lane directories"). Add runner-specific scratch names through the environment.
+    shm_regenerable_names: list[str] = [
+        ".venv",
+        "node_modules",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "pytest-of-*",
+    ]
+    shm_regenerable_depth: int = Field(default=6, ge=1, le=10)
+    shm_regenerable_min_mib: int = Field(default=16, ge=1)
     # A guard run that found nothing to free on the floor's filesystem is not repeated for this long, unless free
     # space drops further ("Guard back-off").
     guard_futile_backoff_hours: float = Field(default=6.0, ge=0)
@@ -111,6 +125,13 @@ class Settings(BaseSettings):
     # review 2026-12-09): while `/` is under its floor after the normal rules, ledger-ended CI job dirs on `/`
     # become candidates at these ages (days), largest first, oldest dirs first, until the floor is met.
     floor_step_days: list[float] = [3.0, 1.0]
+    # Reproducible Dart/Flutter build output (`build`, `.dart_tool` beside `pubspec.lock`) in job dirs without Git
+    # (docs/adr/node_disk_retention_adr.md, "Build output in non-git job dirs"). A project is taken when nothing in it
+    # was written for `build_output_idle_hours` and at least `build_output_min_mib` is removable. APK/AAB stay.
+    build_output_enabled: bool = True
+    build_output_idle_hours: float = Field(default=48.0, ge=24.0)
+    build_output_min_mib: int = Field(default=32, ge=1)
+    build_output_depth: int = Field(default=5, ge=1, le=8)
     # JSON list of open PR numbers (`[201, 382]`) written by whatever has GitHub access; absent or older than
     # `open_prs_max_age_hours` means unknown, and every dir tied to any PR number is then kept.
     open_prs_file: Path | None = None
@@ -133,6 +154,15 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_disables_strays(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("shm_regenerable_names")
+    @classmethod
+    def _regenerable_names_are_specific(cls, names: list[str]) -> list[str]:
+        """A name is one directory name or glob: never a path, `.git`, or a pattern that matches everything."""
+        for name in names:
+            if not name.strip("*?") or "/" in name or name == ".git":
+                raise ValueError(f"shm_regenerable_names holds {name!r}: use specific directory names or globs")
+        return names
 
     @model_validator(mode="after")
     def _pytest_scratch_is_bounded(self) -> Settings:

@@ -26,6 +26,25 @@ def job_pid(dir_name: str) -> int | None:
     return int(match.group("pid")) if match else None
 
 
+LABELLED_PID = re.compile(r"^[A-Za-z][A-Za-z0-9_.]*-(?P<pid>\d{5,7})(?:-.+)?$")
+PID_MAX = 4_194_304  # the Linux ceiling of `kernel.pid_max`
+
+
+def stray_name_pid(dir_name: str) -> int | None:
+    """Pid of a scratch directory named `<label>-<pid>` or `<label>-<pid>-<suffix>` (5 to 7 digits up to `pid_max`).
+
+    The pid must directly follow the label, so a digit run elsewhere in a name is not read as one. It is only a hint
+    that the creator may be gone: the caller still applies the idle window, the open-file, mount and running-job
+    checks and Git custody. A pid of another pid namespace reads as gone here, which the idle window and the process
+    scan of the host still guard.
+    """
+    match = LABELLED_PID.match(dir_name)
+    if match is None:
+        return None
+    pid = int(match.group("pid"))
+    return pid if 0 < pid <= PID_MAX else None
+
+
 def pytest_run_pid(dir_name: str) -> int | None:
     """PID encoded in a pytest owned-scratch directory name (`run-<pid>-<random>`), if any."""
     match = PYTEST_RUN_DIR.match(dir_name)
@@ -151,3 +170,19 @@ def lane_of(tree_name: str, known: set[str]) -> str | None:
         if tree_name.startswith(lane + "-") and (best is None or len(lane) > len(best)):
             best = lane
     return best
+
+
+# Dart/Flutter build output: both names are rebuilt from the sources and `pubspec.lock`.
+PROJECT_FILES = ("pubspec.yaml", "pubspec.lock")
+OUTPUT_NAMES = ("build", ".dart_tool")
+# Release products stay: each Android module's outputs tree (APK, AAB, R8 mapping), packages built elsewhere, and the
+# symbols and obfuscation maps without which a released package's crash traces cannot be read.
+KEPT_ARTIFACT_PATTERNS = ("*.apk", "*.aab", "*.apk.idsig", "*.ipa", "*.symbols", "mapping.txt", "*obfuscat*.json")
+
+
+def is_kept_artifact(relative: str, *, is_dir: bool) -> bool:
+    """True for a path (relative to the project, e.g. `build/app/outputs`) that build output pruning leaves alone."""
+    parts = relative.split("/")
+    if is_dir:
+        return len(parts) == 3 and parts[0] == "build" and parts[2] == "outputs"
+    return name_matches_any(parts[-1].lower(), list(KEPT_ARTIFACT_PATTERNS))

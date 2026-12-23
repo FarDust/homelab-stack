@@ -72,6 +72,14 @@ services:
         - traefik.http.middlewares.comfy-gpu-https.redirectscheme.scheme=https
         - traefik.http.routers.comfy-gpu.tls=true
         - traefik.http.routers.comfy-gpu.tls.certresolver=le-dns
+        - traefik.http.routers.comfy-gpu.middlewares=comfy-gpu-cors@swarm
+        # CORS for the Inpainter web client (stacks/apps/inpainter-web.yml): exactly one origin; Traefik answers the preflight.
+        # Label-only change: the service spec keeps its tasks, running jobs are not interrupted.
+        - traefik.http.middlewares.comfy-gpu-cors.headers.accesscontrolalloworiginlist=https://inpainter-app.${LOCAL_DOMAIN?err}
+        - traefik.http.middlewares.comfy-gpu-cors.headers.accesscontrolallowmethods=GET,POST,OPTIONS
+        - traefik.http.middlewares.comfy-gpu-cors.headers.accesscontrolallowheaders=authorization,content-type,comfy-user
+        - traefik.http.middlewares.comfy-gpu-cors.headers.accesscontrolmaxage=600
+        - traefik.http.middlewares.comfy-gpu-cors.headers.addvaryheader=true
         - traefik.http.services.comfy-gpu.loadbalancer.server.port=8188
 
 networks:

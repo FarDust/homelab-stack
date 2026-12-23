@@ -1,0 +1,66 @@
+# Media backup alerts, as decided in docs/adr/node_media_restic_backup_adr.md
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 1h
+tests:
+  # A failed monthly snapshot fires after 15 minutes; a partial one (unreadable files) reports success 0 too.
+  - interval: 1h
+    input_series:
+      - series: 'node_media_backup_last_run_success{host="frost-fang",kind="backup"}'
+        values: '1 1 0 0 0'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: NodeMediaBackupFailed
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: NodeMediaBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              host: frost-fang
+              kind: backup
+            exp_annotations:
+              summary: "Media backup backup failed on frost-fang"
+              description: "The last media backup attempt failed or saved a snapshot with unreadable files (node_media_backup_last_run_partial). Read the main-backup_media-backup logs; earlier snapshots remain in the append-only repository."
+
+  # No success for 40 days (limit 35): stale. A recent success keeps the alert quiet.
+  - interval: 1h
+    input_series:
+      - series: 'node_media_backup_last_success_timestamp_seconds{host="frost-fang",kind="backup"}'
+        values: '0x1000'
+    alert_rule_test:
+      - eval_time: 20d
+        alertname: NodeMediaBackupStale
+        exp_alerts: []
+      - eval_time: 40d
+        alertname: NodeMediaBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              host: frost-fang
+              kind: backup
+            exp_annotations:
+              summary: "Media backup backup stale on frost-fang"
+              description: "No successful media backup within its window (35 days for the snapshot, 36 days for the metadata check, 100 days for the one-file restore)."
+
+  # No metrics at all for two days: the missing-metrics alert fires.
+  - interval: 1h
+    input_series:
+      - series: 'up{job="x"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: NodeMediaBackupMetricsMissing
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: NodeMediaBackupMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              kind: backup
+            exp_annotations:
+              summary: "Media backup metrics missing"
+              description: "Prometheus has no node_media_backup metrics; main-backup_media-backup is down, the textfile path is not scraped, or the first snapshot has not finished."

@@ -1,0 +1,19 @@
+[Unit]
+Description=Archive and rotate Pterodactyl Minecraft backups (keep 2 before the 04:30 backup)
+Documentation=https://github.com/FarDust/homelab-stack/blob/main/docs/adr/pterodactyl_gcs_backup_proposal_adr.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=atelo
+# Host-local values (bucket, URLs, uv and project paths, secret file, metrics path) live outside the repository.
+EnvironmentFile=/etc/pterodactyl-backup-retention.env
+RuntimeDirectory=pterodactyl-backup-retention
+ExecStart=/usr/bin/env ${PTERO_RETENTION_UV} run --frozen --python 3.13 --project ${PTERO_RETENTION_PROJECT} pterodactyl-backup-retention run --execute
+# Publish the textfile as root (the collector directory is root-owned), also after a failed run.
+ExecStopPost=+/bin/sh -c 'f=/run/pterodactyl-backup-retention/pterodactyl_backup.prom; d=/var/lib/node_exporter/textfile_collector; test -f "$f" && cp "$f" "$d/.pterodactyl_backup.tmp" && mv "$d/.pterodactyl_backup.tmp" "$d/pterodactyl_backup.prom"'
+TimeoutStartSec=45min
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.5
+## 0.16.1
 
 - Fix: an entry removed between the tree listing and its stat (or a subdirectory removed before it is listed) is
   activity, not an incomplete observation: it raises `TreeChangedError` and the tree is kept as in use. Any other read
@@ -17,6 +17,38 @@
 - Docs: the ADR records the on-node probe output under the unit's capability set (0.14.3 code: tree in use = False;
   0.14.4: True) and the known limitation for threads that unshare their file table or filesystem context while the
   leader is alive.
+
+## 0.16.0
+
+- Fix (reclaim): a tmpfs tree that source custody keeps (a bare repository, unpushed refs, uncommitted work) now gives
+  up its regenerable subtrees. `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` and
+  `pytest-of-*` of at least 16 MiB are candidates behind the same idle, open-file, mount and running-job gates as the
+  tree, plus a custody check of the subtree itself (a repository nested in it keeps it). The repositories, refs, bundles
+  and evidence files beside them stay. A tree whose custody is unknown gives up nothing. Settings:
+  `NODE_RETENTION_SHM_REGENERABLE_NAMES` (JSON list; `[]` disables the rule, extend it with runner-specific scratch
+  names), `..._DEPTH` (6), `..._MIN_MIB` (16). On 2026-12-22 this kind of tree kept about 4.8 GB of cold swap-backed pages
+  and the CI gate refused jobs (`SwapFree` 611 MB).
+- Fix (scope): a directory directly under `/dev/shm` whose name starts with a finished lane of the job ledger goes after
+  `shm_idle_minutes` (120 min) instead of the 48 h stray window; one that names a dead pid (`<label>-<pid>-<suffix>`)
+  goes after `shm_dead_idle_hours` (1 h). Custody, open-file, mount, socket, running-job and ownership checks are unchanged.
+- New alert `HostSwapFreeBelowGateFloor` (`SwapFree` under 3 GiB for 10 minutes, the CI gate's own floor), with a
+  promtool test in `tests/prometheus/low-swap-alerts.test.yml`. The signal is the node exporter's, no new exporter.
+- `FileSystem.find_dirs` port method (`LocalFileSystem`, `FakeFs`).
+
+## 0.15.1
+
+- Append each retention ledger record together with its leading and trailing newline in one local append write. A previous
+  partial append stays isolated, the next complete record remains readable, and a short write reports failure.
+
+## 0.15.0
+
+- New rule `build-output`, active by default in `plan`, `apply` and `guard`: in job dirs without Git below the CI job
+  and scratch roots, remove `build` and `.dart_tool` of a Dart/Flutter project that has `pubspec.lock`, once nothing in
+  the project was written for 48 h (`NODE_RETENTION_BUILD_OUTPUT_IDLE_HOURS`) and at least 32 MiB is removable
+  (`NODE_RETENTION_BUILD_OUTPUT_MIN_MIB`). `build/app/outputs` and every APK/AAB stay. Live jobs (ledger, open files,
+  container mounts) are kept. The manifest lists every removed path and kept artifact before removal, and the same
+  plan is printed to the journal.
+- `NODE_RETENTION_BUILD_OUTPUT_ENABLED=false` turns the rule off.
 
 ## 0.14.4
 
