@@ -1,0 +1,51 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 15s
+tests:
+  - name: a failing login probe fires after one minute
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox",monitor_group="identity_login",probe="identity_discovery",instance="https://idp.example.com/"}'
+        values: '1x8 0x20'
+      - series: 'up{job="grafana",instance="grafana:3000"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: IdentityLoginUnavailable
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: IdentityLoginUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              tier: core
+              job: blackbox
+              monitor_group: identity_login
+              probe: identity_discovery
+              instance: https://idp.example.com/
+            exp_annotations:
+              summary: "Login is unavailable: identity_discovery failed"
+              description: "https://idp.example.com/ has failed its login probe for more than 1 minute. Every application that signs in through Keycloak is affected."
+      - eval_time: 9m
+        alertname: GrafanaAlertingDown
+        exp_alerts: []
+  - name: missing probe and missing Grafana are reported
+    interval: 1m
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: IdentityLoginProbeMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, tier: core, job: blackbox, monitor_group: identity_login}
+            exp_annotations:
+              summary: "Login is not being probed"
+              description: "Prometheus has no identity_login probe result for 5 minutes. Check main-monitoring_blackbox-exporter and the private blackbox targets."
+      - eval_time: 7m
+        alertname: GrafanaAlertingDown
+        exp_alerts:
+          - exp_labels: {severity: critical, tier: core, job: grafana}
+            exp_annotations:
+              summary: "Grafana is down, so its alerts are not being sent"
+              description: "Prometheus has not scraped Grafana for 5 minutes. Grafana sends the login and disk alerts to the broadcast channel."

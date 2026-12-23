@@ -783,6 +783,15 @@ variables:
   default: ''
   description: Name of the bucket whose internet egress the bucket egress exporter reports; empty while the exporter is paused.
   example: ''
+- name: GCP_EGRESS_CREDENTIALS_FILE
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ./configs/monitoring/gcp_egress_credentials.paused.json
+  description: Read-only monitoring credential file of the bucket egress exporter; the default is an empty document used while the exporter is paused.
+  example: ../../secrets/gcp_egress_exporter/credentials
 - name: GCP_EGRESS_PROJECT_ID
   kind: literal
   owner: main/monitoring

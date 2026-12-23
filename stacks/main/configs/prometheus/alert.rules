@@ -568,6 +568,41 @@ groups:
       summary: "Ingress probe {{ $labels.probe }} is slow"
       description: "{{ $labels.instance }} for service {{ $labels.service }} has blackbox duration above 3 seconds for more than 5 minutes."
 
+# Login availability. Grafana evaluates the same conditions and sends them to the broadcast contact point without Alertmanager;
+# as decided in docs/adr/identity_login_alert_adr.md
+- name: identity-login
+  rules:
+  - alert: IdentityLoginUnavailable
+    expr: probe_success{job="blackbox",monitor_group="identity_login"} == 0
+    for: 1m
+    labels:
+      severity: critical
+      tier: core
+    annotations:
+      summary: "Login is unavailable: {{ $labels.probe }} failed"
+      description: "{{ $labels.instance }} has failed its login probe for more than 1 minute. Every application that signs in through Keycloak is affected."
+
+  - alert: IdentityLoginProbeMissing
+    expr: absent(probe_success{job="blackbox",monitor_group="identity_login"})
+    for: 5m
+    labels:
+      severity: warning
+      tier: core
+    annotations:
+      summary: "Login is not being probed"
+      description: "Prometheus has no identity_login probe result for 5 minutes. Check main-monitoring_blackbox-exporter and the private blackbox targets."
+
+  # The other half of the mutual watch: Grafana watches Alertmanager, Alertmanager watches Grafana.
+  - alert: GrafanaAlertingDown
+    expr: up{job="grafana"} == 0 or absent(up{job="grafana"})
+    for: 5m
+    labels:
+      severity: critical
+      tier: core
+    annotations:
+      summary: "Grafana is down, so its alerts are not being sent"
+      description: "Prometheus has not scraped Grafana for 5 minutes. Grafana sends the login and disk alerts to the broadcast channel."
+
 # One statement holding a sustained share of the shared PostgreSQL's backend time. On 2026-12-08 a recurring
 # anti-join over a growing mailbox table held about 0.28 s/s, roughly 75 % of all statement time.
 # See docs/adr/postgres_hot_statement_alert_adr.md.

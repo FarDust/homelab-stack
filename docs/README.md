@@ -2,6 +2,7 @@
 
 ## Speech and model serving
 
+- [Login alert that does not depend on Alertmanager](adr/identity_login_alert_adr.md): login probes, the Grafana group that reaches the broadcast channel, alert-delivery watch and the remaining external dead-man gap
 - [Blackbox Exporter placement and zero-replica escalation](adr/blackbox_exporter_placement_adr.md): why the exporter stayed 0/1 for 13 h (ephemeral node, empty image cache, exhausted restart policy), the placement and restart fix, and the `SwarmServiceNoRunningReplicas` alert
 - [Recovery of services left at 0/1](adr/zero_replica_service_recovery_adr.md): why MinIO, MLflow, Firecrawl Playwright and the Firefly upload backup stayed at 0/1, the Chainguard MinIO image, `condition: any` restart policies and the recovery runbook (tests in `tests/test_zero_replica_service_recovery.py`).
 - [Cluster feature-flag service](adr/feature_flags_service_adr.md): Unleash OSS as stack `main-feature-flags` (two replicas, Keycloak through oauth2-proxy on the panel, token route for SDKs and break-glass, same-origin frontend route), what "never fails" means, live failure tests, the `tools/flags-breakglass` CLI, Prometheus alerts and the Grafana "Errors by feature flag" dashboard (tests in `tests/test_feature_flags_service.py`, `tests/prometheus/feature-flags-alerts.test.yml`, `tools/flags-breakglass/tests`).
