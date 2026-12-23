@@ -8,12 +8,14 @@
 The plugin ignores a create request for a volume it already knows, so `docker volume inspect` can show limits that no
 mount uses. Run as root on the node that holds the mounts. Decision record: docs/adr/rclone_cache_disk_budget_adr.md.
 
-Commands: `check` exits 1 on any difference; `release` drops the plugin's leftover mount references of one volume so that
+Commands: `check` exits 1 on any difference; `publish` writes the result for node-exporter; `release` drops the plugin's leftover mount references of one volume so that
 Docker can remove it. `release` refuses while a container uses the volume or a cached file still waits for upload.
 """
 
 import json
+import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -24,6 +26,7 @@ from rich.console import Console
 
 CACHE_DIR = Path("/var/lib/docker-plugins/rclone/cache")
 SOCKETS = Path("/run/docker/plugins")
+TEXTFILE = Path("/var/lib/node_exporter/textfile_collector/rclone_volume_limits.prom")
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 console = Console(soft_wrap=True)
 
@@ -51,18 +54,18 @@ def cache_options(options: dict[str, str]) -> dict[str, str]:
     return {key: value for key, value in named.items() if key.startswith("vfs_cache")}
 
 
-def differences(docker: list[DockerVolume], plugin: list[PluginVolume]) -> list[str]:
-    """Every rclone volume whose cache options differ between Docker and the plugin."""
+def differences(docker: list[DockerVolume], plugin: list[PluginVolume]) -> dict[str, str]:
+    """Every rclone volume whose cache options differ between Docker and the plugin, with the difference."""
     applied = {volume.name: cache_options(volume.options) for volume in plugin}
-    problems = []
+    problems = {}
     for volume in docker:
         if not volume.driver.startswith("rclone"):
             continue
         recorded = cache_options(volume.options or {})
         if volume.name not in applied:
-            problems.append(f"{volume.name}: unknown to the plugin")
+            problems[volume.name] = "unknown to the plugin"
         elif applied[volume.name] != recorded:
-            problems.append(f"{volume.name}: Docker records {recorded}, the plugin applies {applied[volume.name]}")
+            problems[volume.name] = f"Docker records {recorded}, the plugin applies {applied[volume.name]}"
     return problems
 
 
@@ -107,14 +110,46 @@ def docker(*args: str) -> str:
     return subprocess.run(["docker", *args], check=True, capture_output=True, text=True, timeout=60).stdout
 
 
+def compare(cache_dir: Path) -> dict[str, str]:
+    """The differences on this node now; fails when Docker leaves out volumes the plugin still has."""
+    names = docker("volume", "ls", "--quiet").split()
+    volumes = TypeAdapter(list[DockerVolume]).validate_json(docker("volume", "inspect", *names)) if names else []
+    plugin = read_plugin(cache_dir)
+    missing = {volume.name for volume in plugin} - {volume.name for volume in volumes}
+    if missing:
+        raise RuntimeError(f"Docker does not list {', '.join(sorted(missing))}; is the rclone plugin enabled?")
+    return differences(volumes, plugin)
+
+
+def metrics(problems: dict[str, str], checked_at: float) -> str:
+    """The result in the Prometheus text format."""
+    lines = [
+        "# HELP rclone_volume_limits_mismatch An rclone volume whose recorded cache options the plugin does not apply.",
+        "# TYPE rclone_volume_limits_mismatch gauge",
+        *(f'rclone_volume_limits_mismatch{{volume="{name}"}} 1' for name in sorted(problems)),
+        "# HELP rclone_volume_limits_last_check_timestamp_seconds Time of the last completed check.",
+        "# TYPE rclone_volume_limits_last_check_timestamp_seconds gauge",
+        f"rclone_volume_limits_last_check_timestamp_seconds {checked_at:.0f}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+@app.command()
+def publish(cache_dir: Path = CACHE_DIR, textfile: Path = TEXTFILE) -> None:
+    """Write the differences as metrics; a failed check leaves the old file, which the stale alert reports."""
+    text = metrics(compare(cache_dir), time.time())
+    partial = textfile.with_suffix(".tmp")
+    partial.write_text(text, encoding="utf-8")
+    partial.chmod(0o644)
+    os.replace(partial, textfile)
+
+
 @app.command()
 def check(cache_dir: Path = CACHE_DIR) -> None:
     """Fail when a volume's recorded cache options are not the ones the plugin applies."""
-    names = docker("volume", "ls", "--quiet").split()
-    volumes = TypeAdapter(list[DockerVolume]).validate_json(docker("volume", "inspect", *names)) if names else []
-    problems = differences(volumes, read_plugin(cache_dir))
-    for problem in problems:
-        console.print(problem, markup=False)
+    problems = compare(cache_dir)
+    for name, problem in problems.items():
+        console.print(f"{name}: {problem}", markup=False)
     if problems:
         raise typer.Exit(1)
     console.print("Docker and the rclone plugin agree on the cache options of every rclone volume")

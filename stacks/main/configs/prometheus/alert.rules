@@ -371,6 +371,37 @@ groups:
       summary: "Last retention prune on {{ $labels.host }} had failed entries"
       description: "At least one entry of the last retention manifest on {{ $labels.host }} has outcome failed. Read the manifest for the path and error."
 
+  # Applied rclone volume options (scripts/rclone_volume_limits.py). See docs/adr/rclone_cache_disk_budget_adr.md.
+  - alert: RcloneVolumeLimitsNotApplied
+    expr: rclone_volume_limits_mismatch == 1
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Cache limits of {{ $labels.volume }} are not applied on {{ $labels.instance }}"
+      description: "Docker and the rclone plugin disagree on the cache options of {{ $labels.volume }}, so its cache can fill the disk. Recreate the volume as described in docs/troubleshoot/rclone.md."
+
+  - alert: RcloneVolumeLimitsCheckStale
+    expr: time() - rclone_volume_limits_last_check_timestamp_seconds > 3 * 3600
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "The rclone volume limits check on {{ $labels.instance }} has not completed"
+      description: "No check has completed on {{ $labels.instance }} for more than three hours. Read the journal of rclone-volume-limits.service."
+
+  - alert: RcloneVolumeLimitsMetricsMissing
+    expr: node_uname_info{job="node-exporter",nodename="gabriel-pc-wsl"} unless on (job, instance) rclone_volume_limits_last_check_timestamp_seconds{job="node-exporter"}
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "No rclone volume limits check on {{ $labels.nodename }}"
+      description: "The node exporter reports no completed check, so unapplied cache limits would go unnoticed. Check rclone-volume-limits.timer on the node."
+
   # Game server rule (2026-11-13): no hard memory limit, but never above 16 GB. Resident anonymous
   # memory (heap, metaspace, code cache, direct buffers, native) of the Pterodactyl game container,
   # from the Netdata cgroup chart. See docs/adr/minecraft_memory_budget_adr.md.

@@ -99,7 +99,31 @@ def test_a_limit_the_plugin_never_applied_is_reported() -> None:
     applied = tool.PluginVolume(name="models", options={"vfs-cache-mode": "full", "vfs_cache_max_size": "23G"})
     assert len(tool.differences([recorded], [stale])) == 1
     assert len(tool.differences([recorded], [])) == 1
-    assert tool.differences([recorded], [applied]) == []
+    assert tool.differences([recorded], [applied]) == {}
+
+
+def test_publish_keeps_the_last_result_when_docker_hides_the_plugin_volumes(tmp_path, monkeypatch) -> None:
+    tool = _tool()
+    options = {"vfs_cache_max_size": "1G"}
+    (tmp_path / "docker-plugin.state").write_text(json.dumps([{"name": "models", "fs": "gcs:b/m", "options": options}]))
+    textfile = tmp_path / "limits.prom"
+    listed = [{"Name": "models", "Driver": "rclone:latest", "Options": options}]
+    monkeypatch.setattr(tool, "docker", lambda *args: "models" if args[1] == "ls" else json.dumps(listed))
+    tool.publish(tmp_path, textfile)
+    before = textfile.read_text()
+    assert "last_check_timestamp_seconds " in before
+    monkeypatch.setattr(tool, "docker", lambda *_: "")
+    with pytest.raises(RuntimeError, match="models"):
+        tool.publish(tmp_path, textfile)
+    assert textfile.read_text() == before
+
+
+def test_metrics_name_each_volume_and_the_check_time() -> None:
+    tool = _tool()
+    assert 'rclone_volume_limits_mismatch{volume="models"} 1\n' in tool.metrics({"models": "differs"}, 100.4)
+    clean = tool.metrics({}, 100.4)
+    assert "mismatch{" not in clean
+    assert "rclone_volume_limits_last_check_timestamp_seconds 100\n" in clean
 
 
 def test_only_files_waiting_for_upload_are_pending(tmp_path: Path) -> None:
