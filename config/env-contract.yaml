@@ -1787,7 +1787,7 @@ variables:
   - llms/governance
   required: true
   description: Tailnet https URL ending in /v1 of the LM Studio server on delta-flyer; the LiteLLM service refuses to start when unset or not https (docs/adr/litellm_lmstudio_delta_flyer_adr.md). The token is a Swarm secret, not a variable.
-  example: https://delta-flyer.example.ts.net:1234/v1
+  example: https://lmstudio-host.example.invalid:1234/v1
 - name: LOCAL_DOMAIN
   kind: literal
   owner: main/bridges
