@@ -24,7 +24,9 @@ service stayed at 0/1.
    least 1 GiB. `COMFY_IDLE_RELEASE_S` changes the period.
 2. ComfyUI's image, flags and generation defaults stay as they are.
 3. The service runs off the ephemeral node, so it adds nothing to that node and survives its loss.
-4. Whisper uses `restart_policy.condition: any`, with its delay and attempt limits unchanged.
+   Memory: 32M reserved, 64M limit; swap up to the same 64M (Docker's default), idle most of the time.
+4. Whisper uses `restart_policy.condition: any`, with its delay and attempt limits unchanged. Five
+   failed starts within ten minutes still exhaust the policy.
 
 ## Alternatives
 

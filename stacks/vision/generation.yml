@@ -88,8 +88,12 @@ services:
     command: ["python", "-u", "/app/idle_release.py"]
     user: "65534:65534"
     read_only: true
-    tmpfs:
-      - /tmp
+    volumes:
+      # Long form: docker stack deploy drops the short tmpfs key without a warning
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 1048576
     environment:
       - COMFY_URL=http://comfy-gpu:8188
       - COMFY_IDLE_RELEASE_S=${COMFY_IDLE_RELEASE_S:-600}

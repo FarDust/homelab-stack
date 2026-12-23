@@ -113,7 +113,8 @@ def server():
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
-            body = json.dumps(answers[self.path]).encode()
+            answer = answers[self.path]
+            body = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
             self.send_response(200)
             self.end_headers()
             self.wfile.write(body)
@@ -150,6 +151,39 @@ def test_a_malformed_answer_never_looks_idle(server) -> None:
         idle_release.HttpComfy(url).snapshot()
 
 
+def test_a_non_json_answer_is_reported_as_unavailable(server) -> None:
+    """A proxy error page is an outage, not a crash."""
+    url, answers, _ = server
+    answers["/queue"] = b"<html>bad gateway</html>"
+    with pytest.raises(idle_release.ComfyUnavailable):
+        idle_release.HttpComfy(url).snapshot()
+
+
+def test_main_survives_an_outage_and_writes_its_heartbeat(monkeypatch, tmp_path) -> None:
+    """The loop keeps running, and stays healthy, while ComfyUI is away."""
+    heartbeat = tmp_path / "heartbeat"
+    for name, value in {
+        "COMFY_URL": "http://127.0.0.1:1",
+        "COMFY_IDLE_RELEASE_S": "600",
+        "COMFY_IDLE_POLL_S": "30",
+        "COMFY_IDLE_MIN_VRAM_MIB": "1024",
+        "COMFY_IDLE_HEARTBEAT": str(heartbeat),
+    }.items():
+        monkeypatch.setenv(name, value)
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(idle_release.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        idle_release.main()
+    assert sleeps == [30, 30]
+    assert heartbeat.exists()
+
+
 def test_an_unreachable_server_is_reported_as_unavailable() -> None:
     """Connection errors become the expected domain error."""
     with pytest.raises(idle_release.ComfyUnavailable):
@@ -162,6 +196,12 @@ def test_stack_runs_the_release_beside_an_unchanged_comfyui() -> None:
     env = dict(item.split("=", 1) for item in service["environment"])
     assert env["COMFY_IDLE_RELEASE_S"] == "${COMFY_IDLE_RELEASE_S:-600}"
     assert "node.labels.node.ephemeral != true" in service["deploy"]["placement"]["constraints"]
+    # docker stack deploy ignores the short tmpfs key, which would leave /tmp read-only
+    assert "tmpfs" not in service
+    mount = next(v for v in service["volumes"] if v["type"] == "tmpfs")
+    assert env["COMFY_IDLE_HEARTBEAT"].startswith(mount["target"] + "/")
+    assert service["configs"][0]["target"] == service["command"][-1]
+    assert service["networks"] == STACK["services"]["comfy-gpu"]["networks"]
     command = STACK["services"]["comfy-gpu"]["command"]
     assert command[-5:] == ["--gpu-only", "--fast", "fp16_accumulation", "fp8_matrix_mult", "cublas_ops"]
 

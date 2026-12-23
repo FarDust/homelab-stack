@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
@@ -56,14 +57,21 @@ class HttpComfy:
         try:
             with urllib.request.urlopen(request, timeout=self._timeout) as response:  # noqa: S310
                 return response.read()
-        except (urllib.error.URLError, OSError) as error:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
             raise ComfyUnavailable(f"{path}: {error}") from error
+
+    def _read(self, path: str) -> dict:
+        body = self._call(path)
+        try:
+            return json.loads(body)
+        except json.JSONDecodeError as error:
+            raise ComfyUnavailable(f"{path}: answer is not JSON") from error
 
     def snapshot(self) -> Snapshot:
         """Read the state; a missing field raises KeyError instead of looking idle."""
-        queue = json.loads(self._call("/queue"))
-        history = json.loads(self._call("/history?max_items=1"))
-        stats = json.loads(self._call("/system_stats"))
+        queue = self._read("/queue")
+        history = self._read("/history?max_items=1")
+        stats = self._read("/system_stats")
         return Snapshot(
             queued=len(queue["queue_running"]) + len(queue["queue_pending"]),
             last_job=next(iter(history), None),
