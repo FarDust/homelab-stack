@@ -412,3 +412,50 @@ query `time() - max by (host) (...) > 600` filters out the healthy series, retur
 turned that into a firing state. The expression is now `(...) > bool 600` with threshold `gt 0`: a fresh sample gives
 0 (normal), an old one gives 1 (firing), and a missing series still returns nothing, which is the intended `NoData`
 alert. Verified live by listing the rule state after the deploy.
+
+## Addendum 2026-12-16: Codex process fan-out condition (0.7.0)
+
+### Context
+
+On 2026-12-16 the Codex desktop app-server (`codex.exe`) held 642 descendant processes and about 22 GB of private
+bytes: it starts one stdio MCP set per loaded thread and subagent (open upstream issues openai/codex#38754 and
+#25015), and idle threads keep theirs for days. Free virtual memory alone fired only after commit was at 96 %, with no
+hint of the owner beyond a top-10 list that splits the load over hundreds of small `node` processes.
+
+### Decision
+
+Add a fourth condition, `codex_fanout`, evaluated on every run from the process table
+(`adapters/process_tree.py`, library: psutil `children(recursive=True)`): the descendants of every `codex.exe` (roots are
+not counted) and the sum of private bytes of the `node` descendants. Either `> 150` descendants or `> 8 GiB` of node
+private bytes breaches; the usual two-sample rule and 30-minute repeat apply. The alert states both numbers with their
+limits, the count of unreadable processes, and the remedy (archive idle threads, whose MCP sets are then released).
+Absence of `codex.exe` is no breach. Limits are settings; the feature has a kill switch
+(`MEMORY_GUARD_CODEX_FANOUT_ENABLED=false`). The guard still touches no process.
+
+A run without a verdict changes nothing: with the switch off, with a failed probe, or with unreadable `node` processes
+while the readable part is within both limits, the counters stay and no recovery is announced. A process that exits
+during the read counts with 0 bytes. A failed probe never stops the memory conditions: their alerts go out first, then the run
+fails with the probe error.
+
+### Alternatives
+
+- Killing the idle MCP processes: rejected, the guard never kills and Codex would show broken tools.
+- Alerting on commit only: already exists and is late; it names no owner.
+- A Prometheus rule on a new metric: possible later; the existing alert-command path delivers now.
+
+### Consequences
+
+- One extra process-table walk per run. `children()` reads the parent map once per `codex.exe`; asking every process
+  for `ppid()` reads the map each time and took 8.6 s for 751 processes on Windows (measured 2026-12-23).
+- Sharing the heavy servers (google-maps, mcpfabric, terraform) through loopback endpoints removes most of the
+  fan-out at the source; the guard remains the early warning for what stays per thread (chrome-devtools, lsp proxy).
+- Only live descendants count. MCP processes that outlive their `codex.exe` are no longer its descendants, so the
+  condition recovers while they hold memory; the memory conditions still cover that case.
+- A rollback to 0.6.0 drops the `codex_fanout` row at its first save. The cost is one early or missing message.
+
+### Verification
+
+- `tests/test_codex_fanout.py`: boundary values of both limits, roots excluded, nested descendants, unreadable node
+  processes counted, absence of Codex, the alert text, the two-sample rule, recovery, an old state file without the new
+  row, the settings kill switch, processes that exit during the read, runs without a verdict, and a failed probe that
+  still lets the memory alert out.
