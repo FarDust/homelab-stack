@@ -908,6 +908,48 @@ variables:
   required: true
   description: Loki URL used by Grafana datasource and vector/otel forwarder
   example: https://loki.local.yourdomain.com
+- name: HEALTH_TRACKER_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret health_tracker_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: HEALTH_TRACKER_ENABLED_SUBS
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: JSON list of OIDC subjects the Health Tracker API admits (dark launch allow-list); an empty list admits every valid token.
+  example: '["subject-id"]'
+- name: HEALTH_TRACKER_IMAGE
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: Health Tracker backend image (tag and digest), built and pushed by the application's release procedure.
+  example: your_health_tracker_image_reference
+- name: HEALTH_TRACKER_SUBJECT_ALIASES
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: JSON map from a service-account subject to the owner subject whose rows it reads and writes.
+  example: '{"agent-subject": "owner-subject"}'
+- name: HEALTH_TRACKER_S3_SECRET_VERSION
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secrets health_tracker_s3_access_key and health_tracker_s3_secret_key (files in secrets/health-tracker).
+  example: '1'
 - name: HERMES_CONFIG_FORCE_REFRESH
   kind: literal
   owner: llms/agents
@@ -1795,6 +1837,7 @@ variables:
   - admin/dashboards
   - apps/decision-inbox
   - apps/finance-compass
+  - apps/health-tracker
   - apps/image-review
   - apps/image-review-web
   - apps/inpainter-data
