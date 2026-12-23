@@ -1020,9 +1020,9 @@ variables:
   used_by:
   - apps/image-review
   required: false
-  default: postgres
-  description: Image Review object store, the cutover flag; postgres until the RustFS migration is verified, then s3.
-  example: postgres
+  default: s3
+  description: Image Review object store, the cutover flag; s3 since the verified RustFS migration (2026-12-22), postgres is the rollback value.
+  example: s3
 - name: IMAGE_REVIEW_DB_SECRET_VERSION
   kind: literal
   owner: apps/image-review
