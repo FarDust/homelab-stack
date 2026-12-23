@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.16.1
+
+- Fix: an entry removed between the tree listing and its stat (or a subdirectory removed before it is listed) is
+  activity, not an incomplete observation: it raises `TreeChangedError` and the tree is kept as in use. Any other read
+  error (EACCES, EIO, a missing root) keeps that tree as unknown. In both cases only that tree is kept and the run goes
+  on with the others, so one busy job no longer fails `shm-gc` and the guard above the floor (six such failures on one
+  build worker between 2026-12-04 and 2026-12-08). At apply time a tree that changes during the removal checks is
+  skipped as used instead of failed.
+- Fix: each thread of a zombie leader gets its own retry bound (3 reads). A thread caught between running and gone is
+  read again on its own instead of restarting the whole pid, so churn in a large thread pool no longer uses up the
+  pid's bound; a thread still unsettled after its bound fails closed and the error names `/proc/<pid>/task/<tid>`.
+- Tests: a real-kernel test (Linux) with a probe whose main thread calls `pthread_exit` while a second thread holds a
+  file: the scan reports the tree in use or fails closed, never unused; a thread caught exiting is read again without
+  rereading the process.
+- Docs: the ADR records the on-node probe output under the unit's capability set (0.14.3 code: tree in use = False;
+  0.14.4: True) and the known limitation for threads that unshare their file table or filesystem context while the
+  leader is alive.
+
+## 0.16.0
+
+- Fix (reclaim): a tmpfs tree that source custody keeps (a bare repository, unpushed refs, uncommitted work) now gives
+  up its regenerable subtrees. `.venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` and
+  `pytest-of-*` of at least 16 MiB are candidates behind the same idle, open-file, mount and running-job gates as the
+  tree, plus a custody check of the subtree itself (a repository nested in it keeps it). The repositories, refs, bundles
+  and evidence files beside them stay. A tree whose custody is unknown gives up nothing. Settings:
+  `NODE_RETENTION_SHM_REGENERABLE_NAMES` (JSON list; `[]` disables the rule, extend it with runner-specific scratch
+  names), `..._DEPTH` (6), `..._MIN_MIB` (16). On 2026-12-22 this kind of tree kept about 4.8 GB of cold swap-backed pages
+  and the CI gate refused jobs (`SwapFree` 611 MB).
+- Fix (scope): a directory directly under `/dev/shm` whose name starts with a finished lane of the job ledger goes after
+  `shm_idle_minutes` (120 min) instead of the 48 h stray window; one that names a dead pid (`<label>-<pid>-<suffix>`)
+  goes after `shm_dead_idle_hours` (1 h). Custody, open-file, mount, socket, running-job and ownership checks are unchanged.
+- New alert `HostSwapFreeBelowGateFloor` (`SwapFree` under 3 GiB for 10 minutes, the CI gate's own floor), with a
+  promtool test in `tests/prometheus/low-swap-alerts.test.yml`. The signal is the node exporter's, no new exporter.
+- `FileSystem.find_dirs` port method (`LocalFileSystem`, `FakeFs`).
+
+## 0.15.1
+
+- Append each retention ledger record together with its leading and trailing newline in one local append write. A previous
+  partial append stays isolated, the next complete record remains readable, and a short write reports failure.
+
 ## 0.15.0
 
 - New rule `build-output`, active by default in `plan`, `apply` and `guard`: in job dirs without Git below the CI job

@@ -124,3 +124,13 @@ only the affected service through cluster-utils. Verify the current task's healt
 service's public health or protocol discovery endpoint. Revert the policy and redeploy with the same digest to
 roll back. If a service is still on the previous policy during incident recovery, use the exact reviewed source
 and a service-scoped force operation only while the target has no healthy replica.
+
+## Addendum 2026-12-23: app-distribution origin
+
+`apps-dist_web` (the nginx origin of the internal app-distribution repository) had no running task for about four
+hours: its task exited 0 (state Complete), `restart_policy.condition: on-failure` does not replace a clean exit, and
+Traefik answered 502 on the public route. The sender of the stop was not established. Decision: `web` takes the same
+bounded policy as the services above (`condition: any`, `delay: 5s`, `max_attempts: 10`, `window: 300s`); image,
+placement (storage-manager, off leader, off ephemeral), read-only volume layout and health check stay as they are. The
+contract test `test_apps_dist_web_refills_its_slot_after_a_clean_exit` pins it. Rollback: revert the change and run
+`cluster-utils deploy stack apps-dist`. The WebDAV publish host is a router of the same service, so one policy covers both.

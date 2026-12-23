@@ -10,6 +10,7 @@ import stat
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from fnmatch import fnmatch
 from pathlib import Path
 
 from node_retention.domain.errors import (
@@ -17,7 +18,9 @@ from node_retention.domain.errors import (
     IncompleteTreeError,
     LedgerRowInvalidError,
     LedgerUnreadableError,
+    LedgerWriteError,
     PartialPruneError,
+    TreeChangedError,
 )
 from node_retention.domain.ledger_rows import check_row
 from node_retention.domain.models import StaleFiles, TreeStats
@@ -38,6 +41,33 @@ class LocalFileSystem:
                 return sorted(entry.path for entry in it)
         except FileNotFoundError:
             return []
+
+    def find_dirs(self, path: str, names: list[str], max_depth: int) -> list[str]:
+        found: list[str] = []
+        try:
+            root_dev = os.lstat(path).st_dev
+        except FileNotFoundError:
+            return []
+        # A folder that cannot be listed is passed over: onerror=None skips it, so nothing in it is proposed.
+        for current, dirs, _files in os.walk(path, followlinks=False):
+            depth = len(Path(current).relative_to(path).parts) + 1
+            keep: list[str] = []
+            for name in sorted(dirs):
+                full = os.path.join(current, name)
+                if name == ".git" or os.path.islink(full):
+                    continue
+                try:
+                    # Another filesystem mounted inside the tree is not the tree's to remove from.
+                    if os.lstat(full).st_dev != root_dev:
+                        continue
+                except FileNotFoundError:
+                    continue
+                if any(fnmatch(name, glob) for glob in names):
+                    found.append(full)
+                elif depth < max_depth:
+                    keep.append(name)
+            dirs[:] = keep
+        return sorted(found)
 
     def exists(self, path: str) -> bool:
         return os.path.lexists(path)
@@ -127,7 +157,13 @@ class LocalFileSystem:
             current, in_git_dir = stack.pop()
             try:
                 st = os.lstat(current)
-            except (FileNotFoundError, PermissionError) as exc:
+            except FileNotFoundError as exc:
+                # An entry removed between the listing and its stat is activity, not an unknown; the root itself
+                # missing is not (docs/adr/node_disk_retention_adr.md, "Trees that change while they are read").
+                if current != path:
+                    raise TreeChangedError(f"entry vanished while the tree was read: {current}") from exc
+                raise IncompleteTreeError(f"cannot stat candidate tree entry: {current}") from exc
+            except PermissionError as exc:
                 raise IncompleteTreeError(f"cannot stat candidate tree entry: {current}") from exc
             is_dir = stat.S_ISDIR(st.st_mode)
             newest_m = max(newest_m, st.st_mtime)
@@ -145,7 +181,11 @@ class LocalFileSystem:
                     with os.scandir(current) as it:
                         below_git = in_git_dir or (current != path and os.path.basename(current) == ".git")
                         stack.extend((entry.path, below_git) for entry in it)
-                except (PermissionError, FileNotFoundError) as exc:
+                except FileNotFoundError as exc:
+                    if current != path:
+                        raise TreeChangedError(f"directory vanished while the tree was read: {current}") from exc
+                    raise IncompleteTreeError(f"cannot list candidate tree directory: {current}") from exc
+                except PermissionError as exc:
                     raise IncompleteTreeError(f"cannot list candidate tree directory: {current}") from exc
         return TreeStats(size_bytes=size, newest_mtime=newest_m, newest_atime=newest_a, has_socket=has_socket)
 
@@ -308,10 +348,21 @@ class JsonlLedger:
         return rows
 
     def append(self, row: dict[str, object]) -> None:
-        line = json.dumps(row, separators=(",", ":")) + "\n"
-        # One O_APPEND write per row; the ledger is advisory and never a lock.
-        with self._path.open("a", encoding="utf-8") as handle:
-            handle.write(line)
+        # Every writer supplies a read boundary in the same append as its row. See docs/adr/node_disk_retention_adr.md.
+        payload = ("\n" + json.dumps(row, separators=(",", ":")) + "\n").encode("utf-8")
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+        if os.name == "nt":
+            flags |= os.O_BINARY
+        try:
+            fd = os.open(self._path, flags, 0o666)
+            try:
+                written = os.write(fd, payload)
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            raise LedgerWriteError(f"cannot append to job ledger {self._path}: {exc.strerror}") from exc
+        if written != len(payload):
+            raise LedgerWriteError(f"short write to job ledger {self._path}: {written} of {len(payload)} bytes")
 
 
 class SystemClock:

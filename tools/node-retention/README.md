@@ -30,6 +30,10 @@ remove both unit files and run `sudo systemctl daemon-reload`.
 
 ## Deploy and upgrade
 
+For 0.15.1 and newer, first verify the JRA reader that uses logical ledger windows and refuses incomplete scans.
+Upgrade and verify both deployed Retention copies. Keep that reader active if either writer rolls back, since old
+framed records remain in the ledger. See [framing rollout](../../docs/adr/node_disk_retention_adr.md#framing-retention-writes-0151-2026-12-20).
+
 After installing each reviewed release at the project's deployed directory, rebuild its
 environment with copies, including on upgrades. A plain sync may retain existing symlinks:
 

@@ -1308,6 +1308,47 @@ model_list:
       parameter_size: "31B"
       quantization_level: "NVFP4"
 
+  # llama.cpp Qwen4 35B-A3B models (on-demand via Sablier, see docs/adr/llamacpp_qwen4_abliterated_adr.md).
+  # disable_background_health_check keeps gateway health probes from waking the scale-to-zero engines.
+  - model_name: qwen4-35b-a3b-abliterated
+    litellm_params:
+      model: openai/qwen4-35b-a3b-abliterated
+      api_base: os.environ/LLAMACPP_QWEN4_API_BASE
+      api_key: "no-key-required"
+      timeout: 900
+    model_info:
+      owned_by: huihui-ai
+      parameter_size: "35B-A3B"
+      quantization_level: "UD-IQ2_M"
+      disable_background_health_check: true
+  - model_name: qwen4-35b-a3b
+    litellm_params:
+      model: openai/qwen4-35b-a3b
+      api_base: os.environ/LLAMACPP_QWEN4_UNSLOTH_API_BASE
+      api_key: "no-key-required"
+      timeout: 900
+    model_info:
+      owned_by: unsloth
+      parameter_size: "35B-A3B"
+      quantization_level: "UD-IQ2_M"
+      disable_background_health_check: true
+
+  # LM Studio on the delta-flyer Mac, reached over the tailnet with a bearer token.
+  # Endpoint from the stack environment, token from a Swarm secret fetched through trust-agent
+  # federated custody; the entrypoint refuses to start when either is missing.
+  # See docs/adr/litellm_lmstudio_delta_flyer_adr.md.
+  - model_name: qwen4-35b-a3b-lmstudio
+    litellm_params:
+      model: openai/qwen4-35b-a3b@iq2_xxs
+      api_base: os.environ/LMSTUDIO_DELTA_FLYER_API_BASE
+      api_key: os.environ/LMSTUDIO_DELTA_FLYER_API_KEY
+      timeout: 900
+    model_info:
+      owned_by: unsloth
+      parameter_size: "35B-A3B"
+      quantization_level: "IQ2_XXS"
+      disable_background_health_check: true
+
 # ---------------------------------------------------------------------------
 # MCP Servers — accessible via LiteLLM's /mcp/ gateway endpoint
 # ---------------------------------------------------------------------------
@@ -1349,6 +1390,7 @@ mcp_servers:
     description: "Browser automation and web scraping."
 
 general_settings:
+  health_check_skip_disabled_background_models: true
 
   store_prompts_in_spend_logs: true
   user_api_key_cache_ttl: 3600

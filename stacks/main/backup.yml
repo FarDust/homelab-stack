@@ -1,5 +1,6 @@
 # main-backup stack: encrypted off-host backups of node-local Docker volumes.
 # As decided in docs/adr/node_volume_restic_backup_adr.md
+# Media repository (media-restic-server, media-backup): docs/adr/node_media_restic_backup_adr.md
 # Deploy: uv run cluster-utils deploy main backup
 version: "3.9"
 
@@ -110,7 +111,7 @@ services:
       # OpenBao uses file storage, which has no online snapshot API: copy twice and require a match.
       - VB_QUIESCE_SOURCES=main-identity_openbao_data
       - VB_SPOOL_TAG=database-dumps
-      - VB_VERIFY_TAGS=main-identity_openbao_data database-dumps productivity-automations_n8n_data devtools-ontology_neo4j_ontology_data
+      - VB_VERIFY_TAGS=main-identity_openbao_data database-dumps productivity-automations_n8n_data devtools-ontology_neo4j_ontology_data main-rustfs_rustfs_data
       - VB_METRICS_FILE=/metrics/node_volume_backup.prom
       - RESTIC_REPOSITORY=gs:${ARTIFACTS_GCS_BUCKET?err}:/backups/frost-fang/volumes
       - RESTIC_PASSWORD_FILE=/run/secrets/restic_password
@@ -156,6 +157,84 @@ services:
           memory: 1536M
       placement: *storage-node-placement
 
+  # Append-only restic repository server for the media backup. rclone writes every object as Coldline
+  # and refuses deletes of repository data, so the media backup holds no prune path.
+  media-restic-server:
+    image: ${NODE_MEDIA_BACKUP_RCLONE_IMAGE:-rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5}
+    command:
+      - serve
+      - restic
+      - ":googlecloudstorage:${ARTIFACTS_GCS_BUCKET?err}/backups/frost-fang/media"
+      - --addr
+      - 127.0.0.1:18094
+      - --append-only
+    networks:
+      - host
+    environment:
+      - RCLONE_GCS_SERVICE_ACCOUNT_FILE=/gcs/credentials.json
+      - RCLONE_GCS_STORAGE_CLASS=COLDLINE
+      - RCLONE_GCS_BUCKET_POLICY_ONLY=true
+      - RCLONE_GCS_NO_CHECK_BUCKET=true
+    volumes:
+      - /var/lib/docker-plugins/rclone/config/gcs-creds.json:/gcs/credentials.json:ro
+    deploy:
+      replicas: 1
+      restart_policy: *restart
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+      placement: *storage-node-placement
+
+  # Monthly snapshot of /srv/media (read-only), monthly metadata check, quarterly one-file restore.
+  media-backup:
+    image: ${NODE_BACKUP_RESTIC_IMAGE:-restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a}
+    entrypoint: ["/bin/sh", "/scripts/media-backup.sh"]
+    command: ["serve"]
+    hostname: media-backup
+    networks:
+      - host
+    configs:
+      - source: media-backup-script
+        target: /scripts/media-backup.sh
+        mode: 0555
+    secrets:
+      - source: node_media_backup_restic_password
+        target: restic_password
+    environment:
+      - MB_HOST=frost-fang
+      - MB_BACKUP_SCHEDULE=${NODE_MEDIA_BACKUP_SCHEDULE:-30 5 1 * *}
+      - MB_CHECK_SCHEDULE=${NODE_MEDIA_BACKUP_CHECK_SCHEDULE:-30 5 2 * *}
+      - MB_RESTORE_SCHEDULE=${NODE_MEDIA_BACKUP_RESTORE_SCHEDULE:-30 5 3 1,4,7,10 *}
+      - MB_METRICS_FILE=/metrics/node_media_backup.prom
+      - RESTIC_REPOSITORY=rest:http://127.0.0.1:18094/
+      - RESTIC_PASSWORD_FILE=/run/secrets/restic_password
+      # The cache and temporary packs stay on the Docker volume; the node's root filesystem is nearly full.
+      - RESTIC_CACHE_DIR=/cache
+      - TMPDIR=/cache/tmp
+      - GOMAXPROCS=2
+      - RESTIC_PROGRESS_FPS=0.0166
+    volumes:
+      - type: bind
+        source: /srv/media
+        target: /source
+        read_only: true
+      - media-restic-cache:/cache
+      - media-backup-state:/state
+      - /var/lib/node_exporter/textfile_collector:/metrics
+      - type: tmpfs
+        target: /verify
+        tmpfs:
+          size: 67108864
+    deploy:
+      replicas: 1
+      restart_policy: *restart
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 2G
+      placement: *storage-node-placement
+
 volumes:
   main-identity_openbao_data: {external: true}
   productivity-automations_n8n_data: {external: true}
@@ -172,6 +251,8 @@ volumes:
   main-logging_alertmanager-data: {external: true}
   main-storage_opensearch_data: {external: true}
   main-bridges_netdata_config: {external: true}
+  media-restic-cache:
+  media-backup-state:
 
 secrets:
   mongodb_root_password:
@@ -183,6 +264,9 @@ secrets:
   node_volume_backup_restic_password:
     name: node_volume_backup_restic_password-${CONFIG_VERSION:-0}
     file: ../../secrets/node-volume-backup/restic_password
+  node_media_backup_restic_password:
+    name: node_media_backup_restic_password-${CONFIG_VERSION:-0}
+    file: ../../secrets/node-volume-backup/media_restic_password
 
 configs:
   mongodb-dump-script:
@@ -194,3 +278,6 @@ configs:
   volume-backup-script:
     name: backup-volume-backup-script-${CONFIG_VERSION:-0}
     file: ./configs/backup/volume-backup.sh
+  media-backup-script:
+    name: backup-media-backup-script-${CONFIG_VERSION:-0}
+    file: ./configs/backup/media-backup.sh

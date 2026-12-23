@@ -15,6 +15,9 @@
 
 ## App distribution
 
+- [Inpainter data API deployment](adr/inpainter_data_stack_adr.md)
+- [Inpainter Web sync connection policy](adr/inpainter_web_sync_csp_adr.md)
+
 - [Internal app-distribution origin](adr/app_distribution_internal_adr.md): circle 0 origin of the distribution circles, a signed F-Droid-style repository on a read-only host with Range/ETag and an add-only WebDAV publish host, rollback by republishing, no deletion by the publisher, index-key custody (tests in `tests/test_apps_dist_stack.py`).
 
 ## Placement and operations
@@ -30,9 +33,14 @@
 - [Naming standards](naming-standards.md): cluster naming conventions.
 - [Messaging](messaging.md): messaging services.
 
+## Automation
+
+- [n8n Gmail alert intake](adr/n8n_gmail_alert_intake_adr.md): read-only Gmail polling (`gmail.readonly` through the generic Google OAuth2 credential), sanitized structured events, dedupe, pull feed and ack for the team poller, deployed inactive ([runbook](runbooks/n8n-gmail-alert-intake.md); tests in `tests/test_n8n_gmail_alert_intake.py`).
+
 ## Data backups
 
 - [Encrypted off-host backup of node-local volumes](adr/node_volume_restic_backup_adr.md): restic snapshots of the storage node's volumes and MongoDB and ClickHouse logical dumps to GCS (`stacks/main/backup.yml`), trust-agent key custody plus an independent recovery key, weekly restore checks and the `NodeVolumeBackup*` alerts.
+- [Append-only encrypted backup of the media disk to Coldline](adr/node_media_restic_backup_adr.md): restic over an append-only `rclone serve restic` server writing Coldline objects for `/srv/media` (`stacks/main/backup.yml`), monthly snapshot and metadata check, quarterly one-file restore, two keys, `NodeMediaBackup*` alerts.
 
 ## Game server backups
 
@@ -49,19 +57,24 @@
 - [Memory and swap budgeting](adr/2026-10-11-memory-swap-budgeting.md): every memory budget states its swap budget.
 - [Node-local state pinning](adr/node_local_state_pinning_adr.md): which volumes are node-local and how consumers are pinned.
 - [Ephemeral rebalance Rust rollout](adr/ephemeral_rebalance_rust_rollout_adr.md): controller rollout and gates.
+- [rclone cache disk budget](adr/rclone_cache_disk_budget_adr.md): size caps and one free-space floor for every rclone volume of the GPU node, and the check for limits the plugin never applied (`scripts/rclone_volume_limits.py`, tests in `tests/test_rclone_cache_budget.py`).
 - [rclone-fixer cache scan budget](adr/rclone_fixer_cache_scan_budget_adr.md): the per-cycle VFS cache walk never finished and thrashed the controller's 64M cgroup and the root disk; scan bounded to one entry, memory budget unchanged (tests in `tests/test_rclone_fixer_scan_budget.py`).
 - [Ollama keep-alive of 45 seconds](adr/ollama_keep_alive_45s_adr.md): why the high-end Ollama unloads its model 45 s after the last request, the commit-headroom measurements behind it and the rollback (config in `stacks/llms/governance.yml`).
 - [Open WebUI memory limit](adr/open_webui_memory_limit_adr.md): why Open WebUI is limited to 3 GiB with a 768 MiB reservation, the 7-day measurements, the swap statement and the rollback (config in `stacks/llms/governance.yml`).
+- [llama.cpp Qwen4 35B-A3B abliterated service](adr/llamacpp_qwen4_abliterated_adr.md): official llama.cpp CUDA server on the RTX 5090 node, scale-to-zero through Sablier, GGUF weights on the node's own disk, direct OpenAI-compatible route for OpenChamber (tests in `tests/test_llamacpp_qwen4.py`).
+- [LiteLLM route to LM Studio on delta-flyer](adr/litellm_lmstudio_delta_flyer_adr.md): `qwen4-35b-a3b-lmstudio` model entry endpoint from the environment, token as a Swarm secret fetched from trust-agent federated custody, entrypoint fails closed when either is missing (tests in `tests/test_litellm_lmstudio_delta_flyer.py`).
 - [Staggered start of GPU and AI services](adr/gpu_node_staggered_start_adr.md): uptime-slot startup gate and ordered restart delays so the ephemeral node's services come up one at a time after a VM start (tests in `tests/test_gpu_node_staggered_start.py`).
 - [Node disk retention policy](adr/node_disk_retention_adr.md): source custody for CI job dirs (owner notices), thresholds, protected set, the `tools/node-retention` planner and applier, timers, ledger row and textfile alert for a CI/build worker whose root filesystem fills with caches and job scratch; plus the measured state of dangling Docker volumes and a conservative rule for them.
 - [Open PR feed for node-retention](adr/open_prs_feed_adr.md): `tools/open-prs-feed` writes the open pull request list that node-retention reads, fail-closed (any repository failure, malformed row or empty answer keeps the last good file), atomic over SSH from a host with an authenticated `gh`, every 15 minutes (tests in `tools/open-prs-feed/tests`).
 - [Memory guard for the Windows desktop](adr/memory_guard_adr.md): `tools/memory-guard` is a Task Scheduler watchdog that touches no process (every 5 minutes, BelowNormal) that alerts through agent-bridge when free virtual memory is under 8 GiB or free RAM under 1 GiB in two samples, with the top 10 private-bytes processes and the non-paged pool (tests in `tools/memory-guard/tests`). Addendum 2026-11-25 (0.2.0): opt-in WSL page-cache drop under sustained pressure, 6 per hour, kill switch `MEMORY_GUARD_RECLAIM_ENABLED=false`, `.wslconfig` untouched. Addendum 2026-11-27 (0.5.0): `available RAM (free + standby)` label, kernel non-paged pool above 20 % of physical RAM as its own condition, page reads/s and `File` pool tag count in every alert (`unknown (<reason>)` when unreadable), one alert per state change plus a 6 hour reminder.
+- [Bucket egress guard](adr/gcp_egress_guard_adr.md): Prometheus alerts on daily and hourly internet egress of one bucket from Cloud Monitoring (community Stackdriver exporter, read-only, deployed paused until its credential exists), why registry egress has no byte metric, activation steps and rollback (config in `stacks/main/monitoring.yml`, rules in `stacks/main/configs/prometheus/alert.rules`, tests in `tests/prometheus/gcp-egress-alerts.test.yml` and `tests/test_gcp_egress_guard.py`).
 - [Node memory probe](adr/node_memory_probe_adr.md): read-only system unit that attributes swap to process and memory region (Java heap, metaspace, code cache, stacks, libraries) and publishes kernel reclaim rates and trigger snapshots; `tools/node-memory-probe`.
 - [Game server memory budget](adr/minecraft_memory_budget_adr.md): no hard cgroup limit, JVM-bounded heap and non-heap memory under 16 GiB, the 15 GiB alert, and the zero-player restart procedure (the ServerStarter wrapper keeps the JVM flags until the container restarts).
 - [Redis database IDs](redis-db-ids.md): per-service Redis database allocation.
 - [Netdata parent image and memory budget](adr/netdata_parent_memory_budget_adr.md): parent metadata growth from container churn fixed by v2.12.2+, 6G limit with 4G reservation, implicit swap allowance, rollback (tests in `tests/test_netdata_parent_budget.py`).
 - [PostgreSQL hot-statement alert](adr/postgres_hot_statement_alert_adr.md): `PostgreSQLStatementHot` and the `pg:statement_seconds:rate30m` recording rule (one statement above 0.1 backend-seconds per second for 30 min on the shared PostgreSQL), loading by config bump and rollback (tests in `tests/prometheus/postgres-statement-load-alerts.test.yml`).
 - [Build-node CPU pressure alert](adr/build_node_cpu_pressure_alert_adr.md): `BuildNodeCpuPressureHigh` and the `node:cpu_psi_some_pct` recording rules for frost-fang (PSI some above 25 % for 5 min, p95 acceptance 15 %), loading by config bump and rollback (tests in `tests/prometheus/build-node-cpu-pressure-alerts.test.yml`).
+- [Node block-I/O pressure alert](adr/node_block_io_pressure_alert_adr.md): `NodeBlockIoPressureHigh` (I/O PSI some above 40 % for 3 min) whose annotation names the top container writers from the already-deployed cAdvisor, the `node:io_psi_some_pct:rate1m` and `container:fs_writes_bytes:rate2m` recording rules, and the 2026-12-22 build-node saturation evidence (tests in `tests/prometheus/node-block-io-pressure-alerts.test.yml`).
 - [HDD-backed node I/O and memory budget](adr/hdd_node_io_budget_adr.md): what saturated a worker's hard disk, ClickHouse self-telemetry tables off with the image pinned, sustained I/O pressure and disk saturation alerts, operator decisions left open (tests in `tests/test_clickhouse_system_logs.py` and `tests/prometheus/io-pressure-alerts.test.yml`).
 
 ## Configuration and secrets
@@ -74,6 +87,7 @@
 
 ## Observability and identity
 
+- [Login alert that does not depend on Alertmanager](adr/identity_login_alert_adr.md): login probes, the Grafana group that reaches the broadcast channel, alert-delivery watch and the remaining external dead-man gap
 - [Trust Agent operational flag mounts](adr/trust_operational_flag_mounts_adr.md): protected source-file variables, scoped Swarm mounts and rollback.
 - [Trust Agent dependency routing](adr/trust_agent_dependency_routing_adr.md): exact TLS aliases on the existing isolated Traefik overlay avoid local Tailscale hairpin failures without widening service networks.
 - [Traefik immutable image pin](adr/traefik_image_pin_adr.md): configuration-only deployments retain the reviewed proxy image digest.

@@ -267,6 +267,23 @@ groups:
       summary: "Host {{ $labels.instance }} has low swap available"
       description: "{{ $labels.instance }} has less than 25% swap free for more than 10 minutes. Check Netdata, memory-heavy workloads, recent deploys, and swap growth before changing placements or host daemons."
 
+  # The CI job gate refuses a job (exit 75) once SwapFree is under 3 GiB and the headroom after the job is short
+  # (LANES_MIN_SWAP_FREE_KB, host-config/ci-job-admission). On 2026-12-22 cold tmpfs pages of finished lanes held
+  # 4.8 GB of swap. Compare `df /dev/shm` with the node exporter's Shmem, run `node-retention shm-gc --dry-run` and read
+  # its skipped reasons. See docs/adr/node_disk_retention_adr.md, "Regenerable subtrees and finished-lane directories".
+  - alert: HostSwapFreeBelowGateFloor
+    expr: |
+      node_memory_SwapTotal_bytes > 0
+      and on(instance, job)
+      (node_memory_SwapFree_bytes < 3 * 1024 * 1024 * 1024)
+    for: 10m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Host {{ $labels.instance }} has under 3 GiB of swap free"
+      description: "{{ $labels.instance }} has had less than 3 GiB of swap free for 10 minutes, the floor below which the CI job gate refuses jobs. Find what holds the swap: per-process VmSwap, and tmpfs pages (/dev/shm used well above Shmem in meminfo means swapped-out tmpfs files). Reclaim finished-lane scratch through node-retention shm-gc; a lock or lower concurrency is not the fix."
+
   # A saturated disk makes every job on the node slow; investigate the consumer
   # instead of queueing work behind it. See docs/adr/hdd_node_io_budget_adr.md.
   - alert: HostIoPressureSustained
@@ -353,6 +370,37 @@ groups:
     annotations:
       summary: "Last retention prune on {{ $labels.host }} had failed entries"
       description: "At least one entry of the last retention manifest on {{ $labels.host }} has outcome failed. Read the manifest for the path and error."
+
+  # Applied rclone volume options (scripts/rclone_volume_limits.py). See docs/adr/rclone_cache_disk_budget_adr.md.
+  - alert: RcloneVolumeLimitsNotApplied
+    expr: rclone_volume_limits_mismatch == 1
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Cache limits of {{ $labels.volume }} are not applied on {{ $labels.instance }}"
+      description: "Docker and the rclone plugin disagree on the cache options of {{ $labels.volume }}, so its cache can fill the disk. Recreate the volume as described in docs/troubleshoot/rclone.md."
+
+  - alert: RcloneVolumeLimitsCheckStale
+    expr: time() - rclone_volume_limits_last_check_timestamp_seconds > 3 * 3600
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "The rclone volume limits check on {{ $labels.instance }} has not completed"
+      description: "No check has completed on {{ $labels.instance }} for more than three hours. Read the journal of rclone-volume-limits.service."
+
+  - alert: RcloneVolumeLimitsMetricsMissing
+    expr: node_uname_info{job="node-exporter",nodename="gabriel-pc-wsl"} unless on (job, instance) rclone_volume_limits_last_check_timestamp_seconds{job="node-exporter"}
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "No rclone volume limits check on {{ $labels.nodename }}"
+      description: "The node exporter reports no completed check, so unapplied cache limits would go unnoticed. Check rclone-volume-limits.timer on the node."
 
   # Game server rule (2026-11-13): no hard memory limit, but never above 16 GB. Resident anonymous
   # memory (heap, metaspace, code cache, direct buffers, native) of the Pterodactyl game container,
@@ -474,6 +522,37 @@ groups:
       summary: "Node volume backup metrics missing"
       description: "Prometheus has no metrics from main-backup_volume-backup, main-backup_mongodb-dump or main-backup_clickhouse-dump; the services, the textfile path or scraping may be down."
 
+  # Append-only media backup (restic to Coldline), as decided in docs/adr/node_media_restic_backup_adr.md
+  - alert: NodeMediaBackupFailed
+    expr: node_media_backup_last_run_success == 0
+    for: 15m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Media backup {{ $labels.kind }} failed on {{ $labels.host }}"
+      description: "The last media {{ $labels.kind }} attempt failed or saved a snapshot with unreadable files (node_media_backup_last_run_partial). Read the main-backup_media-backup logs; earlier snapshots remain in the append-only repository."
+
+  - alert: NodeMediaBackupStale
+    expr: (time() - node_media_backup_last_success_timestamp_seconds{kind="backup"} > 3024000) or (time() - node_media_backup_last_success_timestamp_seconds{kind="check"} > 3110400) or (time() - node_media_backup_last_success_timestamp_seconds{kind="restore"} > 8640000)
+    for: 1h
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Media backup {{ $labels.kind }} stale on {{ $labels.host }}"
+      description: "No successful media {{ $labels.kind }} within its window (35 days for the snapshot, 36 days for the metadata check, 100 days for the one-file restore)."
+
+  - alert: NodeMediaBackupMetricsMissing
+    expr: absent(node_media_backup_last_run_success{kind="backup"})
+    for: 2d
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Media backup metrics missing"
+      description: "Prometheus has no node_media_backup metrics; main-backup_media-backup is down, the textfile path is not scraped, or the first snapshot has not finished."
+
   - alert: DatabaseDumpFailed
     expr: mongodb_dump_last_run_success == 0 or clickhouse_dump_last_run_success == 0 or (time() - clickhouse_dump_last_success_timestamp_seconds > 129600) or (time() - mongodb_dump_last_success_timestamp_seconds > 129600)
     for: 15m
@@ -519,6 +598,71 @@ groups:
     annotations:
       summary: "Ingress probe {{ $labels.probe }} is slow"
       description: "{{ $labels.instance }} for service {{ $labels.service }} has blackbox duration above 3 seconds for more than 5 minutes."
+
+# Login availability. Grafana evaluates the same conditions and sends them to the broadcast contact point without Alertmanager;
+# as decided in docs/adr/identity_login_alert_adr.md
+- name: identity-login
+  interval: 15s
+  rules:
+  # State per expected check: 1 or more is healthy, 0 is down, -1 is blind (no fresh result). Grafana reads the same three series.
+  - record: identity_login:probe:state
+    expr: |
+      min by (probe) (
+        probe_success{job="blackbox",monitor_group="identity_login"}
+        or -1 * absent(probe_success{job="blackbox",monitor_group="identity_login",probe="identity_discovery"})
+        or -1 * absent(probe_success{job="blackbox",monitor_group="identity_login",probe="identity_token_endpoint"})
+      )
+  - record: identity_login:tasks:state
+    expr: |
+      min by (service_name) (
+        swarm_replica_tasks_running{job="node-exporter",service_name=~"main-identity_keycloak|main-identity_keycloak-db|main-identity-gateway_oauth2-proxy"}
+        and on (job, instance) swarm_replica:snapshot_fresh
+      ) or on (service_name) (
+        label_replace(vector(-1), "service_name", "main-identity_keycloak", "", "")
+        or label_replace(vector(-1), "service_name", "main-identity_keycloak-db", "", "")
+        or label_replace(vector(-1), "service_name", "main-identity-gateway_oauth2-proxy", "", "")
+      )
+  - record: alert_delivery:tasks:state
+    expr: |
+      min by (service_name) (
+        swarm_replica_tasks_running{job="node-exporter",service_name=~"main-logging_alertmanager|main-monitoring_blackbox-exporter"}
+        and on (job, instance) swarm_replica:snapshot_fresh
+      ) or on (service_name) (
+        label_replace(vector(-1), "service_name", "main-logging_alertmanager", "", "")
+        or label_replace(vector(-1), "service_name", "main-monitoring_blackbox-exporter", "", "")
+      )
+      or label_replace(0 * (sum(increase(prometheus_notifications_dropped_total[2m])) > 0), "service_name", "prometheus-to-alertmanager", "", "")
+
+  - alert: IdentityLoginUnavailable
+    expr: probe_success{job="blackbox",monitor_group="identity_login"} == 0
+    for: 1m
+    labels:
+      severity: critical
+      tier: core
+    annotations:
+      summary: "Login is unavailable: {{ $labels.probe }} failed"
+      description: "{{ $labels.instance }} has failed its login probe for more than 1 minute. Every application that signs in through Keycloak is affected."
+
+  - alert: IdentityLoginProbeMissing
+    expr: identity_login:probe:state == -1
+    for: 5m
+    labels:
+      severity: warning
+      tier: core
+    annotations:
+      summary: "Login is not being probed: {{ $labels.probe }}"
+      description: "Prometheus has had no {{ $labels.probe }} result for 5 minutes. Check main-monitoring_blackbox-exporter and the private blackbox targets."
+
+  # The other half of the mutual watch: Grafana watches Alertmanager, Alertmanager watches Grafana.
+  - alert: GrafanaAlertingDown
+    expr: up{job="grafana"} == 0 or absent(up{job="grafana"})
+    for: 5m
+    labels:
+      severity: critical
+      tier: core
+    annotations:
+      summary: "Grafana is down, so its alerts are not being sent"
+      description: "Prometheus has not scraped Grafana for 5 minutes. Grafana sends the login and disk alerts to the broadcast channel."
 
 # One statement holding a sustained share of the shared PostgreSQL's backend time. On 2026-12-08 a recurring
 # anti-join over a growing mailbox table held about 0.28 s/s, roughly 75 % of all statement time.
@@ -573,6 +717,36 @@ groups:
       description: "Healthchecks time out and Swarm restarts services at this level. Read the manager-admission-guard ledger (/var/lib/manager-admission-guard/decisions.jsonl) and the user.slice processes (agent test runs, builds) before touching services."
       runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/manager_admission_guard_adr.md"
 
+# Fast block-I/O pressure alert (frost-fang saturation, 2026-12-22 21:25Z to 21:42Z). HostIoPressureSustained needs 30 % for 30 minutes
+# and cannot fire inside a 17 minute event that makes healthchecks time out. node_pressure_io_waiting_seconds_total is the
+# node-exporter counter of /proc/pressure/io "some"; its 1 m rate x 100 is the percentage of time some task waited on I/O.
+# The annotation names the top container writers from cAdvisor (container_fs_writes_bytes_total) when the alert fires.
+# See docs/adr/node_block_io_pressure_alert_adr.md.
+- name: node-block-io-pressure
+  rules:
+  - record: node:io_psi_some_pct:rate1m
+    expr: |
+      100 * rate(node_pressure_io_waiting_seconds_total[1m])
+        * on (job, instance) group_left (nodename) node_uname_info
+  - record: container:fs_writes_bytes:rate2m
+    # cAdvisor reports the same I/O on every layer of a stacked device (dm-5 over sdc, plus the cache disk), so take the busiest
+    # device per container instead of summing them.
+    expr: max by (name) (rate(container_fs_writes_bytes_total{name!=""}[2m]))
+  # container_fs_io_time_seconds_total is the device's busy time (identical for every container on one device), so it cannot rank
+  # containers; read bytes can saturate a disk as well.
+  - record: container:fs_reads_bytes:rate2m
+    expr: max by (name) (rate(container_fs_reads_bytes_total{name!=""}[2m]))
+  - alert: NodeBlockIoPressureHigh
+    expr: node:io_psi_some_pct:rate1m > 40
+    for: 3m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: 'Block I/O pressure on {{ $labels.nodename }}: {{ $value | printf "%.0f" }} % of time some task waited on I/O (PSI some > 40 % for 3 min)'
+      description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): {{ range query "topk(3, container:fs_writes_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}top container readers: {{ range query "topk(3, container:fs_reads_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md"
+
 # Finance Compass scheduled Firefly sync (apps-finance-compass_sync, twice daily in America/Santiago).
 # Decision: FarDust/finance-compass docs/adr/private_deployment_adr.md ("Scheduled Firefly sync in the cluster").
 - name: finance-compass-sync
@@ -626,3 +800,67 @@ groups:
     annotations:
       summary: "Finance Compass sync metrics are missing or no source is bound"
       description: "Prometheus has no finance_compass_bound_sources series (service down or not scraped) or no Firefly source is bound."
+
+# Bucket egress guard, as decided in docs/adr/gcp_egress_guard_adr.md.
+# Series come from main-monitoring_gcp-egress-exporter (Cloud Monitoring network/sent_bytes_count of one bucket).
+- name: gcp-egress-guard
+  rules:
+  - alert: GcpBucketEgressDailyHigh
+    # 20 GiB a day is about 1.7 USD a day at the observed 0.087 USD per GiB; the November baseline was far below it
+    # and the December incident days read 74 to 223 GiB.
+    expr: sum by (bucket_name) (increase(stackdriver_gcs_bucket_storage_googleapis_com_network_sent_bytes_count[24h])) > 20 * 1024 * 1024 * 1024
+    for: 10m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Bucket {{ $labels.bucket_name }} sent more than 20 GiB in 24 h"
+      description: "The metric counts all bytes the bucket sent (an upper bound: same-region reads by Google services are free, internet reads are billed). Find the reader (rclone mount cache eviction, a restore or sync job) before the day closes; see docs/adr/gcp_egress_guard_adr.md."
+  - alert: GcpBucketEgressBurst
+    expr: sum by (bucket_name) (increase(stackdriver_gcs_bucket_storage_googleapis_com_network_sent_bytes_count[1h])) > 10 * 1024 * 1024 * 1024
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Bucket {{ $labels.bucket_name }} sent more than 10 GiB in 1 h"
+      description: "The metric counts all bytes the bucket sent (an upper bound of billed internet egress). A burst of this size repeats the December model re-download pattern. Check which mount or job is reading the bucket now; see docs/adr/gcp_egress_guard_adr.md."
+  - alert: GcpEgressExporterScrapeFailing
+    # The exporter stays up (up == 1) when the credential or the Monitoring API fails, so the guard would be silent.
+    expr: max by (project_id) (stackdriver_monitoring_last_scrape_error{job="gcp-egress-exporter"}) == 1
+    for: 15m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "The bucket egress exporter cannot read Cloud Monitoring (project {{ $labels.project_id }})"
+      description: "The last scrapes ended in an error (credential, permission or Monitoring API failure), so the egress alerts cannot fire. Read the main-monitoring_gcp-egress-exporter logs."
+  - alert: GcpEgressExporterScrapeStale
+    expr: time() - max by (project_id) (stackdriver_monitoring_last_scrape_timestamp{job="gcp-egress-exporter"}) > 900
+    for: 10m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "The bucket egress exporter has not completed a Cloud Monitoring scrape for 15 minutes (project {{ $labels.project_id }})"
+      description: "The exporter answers but its last successful scrape is old. Check the exporter logs and the Monitoring API."
+  - alert: GcpEgressMetricAbsent
+    # A bucket with no traffic has no series, and series live 26 h after the last data point; a full day of silence after that
+    # means either no reads at all or a wrong bucket filter. Compare with the console before assuming a quiet bucket.
+    expr: (up{job="gcp-egress-exporter"} == 1) unless on() (count(stackdriver_gcs_bucket_storage_googleapis_com_network_sent_bytes_count) > 0)
+    for: 24h
+    labels:
+      severity: info
+      tier: maintenance
+    annotations:
+      summary: "The bucket egress exporter has exported no egress series for 24 hours"
+      description: "A scrape works but no bucket series exists. The bucket may be idle, or GCP_EGRESS_BUCKET_NAME may not match; check the console."
+  - alert: GcpEgressExporterDown
+    expr: up{job="gcp-egress-exporter"} == 0
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "The bucket egress exporter has been unreachable for 30 minutes"
+      description: "Without it the egress alerts cannot fire. Read the main-monitoring_gcp-egress-exporter logs (credential or Cloud Monitoring API errors)."

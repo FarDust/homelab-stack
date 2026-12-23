@@ -72,6 +72,14 @@ services:
         - traefik.http.middlewares.comfy-gpu-https.redirectscheme.scheme=https
         - traefik.http.routers.comfy-gpu.tls=true
         - traefik.http.routers.comfy-gpu.tls.certresolver=le-dns
+        - traefik.http.routers.comfy-gpu.middlewares=comfy-gpu-cors@swarm
+        # CORS for the Inpainter web client (stacks/apps/inpainter-web.yml): exactly one origin; Traefik answers the preflight.
+        # Label-only change: the service spec keeps its tasks, running jobs are not interrupted.
+        - traefik.http.middlewares.comfy-gpu-cors.headers.accesscontrolalloworiginlist=https://inpainter-app.${LOCAL_DOMAIN?err}
+        - traefik.http.middlewares.comfy-gpu-cors.headers.accesscontrolallowmethods=GET,POST,OPTIONS
+        - traefik.http.middlewares.comfy-gpu-cors.headers.accesscontrolallowheaders=authorization,content-type,comfy-user
+        - traefik.http.middlewares.comfy-gpu-cors.headers.accesscontrolmaxage=600
+        - traefik.http.middlewares.comfy-gpu-cors.headers.addvaryheader=true
         - traefik.http.services.comfy-gpu.loadbalancer.server.port=8188
 
 networks:
@@ -79,7 +87,7 @@ networks:
     external: true
 
 volumes:
-  # Keep models cached 7 days with per-volume caps and a free-space floor, as decided in docs/adr/comfyui_cache_retention_adr.md
+  # Caps fit the GPU node's disk together with the other rclone volumes, as decided in docs/adr/rclone_cache_disk_budget_adr.md
   comfyui_custom_nodes:
     driver: rclone
     driver_opts:
@@ -88,8 +96,9 @@ volumes:
       allow_other: "true"
       vfs_cache_mode: full
       vfs_cache_max_age: 168h
-      vfs_cache_max_size: 4G
-      vfs_cache_min_free_space: 15G
+      vfs_cache_max_size: 512M
+      vfs_cache_min_free_space: 6G
+  # Parent directory of comfyui_models: both share cache files, so this volume's cleaner is off and only comfyui_models evicts
   comfyui_data:
     driver: rclone
     driver_opts:
@@ -97,9 +106,7 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/comfyui/data"
       allow_other: "true"
       vfs_cache_mode: full
-      vfs_cache_max_age: 168h
-      vfs_cache_max_size: 8G
-      vfs_cache_min_free_space: 15G
+      vfs_cache_poll_interval: 0s
   comfyui_models:
     driver: rclone
     driver_opts:
@@ -108,8 +115,9 @@ volumes:
       allow_other: "true"
       vfs_cache_mode: full
       vfs_cache_max_age: 168h
-      vfs_cache_max_size: 48G
-      vfs_cache_min_free_space: 15G
+      vfs_cache_max_size: 23G
+      vfs_cache_min_free_space: 6G
+      vfs_cache_poll_interval: 15s
   comfyui_output:
     driver: rclone
     driver_opts:
@@ -118,8 +126,8 @@ volumes:
       allow_other: "true"
       vfs_cache_mode: full
       vfs_cache_max_age: 168h
-      vfs_cache_max_size: 8G
-      vfs_cache_min_free_space: 15G
+      vfs_cache_max_size: 512M
+      vfs_cache_min_free_space: 6G
   comfyui_config:
     driver: rclone
     driver_opts:
@@ -128,7 +136,7 @@ volumes:
       allow_other: "true"
       vfs_cache_mode: full
       vfs_cache_max_age: 168h
-      vfs_cache_max_size: 1G
-      vfs_cache_min_free_space: 15G
+      vfs_cache_max_size: 128M
+      vfs_cache_min_free_space: 6G
   comfyui_cache:
     driver: local

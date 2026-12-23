@@ -26,6 +26,25 @@ def job_pid(dir_name: str) -> int | None:
     return int(match.group("pid")) if match else None
 
 
+LABELLED_PID = re.compile(r"^[A-Za-z][A-Za-z0-9_.]*-(?P<pid>\d{5,7})(?:-.+)?$")
+PID_MAX = 4_194_304  # the Linux ceiling of `kernel.pid_max`
+
+
+def stray_name_pid(dir_name: str) -> int | None:
+    """Pid of a scratch directory named `<label>-<pid>` or `<label>-<pid>-<suffix>` (5 to 7 digits up to `pid_max`).
+
+    The pid must directly follow the label, so a digit run elsewhere in a name is not read as one. It is only a hint
+    that the creator may be gone: the caller still applies the idle window, the open-file, mount and running-job
+    checks and Git custody. A pid of another pid namespace reads as gone here, which the idle window and the process
+    scan of the host still guard.
+    """
+    match = LABELLED_PID.match(dir_name)
+    if match is None:
+        return None
+    pid = int(match.group("pid"))
+    return pid if 0 < pid <= PID_MAX else None
+
+
 def pytest_run_pid(dir_name: str) -> int | None:
     """PID encoded in a pytest owned-scratch directory name (`run-<pid>-<random>`), if any."""
     match = PYTEST_RUN_DIR.match(dir_name)

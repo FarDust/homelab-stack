@@ -16,6 +16,34 @@ Use [the recovery controller's textfile metrics](../adr/rclone_fixer_rust_rollou
 This is usually caused by a corrupted or inconsistent state file, often due to unclean shutdowns. The state file may contain stale or invalid mount entries, which block the plugin from enabling or operating correctly.
 
 
+## Volume options that never took effect
+
+`docker volume inspect` shows what Docker recorded, not what the plugin applies: the plugin ignores a create request for a volume it already knows. Compare the two on the node that holds the mounts (exit 1 means they differ):
+
+```sh
+sudo uv run --script scripts/rclone_volume_limits.py check
+```
+
+The same check runs every hour from `deploy/rclone-volume-limits/`. Install it on a node, from a checkout, with:
+
+```sh
+sudo install -D -m 0755 scripts/rclone_volume_limits.py /opt/rclone-volume-limits/rclone_volume_limits.py
+sudo install -m 0644 deploy/rclone-volume-limits/rclone-volume-limits.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now rclone-volume-limits.timer
+sudo systemctl start rclone-volume-limits.service && cat /var/lib/node_exporter/textfile_collector/rclone_volume_limits.prom
+```
+
+Repeat the first command after a change to the script. Rollback: `sudo systemctl disable --now rclone-volume-limits.timer`, then remove `rclone_volume_limits.prom` from the textfile directory, the two unit files, `/opt/rclone-volume-limits` and `/var/cache/rclone-volume-limits`.
+
+`check` passes when a volume was not recreated after a compose change, because Docker and the plugin then hold the same old options. Compare with the compose file by using `docker volume inspect`.
+
+To apply new options, recreate the volume. The data stays in the bucket. Local cache files are reused when more than the free-space floor is available; below it, the new mount evicts them, so free space first.
+
+1. Stop every service that uses the volume (`docker service scale <service>=0`) and wait until its containers are gone. Remove task containers in state `created`; they never ran.
+2. `sudo uv run --script scripts/rclone_volume_limits.py release <volume>`. It refuses while a container uses the volume or a cached file waits for upload. If it fails while unmounting, stop and check `findmnt` before you go on: the plugin forgets a mount reference before it unmounts.
+3. `docker volume rm <volume>`, without `--force`: a forced removal can drop Docker's record while the plugin keeps the old volume.
+4. Deploy the service with `cluster-utils deploy service`, which creates the volume again, and run `check`.
+
 ## Solution: Clean Up and Reset the State File
 
 

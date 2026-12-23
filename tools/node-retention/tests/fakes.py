@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from fnmatch import fnmatch
 from pathlib import Path
 
 from node_retention.config import GIB, Settings
@@ -60,6 +61,23 @@ class FakeFs:
     def children(self, path: str) -> list[str]:
         prefix = path.rstrip("/") + "/"
         return sorted(p for p in self.nodes if p.startswith(prefix) and "/" not in p[len(prefix) :])
+
+    def find_dirs(self, path: str, names: list[str], max_depth: int) -> list[str]:
+        prefix = path.rstrip("/") + "/"
+        found: list[str] = []
+        for node in sorted(self.nodes):
+            if not node.startswith(prefix):
+                continue
+            parts = node[len(prefix) :].split("/")
+            if len(parts) > max_depth or ".git" in parts or node in self.records:
+                continue
+            if not any(fnmatch(parts[-1], glob) for glob in names):
+                continue
+            # outermost only: an ancestor below `path` that matches already covers this one
+            if any(fnmatch(part, glob) for part in parts[:-1] for glob in names):
+                continue
+            found.append(node)
+        return found
 
     def stats(self, path: str) -> TreeStats:
         self.on_stats(path)

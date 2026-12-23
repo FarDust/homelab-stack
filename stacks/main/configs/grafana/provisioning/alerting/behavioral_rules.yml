@@ -588,6 +588,196 @@ groups:
           severity: warning
           tier: core
           service: host-resources
+  # Login and alert-delivery watch. This group reaches the broadcast contact point through Grafana itself, so it works while
+  # the standalone Alertmanager is down; as decided in docs/adr/identity_login_alert_adr.md
+  - orgId: 1
+    name: Identity login alerts
+    folder: Behavioral
+    interval: 30s
+    rules:
+      - uid: identity_login_unavailable
+        title: Keycloak login unavailable
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                identity_login:probe:state
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ probe }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        # No data and query errors mean the check is blind, which must be reported, not read as healthy.
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          summary: "{{ if not $labels.probe }}Login check is blind: Prometheus gave no answer{{ else if lt $values.A.Value 0.0 }}Login check is blind: no result from {{ $labels.probe }}{{ else }}Keycloak login is unavailable ({{ $labels.probe }}){{ end }}"
+          description: "Unavailable means that the login probe through the public entry point has failed for more than 1 minute and applications that sign in through Keycloak are affected. Blind means that nothing is checking login; Keycloak itself may be fine. Check main-identity_keycloak, main-identity_keycloak-db and main-monitoring_blackbox-exporter."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/identity_login_alert_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: identity-login
+      - uid: identity_no_running_task
+        title: Keycloak service has no running task
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                identity_login:tasks:state
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ service_name }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        # No data and query errors mean the check is blind, which must be reported, not read as healthy.
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 2m
+        annotations:
+          summary: "{{ if not $labels.service_name }}Login service state is unknown: Prometheus gave no answer{{ else if lt $values.A.Value 0.0 }}State of {{ $labels.service_name }} is unknown{{ else }}{{ $labels.service_name }} has no running task{{ end }}"
+          description: "Swarm has reported zero running tasks for more than 2 minutes, or the replica snapshot is missing, older than 3 minutes, or cannot tell the state of the node that runs the task. Read docker service ps --no-trunc for the task error."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/identity_login_alert_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: identity-login
+      - uid: alert_delivery_broken
+        title: Alert delivery is broken
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                alert_delivery:tasks:state
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ service_name }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        # No data and query errors mean the check is blind, which must be reported, not read as healthy.
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: "{{ if not $labels.service_name }}Alert delivery state is unknown: Prometheus gave no answer{{ else if eq $labels.service_name \"prometheus-to-alertmanager\" }}Alerts are being lost: Prometheus is dropping notifications{{ else if lt $values.A.Value 0.0 }}State of {{ $labels.service_name }} is unknown{{ else }}Alerts may be lost: {{ $labels.service_name }} has no running task{{ end }}"
+          description: "Alertmanager or the blackbox exporter is down or its state is unknown, or Prometheus is dropping notifications. Alerts that only exist in Prometheus may not reach anybody until this is fixed."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/identity_login_alert_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: alert-delivery
   - orgId: 1
     name: Ingress control-plane alerts
     folder: Behavioral

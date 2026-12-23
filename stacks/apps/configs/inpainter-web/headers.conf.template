@@ -1,0 +1,7 @@
+# Security headers, included by every location (nginx add_header does not inherit once a location sets its own).
+add_header Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data: ${IL_COMFY_ORIGIN} ${IL_REVIEW_ORIGIN} ${IL_FLAGS_ORIGIN} ${IL_ISSUER_ORIGIN} {{ env "IL_SYNC_ORIGIN" }}; manifest-src 'self'; worker-src 'self' blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "no-referrer" always;
+add_header X-Frame-Options "DENY" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+add_header Cross-Origin-Opener-Policy "same-origin" always;
