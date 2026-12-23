@@ -1333,6 +1333,21 @@ model_list:
       quantization_level: "UD-IQ2_M"
       disable_background_health_check: true
 
+  # LM Studio on the delta-flyer Mac, reached over the tailnet with a bearer token.
+  # Dark until both env vars are wired (token delivered through trust-agent federated
+  # custody); see docs/adr/litellm_lmstudio_delta_flyer_adr.md.
+  - model_name: qwen4-35b-a3b-lmstudio
+    litellm_params:
+      model: openai/qwen4-35b-a3b@iq2_xxs
+      api_base: os.environ/LMSTUDIO_DELTA_FLYER_API_BASE
+      api_key: os.environ/LMSTUDIO_DELTA_FLYER_API_KEY
+      timeout: 900
+    model_info:
+      owned_by: unsloth
+      parameter_size: "35B-A3B"
+      quantization_level: "IQ2_XXS"
+      disable_background_health_check: true
+
 # ---------------------------------------------------------------------------
 # MCP Servers — accessible via LiteLLM's /mcp/ gateway endpoint
 # ---------------------------------------------------------------------------
