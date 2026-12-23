@@ -1,0 +1,20 @@
+[Unit]
+Description=Node retention: collect idle tmpfs job trees (/dev/shm/agent-jobs) for user %i
+Documentation=file:///home/%i/node-retention-shm/docs/adr/node_disk_retention_adr.md
+# System unit, independent of the user guard/apply timers: a hold on root-disk retention does not stop tmpfs
+# collection. See docs/adr/node_disk_retention_adr.md, "Tmpfs collection apart from the root hold".
+
+[Service]
+Type=oneshot
+User=%i
+EnvironmentFile=/home/%i/.config/node-retention.env
+WorkingDirectory=/
+# Complete process and tree observation (0.8.0 fails closed without it): read other users' /proc/PID/{cwd,exe,fd,maps}
+# and walk container-owned trees. No write capability: root-owned files go through the Docker helper as before.
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ExecStart=/home/%i/node-retention-shm/.venv/bin/node-retention shm-gc
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle

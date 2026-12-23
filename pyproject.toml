@@ -1,9 +1,9 @@
 [project]
 name = "compose"
-version = "0.1.4"
+version = "0.3.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
     "cluster-utils",
     "firecrawl-py>=4.13.4",

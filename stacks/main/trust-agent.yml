@@ -35,7 +35,25 @@ services:
       - CLUSTER_UTILS_MCP_URL=https://mcp.${LOCAL_DOMAIN?err}
       - FIREFLY_BASE_URL=https://fireflyiii.${LOCAL_DOMAIN?err}/api/v1
       - FIREFLY_PAT_FILE=/run/secrets/trust_agent_firefly_accounting_api_token
+      - OPERATIONAL_FLAG_ADMIN_TOKEN_FILE=/run/secrets/trust_agent_unleash_admin
+      - INPAINTER_TAGS_FLAG_ADMIN_TOKEN_FILE=/run/secrets/trust_agent_unleash_admin
+      - INPAINTER_TAGS_OWNER_SUBJECT_FILE=/run/secrets/trust_agent_inpainter_tags_owner
+      - OPERATIONAL_FLAG_SERVICE_SECRET_FILE=/run/secrets/trust_agent_japan_service_credential
+      # Registry read tokens for the CI worker; registry identity is supplied by configuration.
+      - REGISTRY_TOKEN_REPOSITORY=${TRUST_AGENT_REGISTRY_TOKEN_REPOSITORY:?err}
+      - REGISTRY_TOKEN_TARGET_PRINCIPAL=${TRUST_AGENT_REGISTRY_TOKEN_TARGET_PRINCIPAL:?err}
+      - REGISTRY_TOKEN_INDEX_URL=${TRUST_AGENT_REGISTRY_TOKEN_INDEX_URL:?err}
+      - REGISTRY_TOKEN_LIFETIME_S=600
+      - REGISTRY_TOKEN_SOURCE_CREDENTIALS_FILE=/run/secrets/trust_agent_gcp_registry_token_source
+      # Node-IP check OFF by Gabriel verdict of card 3802cd65 (Swarm ingress rewrites the source to 10.0.0.2); rollback: true. See docs/adr/federated_agent_identities_adr.md.
+      - FEDERATED_ENFORCE_NODE_IP=false
     secrets:
+      - source: trust_agent_unleash_admin
+        target: trust_agent_unleash_admin
+      - source: trust_agent_inpainter_tags_owner
+        target: trust_agent_inpainter_tags_owner
+      - source: trust_agent_japan_service_credential
+        target: trust_agent_japan_service_credential
       - source: trust_agent_oidc_secret
         target: trust_agent_oidc_secret
       - source: trust_agent_keycloak_provisioner_client_secret
@@ -44,6 +62,8 @@ services:
         target: trust_agent_litellm_key
       - source: trust_agent_firefly_accounting_api_token
         target: trust_agent_firefly_accounting_api_token
+      - source: trust_agent_gcp_registry_token_source
+        target: trust_agent_gcp_registry_token_source
     deploy:
       mode: replicated
       replicas: 1
@@ -134,15 +154,27 @@ services:
         - "traefik.swarm.network=trust-internal"
 
 secrets:
+  trust_agent_inpainter_tags_owner:
+    name: trust_agent_inpainter_tags_owner-${TRUST_AGENT_CONFIG_VERSION:?err}
+    file: ../../secrets/inpainter-launcher/trust-tags-owner-subject
+  trust_agent_unleash_admin:
+    name: trust_agent_unleash_admin-${TRUST_AGENT_CONFIG_VERSION:?err}
+    file: ${TRUST_AGENT_UNLEASH_ADMIN_SECRET_FILE:?err}
+  trust_agent_japan_service_credential:
+    name: trust_agent_japan_service_credential-${TRUST_AGENT_CONFIG_VERSION:?err}
+    file: ${TRUST_AGENT_JAPAN_SERVICE_SECRET_FILE:?err}
   trust_agent_oidc_secret:
-    name: trust_agent_oidc_secret-${CONFIG_VERSION:-0}
+    name: trust_agent_oidc_secret-${TRUST_AGENT_CONFIG_VERSION:?err}
     file: ../../secrets/trust-agent/oidc_client_secret
   trust_agent_keycloak_provisioner_client_secret:
-    name: trust_agent_keycloak_provisioner_client_secret-${CONFIG_VERSION:-0}
+    name: trust_agent_keycloak_provisioner_client_secret-${TRUST_AGENT_CONFIG_VERSION:?err}
     file: ../../secrets/trust-agent/keycloak_provisioner_client_secret
   trust_agent_litellm_key:
-    name: trust_agent_litellm_key-${CONFIG_VERSION:-0}
+    name: trust_agent_litellm_key-${TRUST_AGENT_CONFIG_VERSION:?err}
     file: ../../secrets/trust-agent/api_key
   trust_agent_firefly_accounting_api_token:
-    name: trust_agent_firefly_accounting_api_token-${CONFIG_VERSION:-0}
+    name: trust_agent_firefly_accounting_api_token-${TRUST_AGENT_CONFIG_VERSION:?err}
     file: ../../secrets/fireflyiii/accounting_api_token
+  trust_agent_gcp_registry_token_source:
+    name: trust_agent_gcp_registry_token_source-${TRUST_AGENT_CONFIG_VERSION:?err}
+    file: ../../secrets/trust-agent/gcp_registry_token_source.json

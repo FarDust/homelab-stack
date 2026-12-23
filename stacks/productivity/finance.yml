@@ -389,10 +389,13 @@ services:
       # backup must mount the copy the application uses; as decided in
       # docs/adr/firefly_upload_backup_placement_adr.md
       placement: *firefly-placement
+      # Long-running after its start-up backup; any exit (node loss, exit 255) must refill the slot;
+      # as decided in docs/adr/zero_replica_service_recovery_adr.md
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 10s
-        max_attempts: 3
+        max_attempts: 10
+        window: 300s
       update_config:
         parallelism: 1
         order: stop-first
@@ -415,6 +418,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/backups/actual"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 64M
+      vfs_cache_min_free_space: 6G
   actual_data_restore_probe:
     driver: local
   firefly_iii_upload:

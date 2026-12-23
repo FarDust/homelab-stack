@@ -1,0 +1,166 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 1m
+tests:
+  # The expected exporter is present, but this node has lost its retention series.
+  - interval: 1m
+    input_series:
+      - series: 'node_uname_info{job="node-exporter",instance="a:9100",nodename="frost-fang"}'
+        values: '1x20'
+      - series: 'node_uname_info{job="node-exporter",instance="b:9100",nodename="other"}'
+        values: '1x20'
+      - series: 'node_retention_last_check_timestamp_seconds{job="node-exporter",instance="b:9100",host="other"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: NodeRetentionMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              job: node-exporter
+              instance: a:9100
+              nodename: frost-fang
+              severity: warning
+              tier: maintenance
+            exp_annotations:
+              summary: Retention metrics missing on frost-fang
+              description: The expected node exporter is present but has no retention check timestamp. Check the retention units and textfile collector.
+
+  # A healthy target does not alert, regardless of unrelated exporters.
+  - interval: 1m
+    input_series:
+      - series: 'node_uname_info{job="node-exporter",instance="a:9100",nodename="frost-fang"}'
+        values: '1x20'
+      - series: 'node_retention_last_check_timestamp_seconds{job="node-exporter",instance="a:9100",host="frost-fang"}'
+        values: '0x20'
+      - series: 'node_uname_info{job="node-exporter",instance="b:9100",nodename="other"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: NodeRetentionMetricsMissing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: NodeRetentionExpectedExporterMissing
+        exp_alerts: []
+
+  # Loss of the expected exporter is reported separately from missing metrics.
+  - interval: 1m
+    input_series:
+      - series: 'node_uname_info{job="node-exporter",instance="b:9100",nodename="other"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: NodeRetentionExpectedExporterMissing
+        exp_alerts:
+          - exp_labels:
+              job: node-exporter
+              nodename: frost-fang
+              severity: warning
+              tier: maintenance
+            exp_annotations:
+              summary: Retention node exporter missing on frost-fang
+              description: The expected retention node is not visible in node exporter discovery. Check the node, exporter and Prometheus scrape path.
+      - eval_time: 15m
+        alertname: NodeRetentionMetricsMissing
+        exp_alerts: []
+
+  # Free space above the floor: quiet.
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_root_free_bytes{job="node-exporter",host="worker"}'
+        values: '9000000000x120'
+      - series: 'node_retention_root_floor_bytes{job="node-exporter",host="worker"}'
+        values: '8589934592x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: NodeRootFreeBelowRetentionFloor
+        exp_alerts: []
+
+  # Under the floor for more than an hour: the guard failed to restore it.
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_root_free_bytes{job="node-exporter",host="worker"}'
+        values: '5000000000x120'
+      - series: 'node_retention_root_floor_bytes{job="node-exporter",host="worker"}'
+        values: '8589934592x120'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NodeRootFreeBelowRetentionFloor
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: NodeRootFreeBelowRetentionFloor
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              host: worker
+            exp_annotations:
+              summary: Root filesystem of worker stayed under its free-space floor
+              description: worker has had less free space on / than the retention floor for an hour although the guard prunes every 10 minutes. Read the last manifest in the retention state directory and the ledger row who=retention, then find what keeps filling the disk.
+
+  # A guard that stopped writing its check timestamp.
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_last_check_timestamp_seconds{job="node-exporter",host="worker"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NodeRetentionStale
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: NodeRetentionStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              host: worker
+            exp_annotations:
+              summary: Retention guard on worker has not run
+              description: No retention guard or prune run was recorded for more than an hour on worker. Check the systemd user timers node-retention-guard and node-retention-apply.
+
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_last_run_success{job="node-exporter",host="worker"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NodeRetentionRunFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              host: worker
+            exp_annotations:
+              summary: Last retention prune on worker had failed entries
+              description: At least one entry of the last retention manifest on worker has outcome failed. Read the manifest for the path and error.
+
+  # Game server: 14 GiB resident is quiet, 15.5 GiB for five minutes fires.
+  - interval: 1m
+    input_series:
+      - series: 'netdata_cgroup_mem_MiB_average{job="netdata",instance="worker",cgroup_name="a807fa13-7cf3-4127-8ee1-7b4ae59179eb",dimension="anon"}'
+        values: '14336x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MinecraftServerMemoryNear16G
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'netdata_cgroup_mem_MiB_average{job="netdata",instance="worker",cgroup_name="a807fa13-7cf3-4127-8ee1-7b4ae59179eb",dimension="anon"}'
+        values: '15872x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MinecraftServerMemoryNear16G
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: MinecraftServerMemoryNear16G
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              cgroup_name: a807fa13-7cf3-4127-8ee1-7b4ae59179eb
+            exp_annotations:
+              summary: Minecraft server resident memory above 15 GiB
+              description: The game server container holds 15872 MiB of anonymous memory; the agreed ceiling is 16 GiB with no hard cgroup limit. Check heap, direct buffers and swap, and plan a zero-player restart with a lower -Xmx.

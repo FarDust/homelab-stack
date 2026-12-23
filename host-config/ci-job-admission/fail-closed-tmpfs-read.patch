@@ -1,0 +1,17 @@
+diff --git a/gate-lib.sh b/gate-lib.sh
+index 84ba79e..8ac93d7 100644
+--- a/gate-lib.sh
++++ b/gate-lib.sh
+@@ -82 +82 @@ export UV_LINK_MODE=${UV_LINK_MODE:-symlink}
+-shm_used_kb() { df -Pk /dev/shm | awk 'NR==2{print $3}'; }
++shm_used_kb() { local report; report=$(df -Pk /dev/shm) || return 1; printf '%s\n' "$report" | awk 'NR==2{print $3}'; }
+@@ -264 +264 @@ lanes_admit() {
+-    local m_mem m_cpu m_swp m_head m_swf sig
++    local m_mem m_cpu m_swp m_head m_swf m_shm sig
+@@ -266 +266,2 @@ lanes_admit() {
+-    sig="\"shm_new_kb\":$LANES_SHM_NEW_KB,\"shm_budget_kb\":$LANES_SHM_BUDGET_KB,\"shm_used_mb\":$(( $(shm_used_kb) / 1024 )),\"mem_some_avg10\":$m_mem,\"cpu_some_avg10\":$m_cpu,\"swapout_pages_5s\":$m_swp,\"headroom_mb\":$(( m_head / 1024 )),\"swap_free_mb\":$(( m_swf / 1024 ))"
++    m_shm=$(shm_used_kb) && [[ $m_shm =~ ^(0|[1-9][0-9]{0,17})$ ]] || { echo 'lanes_admit: cannot read tmpfs usage' >&2; return 3; }
++    sig="\"shm_new_kb\":$LANES_SHM_NEW_KB,\"shm_budget_kb\":$LANES_SHM_BUDGET_KB,\"shm_used_mb\":$(( m_shm / 1024 )),\"mem_some_avg10\":$m_mem,\"cpu_some_avg10\":$m_cpu,\"swapout_pages_5s\":$m_swp,\"headroom_mb\":$(( m_head / 1024 )),\"swap_free_mb\":$(( m_swf / 1024 ))"
+@@ -287 +288 @@ lanes_admit() {
+-    [ -z "$why" ] && [ "$class" != light ] && [ $(( $(shm_used_kb) + LANES_SHM_NEW_KB )) -gt "$LANES_SHM_BUDGET_KB" ] && why="/dev/shm used $(( $(shm_used_kb) / 1024 )) MB + new tree $(( LANES_SHM_NEW_KB / 1024 )) MB > budget $(( LANES_SHM_BUDGET_KB / 1024 )) MB"
++    [ -z "$why" ] && [ "$class" != light ] && [ $(( m_shm + LANES_SHM_NEW_KB )) -gt "$LANES_SHM_BUDGET_KB" ] && why="/dev/shm used $(( m_shm / 1024 )) MB + new tree $(( LANES_SHM_NEW_KB / 1024 )) MB > budget $(( LANES_SHM_BUDGET_KB / 1024 )) MB"

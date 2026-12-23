@@ -68,7 +68,8 @@ services:
     entrypoint: >
       bash -c 'mkdir -p /tmp/kong && eval "echo \"$$(cat /tmp/kong/temp.yml)\"" > /tmp/kong/kong.yml && /docker-entrypoint.sh kong docker-start'
     deploy:
-      replicas: 1
+      # Paused, not retired; re-enable only through the checks in docs/adr/paused_services_default_disabled_adr.md
+      replicas: 0
       restart_policy:
         condition: on-failure
       labels:

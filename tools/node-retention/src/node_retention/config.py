@@ -1,0 +1,257 @@
+"""Typed thresholds and paths. Environment prefix NODE_RETENTION_, nested delimiter `__`."""
+
+from __future__ import annotations
+
+import posixpath
+from pathlib import Path
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from node_retention.domain.errors import UnsafeRootError
+from node_retention.domain.rules import IMAGE_ID, is_within
+
+GIB = 1024**3
+
+# System trees and Docker/Pterodactyl data are never pruned, whatever the configuration says. `/dev/shm`
+# job scratch is the one allowed path under `/dev`.
+FORBIDDEN_ROOTS = (
+    "/bin",
+    "/boot",
+    "/etc",
+    "/lib",
+    "/lib64",
+    "/proc",
+    "/sbin",
+    "/sys",
+    "/usr",
+    "/var/lib",
+    "/srv/docker",
+    "/run",
+)
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="NODE_RETENTION_", extra="forbid")
+
+    host: str = Field(min_length=1)
+    home: Path = Field(default_factory=Path.home)
+    ci_root: Path
+    tmp_root: Path = Path("/tmp")
+    shm_jobs_root: Path = Path("/dev/shm/agent-jobs")
+    state_dir: Path
+    ledger_path: Path
+    textfile_dir: Path = Path("/var/lib/node_exporter/textfile_collector")
+    textfile_helper_image: str = "busybox:1.37"
+
+    root_mount: Path = Path("/")
+    root_free_floor_gib: float = 8.0
+    cache_budget_gib: float = 6.0
+
+    idle_hours: float = 24.0
+    evidence_days: float = 14.0
+    tarball_days: float = 7.0
+    tmp_idle_days: float = 7.0
+    # `/dev/shm/agent-jobs` is RAM: every tree is judged by four rules (docs/adr/node_disk_retention_adr.md,
+    # section "Tmpfs job trees"). Owner lira; review 2026-11-26.
+    # 1. any tree untouched for this long goes, whatever its lane does (unless a process uses it).
+    shm_idle_hours: float = 24.0
+    # 2. a tree untouched for this long goes when its lane has no running job in the ledger (deferred rows do not count).
+    shm_idle_minutes: float = 120.0
+    # 3. when the whole directory exceeds this size the oldest idle trees go first until it fits.
+    shm_cap_gib: float = 8.0
+    # Trees touched more recently than this survive even a cap eviction.
+    shm_cap_min_idle_minutes: float = 10.0
+    # A malformed ledger row older than this is skipped (it cannot describe a running job); a recent or
+    # undated one still fails closed. A single legacy row once disabled all retention for five days.
+    ledger_malformed_tolerance_hours: float = 48.0
+    # Job dirs whose pid is dead: a dead owner is stronger evidence than the 24 h idle window.
+    shm_dead_idle_hours: float = 1.0
+    # Direct children of tmpfs outside the job trees: nothing else collects them, so they stay in RAM and swap
+    # (docs/adr/node_disk_retention_adr.md, "Stray tmpfs entries"). Directories only; an empty value disables the rule.
+    shm_stray_root: Path | None = Path("/dev/shm")
+    shm_stray_hours: float = Field(default=48.0, ge=25.0)
+    shm_stray_keep_names: list[str] = ["agent-jobs", "lt-*", "sem.*"]
+    # Regenerable subtrees inside a tmpfs tree that source custody keeps (a bare repository, unpushed refs): swap-backed
+    # pages of venvs and test scratch are the bulk of what such trees hold, and `uv sync` or the next run rebuilds them.
+    # Directory names or globs; an empty list disables the rule (docs/adr/node_disk_retention_adr.md, "Regenerable
+    # subtrees and finished-lane directories"). Add runner-specific scratch names through the environment.
+    shm_regenerable_names: list[str] = [
+        ".venv",
+        "node_modules",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "pytest-of-*",
+    ]
+    shm_regenerable_depth: int = Field(default=6, ge=1, le=10)
+    shm_regenerable_min_mib: int = Field(default=16, ge=1)
+    # A guard run that found nothing to free on the floor's filesystem is not repeated for this long, unless free
+    # space drops further ("Guard back-off").
+    guard_futile_backoff_hours: float = Field(default=6.0, ge=0)
+    guard_futile_drop_mib: int = Field(default=512, ge=0)
+    docker_build_cache_days: int = 7
+
+    # Fixed-size volumes that hold pytest owned scratch (`HEADLESS_PYTEST_SCRATCH_ROOT`, for example an LV mounted at
+    # `/ps`). Direct children named `run-<pid>-<random>` whose pid is dead go after `pytest_scratch_dead_hours`;
+    # while the root holds more than `pytest_scratch_cap_gib`, dead ones idle for `pytest_scratch_cap_min_idle_minutes`
+    # go oldest first. Children with any other name are never candidates (docs/adr/node_disk_retention_adr.md,
+    # "Pytest scratch volumes").
+    pytest_scratch_roots: list[Path] = []
+    pytest_scratch_dead_hours: float = 2.0
+    pytest_scratch_cap_gib: float = 4.0
+    pytest_scratch_cap_min_idle_minutes: float = 15.0
+
+    # Names under ci_root that are removed when older than evidence_days.
+    evidence_globs: list[str] = ["dashboard-*", "*-evidence", "*.bundle", "er-release-*"]
+    # Names under home that are git-archive tarballs of CI runs.
+    tarball_globs: list[str] = ["pr[0-9]*-*.tar"]
+    # Direct children of these directories are individually prunable tool caches.
+    cache_roots: list[Path] = []
+    # Single directories that are tool caches.
+    cache_units: list[Path] = []
+    # Caches whose files are independent (content-addressed): pruned file by file, never as a whole.
+    stale_file_units: list[Path] = []
+    # Directories whose children are CI job scratch (logs, build contexts, archives).
+    ci_scratch_roots: list[Path] = []
+    ci_scratch_days: float = 14.0
+    # Directories whose direct child directories are CI job dirs (checkouts, run scratch, evidence) that the job
+    # ledger names. While `/` is under its floor these are judged by ledger `end` rows with stepped age gates.
+    ci_job_roots: list[Path] = []
+    # Names under the job roots that are tooling or stores, never job dirs (node toolchain, port claims, shims,
+    # the durable evidence store).
+    ci_job_keep_names: list[str] = ["tools", "slots", "bin", "evidence", "jra"]
+    # Root floor step-down (docs/adr/node_disk_retention_adr.md, "Root floor on its own device"; owner lira,
+    # review 2026-12-09): while `/` is under its floor after the normal rules, ledger-ended CI job dirs on `/`
+    # become candidates at these ages (days), largest first, oldest dirs first, until the floor is met.
+    floor_step_days: list[float] = [3.0, 1.0]
+    # Reproducible Dart/Flutter build output (`build`, `.dart_tool` beside `pubspec.lock`) in job dirs without Git
+    # (docs/adr/node_disk_retention_adr.md, "Build output in non-git job dirs"). A project is taken when nothing in it
+    # was written for `build_output_idle_hours` and at least `build_output_min_mib` is removable. APK/AAB stay.
+    build_output_enabled: bool = True
+    build_output_idle_hours: float = Field(default=48.0, ge=24.0)
+    build_output_min_mib: int = Field(default=32, ge=1)
+    build_output_depth: int = Field(default=5, ge=1, le=8)
+    # JSON list of open PR numbers (`[201, 382]`) written by whatever has GitHub access; absent or older than
+    # `open_prs_max_age_hours` means unknown, and every dir tied to any PR number is then kept.
+    open_prs_file: Path | None = None
+    open_prs_max_age_hours: float = 2.0
+    # Images that must never be pruned, as reference -> expected image id (`sha256:...`). Empty by default: the
+    # real mapping comes from the node's private settings (JSON in NODE_RETENTION_PROTECTED_IMAGE_REFS).
+    protected_image_refs: dict[str, str] = {}
+    # Never touched, whatever their age (matched against the full path).
+    protected_globs: list[str] = [
+        "*/journey-rollback*",
+        "*/jt-dumps*",
+        "*/ledger.jsonl*",
+        "*/pterodactyl",
+        "*/pterodactyl/*",
+        "*/olympus*",
+        "*/queue-archives*",
+    ]
+
+    @field_validator("shm_stray_root", mode="before")
+    @classmethod
+    def _empty_disables_strays(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @field_validator("shm_regenerable_names")
+    @classmethod
+    def _regenerable_names_are_specific(cls, names: list[str]) -> list[str]:
+        """A name is one directory name or glob: never a path, `.git`, or a pattern that matches everything."""
+        for name in names:
+            if not name.strip("*?") or "/" in name or name == ".git":
+                raise ValueError(f"shm_regenerable_names holds {name!r}: use specific directory names or globs")
+        return names
+
+    @model_validator(mode="after")
+    def _pytest_scratch_is_bounded(self) -> Settings:
+        """A zero idle gate would delete a run that just failed; a non-positive cap would delete every dead run."""
+        if (
+            self.pytest_scratch_dead_hours < 0.25
+            or self.pytest_scratch_cap_min_idle_minutes < 5
+            or self.pytest_scratch_cap_gib <= 0
+        ):
+            raise ValueError(
+                "pytest_scratch_dead_hours must be at least 0.25, pytest_scratch_cap_min_idle_minutes at least 5 and "
+                "pytest_scratch_cap_gib positive"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _floor_steps_are_positive(self) -> Settings:
+        if any(d <= 0 for d in self.floor_step_days):
+            raise ValueError(f"floor_step_days must be positive, got {self.floor_step_days}")
+        return self
+
+    @model_validator(mode="after")
+    def _protected_images_are_well_formed(self) -> Settings:
+        """An expected id is a full `sha256:<64 hex>` id, so an empty or short value can never match an answer."""
+        for ref, expected in self.protected_image_refs.items():
+            if not ref.strip():
+                raise ValueError("protected_image_refs holds an empty reference")
+            if not IMAGE_ID.match(expected):
+                raise ValueError(f"protected image {ref!r}: expected id must match sha256:<64 hex>, got {expected!r}")
+        return self
+
+    @model_validator(mode="after")
+    def _deletion_roots_are_safe(self) -> Settings:
+        """Every root the policy deletes under is absolute, normalized and outside the forbidden trees."""
+        for root in self.deletion_roots():
+            text = root.as_posix()
+            if not text.startswith("/") or posixpath.normpath(text) != text or text == "/":
+                raise UnsafeRootError(f"retention root {text!r} must be an absolute, normalized path other than /")
+            if text.startswith("/dev/") and not is_within(text, "/dev/shm"):
+                raise UnsafeRootError(f"retention root {text!r} lies under /dev outside /dev/shm")
+            for forbidden in FORBIDDEN_ROOTS:
+                if is_within(text, forbidden):
+                    raise UnsafeRootError(f"retention root {text!r} lies under the forbidden tree {forbidden}")
+        return self
+
+    def deletion_roots(self) -> list[Path]:
+        """Directories whose children may be removed, plus the cache units that may be pruned themselves."""
+        return [
+            self.home,
+            self.ci_root,
+            self.ci_root / "jra",
+            self.tmp_root,
+            self.shm_jobs_root,
+            *([self.shm_stray_root] if self.shm_stray_root else []),
+            *self.pytest_scratch_roots,
+            *self.cache_roots,
+            *self.ci_scratch_roots,
+            *self.ci_job_roots,
+            *self.cache_units,
+            *self.stale_file_units,
+        ]
+
+    def is_allowed_target(self, path: str) -> bool:
+        """True when `path` is a cache unit or lies strictly below one of the deletion roots."""
+        units = {u.as_posix() for u in (*self.cache_units, *self.stale_file_units)}
+        if path in units:
+            return True
+        parents = (self.home, self.ci_root, self.ci_root / "jra", self.tmp_root, self.shm_jobs_root)
+        roots = [
+            r.as_posix()
+            for r in (
+                *parents,
+                *([self.shm_stray_root] if self.shm_stray_root else []),
+                *self.pytest_scratch_roots,
+                *self.cache_roots,
+                *self.ci_scratch_roots,
+                *self.ci_job_roots,
+            )
+        ]
+        return any(is_within(path, r) and path != r for r in roots)
+
+    @property
+    def shm_cap_bytes(self) -> int:
+        return int(self.shm_cap_gib * GIB)
+
+    @property
+    def floor_bytes(self) -> int:
+        return int(self.root_free_floor_gib * GIB)
+
+    @property
+    def budget_bytes(self) -> int:
+        return int(self.cache_budget_gib * GIB)

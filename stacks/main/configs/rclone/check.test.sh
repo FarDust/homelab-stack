@@ -433,20 +433,104 @@ test_destructive_repair_uses_exclusive_lock() {
   EVENT_LOG="$TEST_ROOT/repair-lock.events"
   : > "$EVENT_LOG"
   : > "$DOCKER_LOG"
+  # A losing plain mkdir can report success on affected uutils. Inject that
+  # result only at the old claim call site and keep the owner active until the
+  # competing repair returns, independent of process scheduling.
+  mkdir() {
+    if [ "${1:-}" = "$RCLONE_REPAIR_LOCK_DIR" ]; then
+      command mkdir "$@" 2>/dev/null || true
+    else
+      command mkdir "$@"
+    fi
+  }
+  REPAIR_ROLE=owner
   clean_state_file() {
-    printf '%s\n' clean >> "$EVENT_LOG"
-    sleep 5
-    return 0
+    printf '%s\n' "$REPAIR_ROLE" >> "$EVENT_LOG"
+    if [ "$REPAIR_ROLE" = owner ]; then
+      (REPAIR_ROLE=contender; repair || true)
+    fi
   }
   probe_driver() { return 1; }
-  ( repair || true ) &
-  FIRST_PID=$!
-  ( repair || true ) &
-  SECOND_PID=$!
-  wait "$FIRST_PID"
-  wait "$SECOND_PID"
-  require_eq "$(grep -c '^clean$' "$EVENT_LOG" || true)" '1' \
-    'concurrent repair calls both entered destructive state cleanup'
+  repair || true
+  require_eq "$(cat "$EVENT_LOG")" owner \
+    'the competing repair entered cleanup while the owner still held the lock' || return 1
+  require_file_absent "$RCLONE_REPAIR_LOCK_DIR" 'the repair owner did not release its claim'
+}
+
+test_destructive_repair_preserves_existing_claims() {
+  write_state_fixture
+  mkdir -p "$RCLONE_RECONCILE_STATE_DIR"
+  MARKER="$TEST_ROOT/foreign-repair-cleanup"
+  clean_state_file() { : > "$MARKER"; }
+  probe_driver() { return 1; }
+
+  mkdir "$RCLONE_REPAIR_LOCK_DIR"
+  repair || true
+  [ -d "$RCLONE_REPAIR_LOCK_DIR" ] || return 1
+  rmdir "$RCLONE_REPAIR_LOCK_DIR"
+
+  printf '%s\n' foreign-owner > "$RCLONE_REPAIR_LOCK_DIR"
+  repair || true
+  require_eq "$(cat "$RCLONE_REPAIR_LOCK_DIR")" foreign-owner 'a foreign file claim was changed' || return 1
+  rm "$RCLONE_REPAIR_LOCK_DIR"
+
+  ln -s "$TEST_ROOT/absent-repair-target" "$RCLONE_REPAIR_LOCK_DIR"
+  repair || true
+  [ -L "$RCLONE_REPAIR_LOCK_DIR" ] || return 1
+  require_file_absent "$TEST_ROOT/absent-repair-target" 'a dangling claim was followed' || return 1
+  rm "$RCLONE_REPAIR_LOCK_DIR"
+
+  mkfifo "$RCLONE_REPAIR_LOCK_DIR"
+  repair || true
+  [ -p "$RCLONE_REPAIR_LOCK_DIR" ] || return 1
+  rm "$RCLONE_REPAIR_LOCK_DIR"
+  require_file_absent "$MARKER" 'repair entered cleanup while another claim existed'
+}
+
+test_destructive_repair_refuses_nonlocal_claim_storage() {
+  write_state_fixture
+  MARKER="$TEST_ROOT/nonlocal-repair-cleanup"
+  stat() {
+    if [ "${1:-}" = -f ]; then
+      printf '%s\n' nfs
+    else
+      command stat "$@"
+    fi
+  }
+  clean_state_file() { : > "$MARKER"; }
+  probe_driver() { return 1; }
+  repair || true
+  require_file_absent "$MARKER" 'repair entered cleanup with a nonlocal claim path' || return 1
+  require_file_absent "$RCLONE_REPAIR_LOCK_DIR" 'a claim was created on nonlocal storage'
+}
+
+test_destructive_repair_releases_claim_on_term() {
+  write_state_fixture
+  MARKER="$TEST_ROOT/interrupted-repair"
+  clean_state_file() {
+    # A shell builtin opens /proc/self in the actual repair subshell, unlike $$.
+    read -r CLAIM_OWNER_PID _ < /proc/self/stat
+    : > "$MARKER"
+    kill -TERM "$CLAIM_OWNER_PID"
+  }
+  probe_driver() { return 1; }
+  repair || true
+  [ -f "$MARKER" ] || return 1
+  require_file_absent "$RCLONE_REPAIR_LOCK_DIR" 'TERM left the owner claim behind'
+}
+
+test_destructive_repair_keeps_replacement_claim() {
+  write_state_fixture
+  OLD_CLAIM="$TEST_ROOT/old-repair-claim"
+  clean_state_file() {
+    mv "$RCLONE_REPAIR_LOCK_DIR" "$OLD_CLAIM"
+    printf '%s\n' newer-owner > "$RCLONE_REPAIR_LOCK_DIR"
+  }
+  probe_driver() { return 1; }
+  repair || true
+  REPLACEMENT="$(cat "$RCLONE_REPAIR_LOCK_DIR" 2>/dev/null || true)"
+  rm -f "$RCLONE_REPAIR_LOCK_DIR" "$OLD_CLAIM"
+  require_eq "$REPLACEMENT" newer-owner 'exiting repair removed the replacement claim'
 }
 
 test_destructive_repair_honors_cooldown() {
@@ -625,7 +709,7 @@ test_tick_checks_mounted_state_volumes_after_green_global_probe() {
   fi
 }
 
-printf '1..29\n'
+printf '1..33\n'
 run_test 'production functions are sourced in test mode' test_real_functions_are_sourced
 run_test 'create_volume_from_spec uses safe argv for options and labels' test_create_volume_uses_safe_argv
 run_test 'create_volume_from_spec blocks option-value injection' test_create_volume_rejects_option_injection
@@ -647,6 +731,10 @@ run_test 'enable helper propagates Docker timeout with bounded shutdown margin' 
 run_test 'non-destructive repair routes enable through bounded helper' test_non_destructive_repair_routes_enable_through_bounded_helper
 run_test 'destructive repair routes every enable through bounded helper' test_destructive_repair_routes_every_enable_through_bounded_helper
 run_test 'destructive repair requires an exclusive lock' test_destructive_repair_uses_exclusive_lock
+run_test 'destructive repair preserves legacy and foreign claims' test_destructive_repair_preserves_existing_claims
+run_test 'destructive repair requires local claim storage' test_destructive_repair_refuses_nonlocal_claim_storage
+run_test 'destructive repair releases the owner claim on TERM' test_destructive_repair_releases_claim_on_term
+run_test 'destructive repair leaves a replacement claim intact' test_destructive_repair_keeps_replacement_claim
 run_test 'destructive repair honors cooldown' test_destructive_repair_honors_cooldown
 run_test 'plugin probe bounds a hung docker volume create' test_probe_driver_bounds_hung_create
 run_test 'healthy rclone label-only drift is non-destructive' test_healthy_rclone_label_drift_is_non_destructive

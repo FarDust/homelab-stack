@@ -1,0 +1,10 @@
+[Unit]
+Description=Node retention tmpfs job-tree collection every 10 minutes for user %i
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=10min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

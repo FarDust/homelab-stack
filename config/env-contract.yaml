@@ -27,10 +27,45 @@ variables:
   required: true
   description: Can be same as OPENAI_API_KEY
   example: your_anythingllm_openai_api_key
+- name: APPS_DIST_CONFIG_VERSION
+  kind: literal
+  owner: apps/dist
+  used_by:
+  - apps/dist
+  required: true
+  description: Version of the apps-dist nginx config and publisher secret names; bump to roll them.
+  example: '1'
+- name: APPS_DIST_HOSTNAME
+  kind: literal
+  owner: apps/dist
+  used_by:
+  - apps/dist
+  - main/uptime
+  required: true
+  description: Read hostname of the internal app-distribution origin (signed F-Droid-style repository).
+  example: apps.${LOCAL_DOMAIN}
+- name: APPS_DIST_PUBLISHER_HTPASSWD_FILE
+  kind: literal
+  owner: apps/dist
+  used_by:
+  - apps/dist
+  required: true
+  description: Path to the htpasswd file of the publisher credential (PUT only, no delete), in the private secrets directory.
+  example: /path/to/secrets/apps-dist/publisher_htpasswd
+- name: APPS_DIST_PUBLISH_HOSTNAME
+  kind: literal
+  owner: apps/dist
+  used_by:
+  - apps/dist
+  - main/uptime
+  required: true
+  description: Write (WebDAV PUT, no delete, APKs create-only) hostname of the internal app-distribution origin.
+  example: apps-publish.${LOCAL_DOMAIN}
 - name: ARTIFACTS_GCS_BUCKET
   kind: literal
   owner: main/logging
   used_by:
+  - main/backup
   - main/logging
   - main/maintenance
   required: true
@@ -221,6 +256,7 @@ variables:
   owner: main/storage
   used_by:
   - llms/monitoring
+  - main/backup
   - main/storage
   required: false
   default: clickhouse
@@ -300,6 +336,8 @@ variables:
   kind: literal
   owner: apps/supabase
   used_by:
+  - apps/dist
+  - apps/inpainter-web
   - apps/supabase
   - devtools/notebooks
   - devtools/pr-agent
@@ -308,6 +346,7 @@ variables:
   - llms/agents
   - llms/governance
   - llms/mcp
+  - main/backup
   - main/bridges
   - main/identity
   - main/identity-gateway
@@ -319,7 +358,6 @@ variables:
   - main/rustfs
   - main/storage
   - main/traefik
-  - main/trust-agent
   - main/uptime
   - productivity/automations
   - productivity/finance
@@ -349,6 +387,59 @@ variables:
   required: true
   description: CrowdSec enrollment key from https://app.crowdsec.net
   example: your_crowdsec_enroll_key
+- name: DECISION_INBOX_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: DECISION_INBOX_FLAGS_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_flags_token_v<N> (Unleash frontend token).
+  example: '1'
+- name: DECISION_INBOX_IMAGE
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Decision Inbox image (tag and digest), built and pushed by the application's release script.
+  example: your_decision_inbox_image_reference
+- name: DECISION_INBOX_NTFY_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_ntfy_token_v<N> (write-only ntfy publish token).
+  example: '1'
+- name: DECISION_INBOX_PUSH_RECIPIENTS
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '[]'
+  description: JSON list of OIDC subjects that receive instant push; empty keeps push off.
+  example: '["subject-id"]'
+- name: DECISION_INBOX_PUSH_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_push_topic_key_v<N> (HMAC key of the push topics).
+  example: '1'
 - name: DOMAIN_NAME
   kind: literal
   owner: main/traefik
@@ -406,6 +497,50 @@ variables:
   default: http://tasks.prometheus:9090
   description: ephemeral rebalance prometheus url setting for main/maintenance.
   example: http://tasks.prometheus:9090
+- name: FINANCE_COMPASS_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret finance_compass_db_dsn_v<N> (read-only API role DSN from the trust-agent).
+  example: '1'
+- name: FINANCE_COMPASS_FIREFLY_TOKEN_SECRET_VERSION
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret finance_compass_firefly_token_v<N> (existing Firefly token for the scheduled sync).
+  example: '1'
+- name: FINANCE_COMPASS_IMAGE
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: true
+  description: Finance Compass API image (tag and digest), built and pushed by the application's release process.
+  example: your_finance_compass_image_reference
+- name: FINANCE_COMPASS_OWNER_DSN_SECRET_VERSION
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret finance_compass_owner_dsn_v<N> (owner role DSN for the scheduled sync, from the trust-agent).
+  example: '1'
+- name: FINANCE_COMPASS_SYNC_CRON
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '15 6,18 * * *'
+  description: Crontab (America/Santiago) of the scheduled Firefly sync.
+  example: '15 6,18 * * *'
 - name: FIRECRAWL_API_REPLICAS
   kind: literal
   owner: retrieval/web
@@ -490,6 +625,48 @@ variables:
   default: '5'
   description: firecrawl worker replicas setting for retrieval/web.
   example: '5'
+- name: FLAGS_DATABASE_SSL
+  kind: literal
+  owner: main/feature-flags
+  used_by:
+  - main/feature-flags
+  required: false
+  default: 'false'
+  description: Unleash DATABASE_SSL setting for the connection to the shared PostgreSQL over the internal overlay.
+  example: 'false'
+- name: FLAGS_DB_URL_SECRET
+  kind: literal
+  owner: main/feature-flags
+  used_by:
+  - main/feature-flags
+  required: true
+  description: Name of the Swarm secret with the Unleash database URL; a rotation creates a new versioned secret.
+  example: feature_flags_db_url_v1
+- name: FLAGS_FRONTEND_HOSTNAME
+  kind: literal
+  owner: main/feature-flags
+  used_by:
+  - main/feature-flags
+  - main/uptime
+  required: true
+  description: Host of the application that evaluates flags same-origin under /flags/api/frontend.
+  example: app.example.com
+- name: FLAGS_FRONTEND_TOKEN_HEADER
+  kind: secret-file
+  owner: main/feature-flags
+  used_by:
+  - main/feature-flags
+  required: true
+  description: Unleash frontend API token (a public-by-design client token) that Traefik adds on the frontend route; created in the admin API after the first start, rotated there.
+  secret_file: feature-flags/frontend_token
+- name: FLAGS_UNLEASH_IMAGE
+  kind: literal
+  owner: main/feature-flags
+  used_by:
+  - main/feature-flags
+  required: true
+  description: Unleash server image as an exact tag plus digest (docs/adr/feature_flags_service_adr.md).
+  example: unleashorg/unleash-server:8.3.1@sha256:025cd8b003a70cceb88427ca393c377ca6503a210d95fdee54d21610d51f7ed0
 - name: FLARESOLVERR_CAPTCHA_SOLVER
   kind: literal
   owner: hobby/streaming
@@ -597,6 +774,33 @@ variables:
   required: true
   description: gatus db user; read by unreferenced-in-tracked-files, not by a stack.
   example: your_gatus_db_user
+- name: GCP_EGRESS_BUCKET_NAME
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ''
+  description: Name of the bucket whose internet egress the bucket egress exporter reports; empty while the exporter is paused.
+  example: ''
+- name: GCP_EGRESS_CREDENTIALS_FILE
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ./configs/monitoring/gcp_egress_credentials.paused.json
+  description: Read-only monitoring credential file of the bucket egress exporter; the default is an empty document used while the exporter is paused.
+  example: ./configs/monitoring/gcp_egress_credentials.paused.json
+- name: GCP_EGRESS_PROJECT_ID
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ''
+  description: Cloud project that owns the monitored bucket; empty while the bucket egress exporter is paused.
+  example: ''
 - name: GCS_SYNC_STORAGE_BUCKET
   kind: literal
   owner: main/maintenance
@@ -675,6 +879,7 @@ variables:
   owner: apps/supabase
   used_by:
   - apps/supabase
+  - main/backup
   required: true
   description: google project id setting for apps/supabase.
   example: your_google_project_id
@@ -712,6 +917,48 @@ variables:
   required: true
   description: Loki URL used by Grafana datasource and vector/otel forwarder
   example: https://loki.local.yourdomain.com
+- name: HEALTH_TRACKER_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret health_tracker_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: HEALTH_TRACKER_ENABLED_SUBS
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: JSON list of OIDC subjects the Health Tracker API admits (dark launch allow-list); an empty list admits every valid token.
+  example: '["subject-id"]'
+- name: HEALTH_TRACKER_IMAGE
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: Health Tracker backend image (tag and digest), built and pushed by the application's release procedure.
+  example: your_health_tracker_image_reference
+- name: HEALTH_TRACKER_SUBJECT_ALIASES
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: JSON map from a service-account subject to the owner subject whose rows it reads and writes.
+  example: '{"agent-subject": "owner-subject"}'
+- name: HEALTH_TRACKER_S3_SECRET_VERSION
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secrets health_tracker_s3_access_key and health_tracker_s3_secret_key (files in secrets/health-tracker).
+  example: '1'
 - name: HERMES_CONFIG_FORCE_REFRESH
   kind: literal
   owner: llms/agents
@@ -818,6 +1065,49 @@ variables:
   required: true
   description: host ip setting for llms/agents.
   example: your_host_ip
+- name: IMAGE_REVIEW_BLOB_STORE_MODE
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: s3
+  description: Image Review object store, the cutover flag; s3 since the verified RustFS migration (2026-12-22), postgres is the rollback value.
+  example: s3
+- name: IMAGE_REVIEW_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret image_review_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: IMAGE_REVIEW_IMAGE
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: true
+  description: Image Review service image (tag and digest), built and pushed by the application's release script.
+  example: your_image_review_image_reference
+- name: IMAGE_REVIEW_S3_SECRET_VERSION
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secrets image_review_s3_access_key and image_review_s3_secret_key (files in secrets/image-review).
+  example: '1'
+- name: IMAGE_REVIEW_WEB_IMAGE
+  kind: literal
+  owner: apps/image-review-web
+  used_by:
+  - apps/image-review-web
+  required: true
+  description: Image Review web image (tag and digest), built and pushed by the application's web release script.
+  example: your_image_review_web_image_reference
 - name: INFLUXDB_PASSWORD
   kind: literal
   owner: main/storage
@@ -852,6 +1142,56 @@ variables:
   default: '300'
   description: Interval (seconds) for inotify reconciliation loop
   example: '60'
+- name: INPAINTER_COMFY_USER
+  kind: literal
+  owner: apps/inpainter-web
+  used_by:
+  - apps/inpainter-web
+  required: true
+  description: ComfyUI user profile id the Inpainter web client sends as the comfy user (private identifier, set in the manager environment only).
+  example: your_comfy_user_id
+- name: INPAINTER_DATA_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm database DSN secret delivered by the trusted deployment workflow.
+  example: '1'
+- name: INPAINTER_DATA_IMAGE
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: Inpainter data API image repository and release version tag.
+  example: example.invalid/registry/service:0.1.0
+- name: INPAINTER_DATA_IMAGE_DIGEST
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: The 64 hexadecimal digits of the signed release image's SHA-256 manifest digest.
+  example: '0000000000000000000000000000000000000000000000000000000000000000'
+- name: INPAINTER_DATA_ROUTE_ENABLED
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: false
+  default: 'false'
+  description: Registers the private HTTPS route once the deployment owner verifies the private edge policy.
+  example: 'false'
+- name: INPAINTER_WEB_IMAGE
+  kind: literal
+  owner: apps/inpainter-web
+  used_by:
+  - apps/inpainter-web
+  required: true
+  description: Inpainter web image (tag and digest), built and pushed by the application's web release script.
+  example: your_inpainter_web_image_reference
 - name: INTERNAL_PORT
   kind: literal
   owner: main/logging
@@ -860,6 +1200,7 @@ variables:
   - llms/monitoring
   - main/logging
   - main/traefik
+  - main/uptime
   required: false
   default: '5578'
   description: Internal TCP entrypoint port (host-internal, e.g. for Postgres TLS proxy)
@@ -914,7 +1255,11 @@ variables:
   owner: productivity/static-journey
   used_by:
   - apps/japan-trip-api
+  - apps/japan-trip-assistant
+  - apps/japan-trip-backend
+  - apps/japan-trip-mcp
   - apps/japan-trip-realtime
+  - main/uptime
   - productivity/static-journey
   required: true
   description: journey hostname setting for productivity/static-journey.
@@ -954,6 +1299,15 @@ variables:
   required: true
   description: journey photo two filename; read by unreferenced-in-tracked-files, not by a stack.
   example: your_journey_photo_two_filename
+- name: JOURNEY_CONFIG_REV
+  kind: literal
+  owner: productivity/static-journey
+  used_by:
+  - productivity/static-journey
+  required: false
+  description: revision suffix of the static journey nginx Swarm config name; bump it when the rendered config changes so a new config is created.
+  default: '0'
+  example: '1'
 - name: JOURNEY_VERSION
   kind: literal
   owner: productivity/static-journey
@@ -1381,6 +1735,24 @@ variables:
   default: '3'
   description: langfuse worker replicas setting for llms/monitoring.
   example: '3'
+- name: LITELLM_COMMIT_GUARD_FLOOR_GIB
+  kind: literal
+  owner: llms/governance
+  used_by:
+  - llms/governance
+  required: false
+  default: '11'
+  description: Free virtual memory floor (GiB) on gabriel-pc below which the LiteLLM commit-headroom guard refuses cold Ollama loads; docs/adr/litellm_commit_headroom_guard_adr.md
+  example: '11'
+- name: LITELLM_COMMIT_GUARD_KEY_ALIASES
+  kind: literal
+  owner: llms/governance
+  used_by:
+  - llms/governance
+  required: false
+  default: ''
+  description: Per-key feature flag of the LiteLLM commit-headroom guard (comma-separated key aliases, * for all, empty keeps it dark)
+  example: ''
 - name: LITELLM_DB_PASSWORD
   kind: secret-file
   owner: external
@@ -1459,11 +1831,30 @@ variables:
   description: Node hostname for hermes, honcho, openhands (e.g. frost-fang or manager-primary)
   example: manager-primary
   exported: false
+- name: LMSTUDIO_DELTA_FLYER_API_BASE
+  kind: literal
+  owner: llms/governance
+  used_by:
+  - llms/governance
+  required: true
+  description: Tailnet https URL ending in /v1 of the LM Studio server on delta-flyer; the LiteLLM service refuses to start when unset or not https (docs/adr/litellm_lmstudio_delta_flyer_adr.md). The token is a Swarm secret, not a variable.
+  example: https://lmstudio-host.example.invalid:1234/v1
 - name: LOCAL_DOMAIN
   kind: literal
   owner: main/bridges
   used_by:
   - admin/dashboards
+  - apps/decision-inbox
+  - apps/finance-compass
+  - apps/health-tracker
+  - apps/image-review
+  - apps/image-review-web
+  - apps/inpainter-data
+  - apps/inpainter-web
+  - apps/japan-trip-assistant
+  - apps/japan-trip-backend
+  - apps/japan-trip-mcp
+  - apps/ntfy
   - apps/supabase
   - apps/web
   - compute/execution
@@ -1481,6 +1872,7 @@ variables:
   - llms/mcp
   - llms/monitoring
   - main/bridges
+  - main/feature-flags
   - main/identity
   - main/identity-gateway
   - main/logging
@@ -1893,6 +2285,7 @@ variables:
   kind: literal
   owner: main/storage
   used_by:
+  - main/backup
   - main/storage
   required: false
   default: admin
@@ -2163,6 +2556,123 @@ variables:
   required: true
   description: e.g. 100.x.x.x (Tailscale) or hostname; required if deploying hobby-streaming
   example: your_nfs_host
+- name: NODE_BACKUP_CLICKHOUSE_DUMP_TIME
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '03:50'
+  description: UTC time (HH:MM) of the daily ClickHouse logical dump into the node backup spool
+  example: '03:50'
+- name: NODE_BACKUP_CLICKHOUSE_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'clickhouse/clickhouse-server:26.3.9.8@sha256:537014a67ce8bf1f5c79c2e2b26fb30b8285a86ffff03875bb14ed17ea35db62'
+  description: Image for the ClickHouse dump job; keep equal to main-storage_clickhouse
+  example: 'clickhouse/clickhouse-server:26.3.9.8@sha256:537014a67ce8bf1f5c79c2e2b26fb30b8285a86ffff03875bb14ed17ea35db62'
+- name: NODE_BACKUP_MONGODB_DUMP_TIME
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '03:40'
+  description: UTC time (HH:MM) of the daily MongoDB logical dump into the node backup spool
+  example: '03:40'
+- name: NODE_BACKUP_MONGO_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'mongo:8.2.6@sha256:9690b268c50317b2988a7f84f514a2cdcf4de6836e12c295b48f3a203731fce1'
+  description: Image for the MongoDB dump job; keep equal to main-storage_mongodb
+  example: 'mongo:8.2.6@sha256:9690b268c50317b2988a7f84f514a2cdcf4de6836e12c295b48f3a203731fce1'
+- name: NODE_BACKUP_RESTIC_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
+  description: Pinned restic image for the node volume backup
+  example: 'restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
+- name: NODE_BACKUP_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '15 4 * * *'
+  description: Cron schedule (UTC) of the daily restic backup of node-local volumes
+  example: '15 4 * * *'
+- name: NODE_BACKUP_VERIFY_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '45 5 * * 0'
+  description: Cron schedule (UTC) of the weekly restic check, restore check and retention
+  example: '45 5 * * 0'
+- name: NODE_MEDIA_BACKUP_CHECK_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 2 * *'
+  description: Cron schedule (UTC) of the monthly metadata-only restic check of the media repository
+  example: '30 5 2 * *'
+- name: NODE_MEDIA_BACKUP_RCLONE_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5'
+  description: Pinned rclone image of the append-only media repository server
+  example: 'rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5'
+- name: NODE_MEDIA_BACKUP_RESTORE_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 3 1,4,7,10 *'
+  description: Cron schedule (UTC) of the quarterly one-file restore check of the media repository
+  example: '30 5 3 1,4,7,10 *'
+- name: NODE_MEDIA_BACKUP_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 1 * *'
+  description: Cron schedule (UTC) of the monthly restic snapshot of the media disk
+  example: '30 5 1 * *'
+- name: NTFY_CONFIG_SECRET_VERSION
+  kind: literal
+  owner: apps/ntfy
+  used_by:
+  - apps/ntfy
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret ntfy_server_config_v<N> (ntfy config with users, tokens and ACL).
+  example: '1'
+- name: NTFY_IMAGE
+  kind: literal
+  owner: apps/ntfy
+  used_by:
+  - apps/ntfy
+  required: false
+  default: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+  description: ntfy image (tag and digest); the stack pins the reviewed upstream image by default.
+  example: binwiederhier/ntfy:v2.38.4
 - name: NTOPNG_INTERFACE_DOCKER
   kind: literal
   owner: external
@@ -3062,7 +3572,6 @@ variables:
   - llms/governance
   - llms/monitoring
   - main/logging
-  - main/monitoring
   required: true
   description: 'Redis password (Generate: openssl rand -hex 32)'
   secret_file: redis/redis_password
@@ -3087,6 +3596,7 @@ variables:
   - hobby/olympus
   - llms/agents
   - llms/governance
+  - main/backup
   - main/bridges
   - main/identity
   - main/identity-gateway
@@ -3109,6 +3619,7 @@ variables:
   - hobby/olympus
   - llms/agents
   - llms/governance
+  - main/backup
   - main/bridges
   - main/identity
   - main/identity-gateway
@@ -3152,6 +3663,7 @@ variables:
   - hobby/olympus
   - llms/agents
   - llms/governance
+  - main/backup
   - main/bridges
   - main/identity
   - main/identity-gateway
@@ -3782,6 +4294,54 @@ variables:
   required: true
   description: trusted ips setting for main/traefik.
   example: 127.0.0.1/32,YOUR_LOCAL_SUBNET_CIDR
+- name: TRUST_AGENT_UNLEASH_ADMIN_SECRET_FILE
+  kind: literal
+  owner: main/trust-agent
+  used_by:
+  - main/trust-agent
+  required: true
+  description: Protected source file for the scoped flag administration credential.
+  example: <protected-secret-file>
+- name: TRUST_AGENT_JAPAN_SERVICE_SECRET_FILE
+  kind: literal
+  owner: main/trust-agent
+  used_by:
+  - main/trust-agent
+  required: true
+  description: Protected source file for the service identity credential.
+  example: <protected-secret-file>
+- name: TRUST_AGENT_REGISTRY_TOKEN_REPOSITORY
+  kind: literal
+  owner: main/trust-agent
+  used_by:
+  - main/trust-agent
+  required: true
+  description: Registry repository allowed for read tokens.
+  example: <registry-repository>
+- name: TRUST_AGENT_REGISTRY_TOKEN_TARGET_PRINCIPAL
+  kind: literal
+  owner: main/trust-agent
+  used_by:
+  - main/trust-agent
+  required: true
+  description: Email of the reader-only service account Trust Agent impersonates for registry read tokens.
+  example: <reader-service-account-email>
+- name: TRUST_AGENT_REGISTRY_TOKEN_INDEX_URL
+  kind: literal
+  owner: main/trust-agent
+  used_by:
+  - main/trust-agent
+  required: true
+  description: Simple index URL of the private Python registry repository, ending in /simple/.
+  example: https://<location>-python.pkg.dev/<project>/<repository>/simple/
+- name: TRUST_AGENT_CONFIG_VERSION
+  kind: literal
+  owner: main/trust-agent
+  used_by:
+  - main/trust-agent
+  required: true
+  description: Version shared by Trust Agent secret references.
+  example: '1'
 - name: TRUST_AGENT_IMAGE
   kind: literal
   owner: main/trust-agent
@@ -3875,6 +4435,49 @@ variables:
   default: '8080'
   description: Internal port for Open WebUI HTTP server
   example: '8080'
+- name: JT_BACKEND_ALLOWED_CLIENTS
+  kind: literal
+  owner: apps/japan-trip-backend
+  used_by:
+  - apps/japan-trip-backend
+  required: false
+  description: Comma list of OIDC client ids the backend accepts tokens from.
+  example: japan-trip
+  default: japan-trip
+- name: JT_BACKEND_FEATURES
+  kind: literal
+  owner: apps/japan-trip-backend
+  used_by:
+  - apps/japan-trip-backend
+  required: false
+  description: Comma list of parts mounted in the backend process; realtime only, the other parts run as their own services.
+  example: realtime
+  default: realtime
+- name: JT_BACKEND_IMAGE
+  kind: literal
+  owner: apps/japan-trip-backend
+  used_by:
+  - apps/japan-trip-backend
+  required: true
+  description: Trip application backend image (tag and digest), built with the meals plugin.
+  example: your_trip_backend_image_reference
+- name: JT_CHANGE_FEED_SECRET_VERSION
+  kind: literal
+  owner: apps/japan-trip-backend
+  used_by:
+  - apps/japan-trip-backend
+  required: true
+  description: Version suffix of the Swarm secret jt_backend_change_feed_dsn-<version> (DSN of the LISTEN-only jt_realtime role).
+  example: '1'
+- name: JT_MEALS_RATING_SOURCES
+  kind: literal
+  owner: apps/japan-trip-backend
+  used_by:
+  - apps/japan-trip-backend
+  required: false
+  description: Rating sources the meals plugin may ask (google, tabelog).
+  example: google,tabelog
+  default: google,tabelog
 - name: JT_POSTGREST_IMAGE
   kind: literal
   owner: apps/japan-trip-api
@@ -3896,9 +4499,70 @@ variables:
   owner: apps/japan-trip-api
   used_by:
   - apps/japan-trip-api
+  - apps/japan-trip-backend
   required: true
   description: Audience claim the shared trip API requires in access tokens.
   example: japan-trip
+- name: JT_MCP_IMAGE
+  kind: literal
+  owner: apps/japan-trip-mcp
+  used_by:
+  - apps/japan-trip-mcp
+  required: true
+  description: MCP server image of the shared trip (tag and digest), published by the application's release-mcp workflow.
+  example: your_trip_mcp_image_reference
+- name: JT_MCP_FEATURES
+  kind: literal
+  owner: apps/japan-trip-mcp
+  used_by:
+  - apps/japan-trip-mcp
+  required: false
+  description: Optional MCP tool groups (comma list of actuals, location); enable a group only after its database migration is deployed.
+  example: actuals
+  default: ''
+- name: JT_MCP_SECRET_VERSION
+  kind: literal
+  owner: apps/japan-trip-mcp
+  used_by:
+  - apps/japan-trip-mcp
+  required: false
+  description: Version suffix of the Swarm secret jt_mcp_client_secret-<version> holding the token-exchange client secret; bump when the secret changes.
+  example: '1'
+  default: '1'
+- name: JT_ASSISTANT_IMAGE
+  kind: literal
+  owner: apps/japan-trip-assistant
+  used_by:
+  - apps/japan-trip-assistant
+  required: true
+  description: Trip assistant image of the shared trip (tag and digest); this stack runs its place lookup only.
+  example: your_trip_assistant_image_reference
+- name: JT_ASSISTANT_BUDGET_UNTIL
+  kind: literal
+  owner: apps/japan-trip-assistant
+  used_by:
+  - apps/japan-trip-assistant
+  required: true
+  description: Last Asia/Tokyo date (YYYY-MM-DD) the Google Maps budget must cover; the daily spend cap spreads the remainder to this date.
+  example: '2030-01-31'
+- name: JT_ASSISTANT_PLACES_PER_MEMBER_PER_DAY
+  kind: literal
+  owner: apps/japan-trip-assistant
+  used_by:
+  - apps/japan-trip-assistant
+  required: false
+  description: Paid place lookups allowed per member and Asia/Tokyo day.
+  example: '60'
+  default: '60'
+- name: JT_ASSISTANT_PLACES_DAILY_CEILING_USD
+  kind: literal
+  owner: apps/japan-trip-assistant
+  used_by:
+  - apps/japan-trip-assistant
+  required: false
+  description: Upper bound in USD of the place lookup's daily Google Maps spend cap.
+  example: '2.00'
+  default: '2.00'
 - name: JT_CENTRIFUGO_IMAGE
   kind: literal
   owner: apps/japan-trip-realtime

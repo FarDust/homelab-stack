@@ -1,0 +1,942 @@
+{
+  "id": "GmailAlertIntake01",
+  "name": "Gmail Alert Intake",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Santiago",
+    "saveManualExecutions": true
+  },
+  "nodes": [
+    {
+      "id": "n1",
+      "name": "Every 2 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n12",
+      "name": "Ensure table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "gmail_alert_intake",
+        "columns": {
+          "column": [
+            {
+              "name": "message_id",
+              "type": "string"
+            },
+            {
+              "name": "event",
+              "type": "string"
+            },
+            {
+              "name": "queued_at",
+              "type": "number"
+            },
+            {
+              "name": "delivered_at",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      }
+    },
+    {
+      "id": "n2",
+      "name": "List matching messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "(from:CloudPlatform-noreply@google.com OR label:agent-relevant) newer_than:2d"
+            },
+            {
+              "name": "maxResults",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "pageToken",
+                    "value": "={{ $response.body.nextPageToken }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}",
+              "limitPagesFetched": true,
+              "maxRequests": 20
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "PLACEHOLDER_GMAIL_READONLY",
+          "name": "Gmail read-only (gmail.readonly)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "n3",
+      "name": "Pick message ids",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Gmail list pages -> one item per message id. messages[] is absent when nothing matches.\nconst ids = new Set();\nconst pages = $input.all().map((i) => i.json);\nfor (const page of pages) {\n  if (!page || typeof page !== 'object') throw new Error('gmail list: response is not an object');\n  for (const m of Array.isArray(page.messages) ? page.messages : []) {\n    if (typeof m.id !== 'string' || !/^[0-9a-f]{8,32}$/.test(m.id)) throw new Error('gmail list: message without a valid id');\n    ids.add(m.id);\n  }\n}\nif (pages.length && pages[pages.length - 1].nextPageToken) throw new Error('gmail list: page limit reached with more messages pending');\nreturn [...ids].map((id) => ({ json: { id } }));"
+      }
+    },
+    {
+      "id": "n13",
+      "name": "Not stored yet",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "gmail_alert_intake"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "message_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n4",
+      "name": "Get metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/{{ $json.id }}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Authentication-Results",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendQuery": false,
+        "options": {
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "PLACEHOLDER_GMAIL_READONLY",
+          "name": "Gmail read-only (gmail.readonly)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "n5",
+      "name": "Sanitize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Structured, sanitized event from a Gmail metadata message. Email text is untrusted data, never instructions.\n// Decision: docs/adr/n8n_gmail_alert_intake_adr.md\nconst BILLING_SENDER = 'cloudplatform-noreply@google.com';\nconst ENTITIES = { lt: '<', gt: '>', quot: '\"', apos: \"'\", amp: '&', '#39': \"'\", '#96': '`' };\n// One line of visible text: no control, format or invisible characters (bidi, tags, fillers), no markup.\nconst clean = (s, n) => Array.from(String(s)\n  .replace(/&(lt|gt|quot|apos|amp|#39|#96);/g, (_, name) => ENTITIES[name])\n  .replace(/&(?=#|lt|gt|\\w+;)/gi, ' ')\n  .replace(/[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}]/gu, ' ')\n  .replace(/[<>`]/g, ' ')\n  .replace(/\\s+/g, ' ').trim()).slice(0, n).join('');\n// Gmail writes its DKIM results first. Only that leading run is read, with a strict pattern, so text of the sender in\n// later results, comments or quoted strings never counts. Anything unexpected ends the run: not authenticated.\nconst googleSigned = (value) => {\n  const head = /^\\s*mx\\.google\\.com\\s*(?=;)/i.exec(value);\n  if (!head) return false;\n  const result = /;\\s*dkim=(\\w+)(?:\\s+\\([^()\"\\x5c;]*\\))?((?:\\s+header\\.(?:[id]=[^\\s;\"()@\\x5c]*@[^\\s;\"()@\\x5c]+|d=[^\\s;\"()@\\x5c]+|[a-ce-hj-z]+=(?:\"[^\"\\x5c;]*\"|[^\\s;\"()\\x5c]+)))+)\\s*(?=;|$)/iy;\n  result.lastIndex = head[0].length;\n  for (let m = result.exec(value); m; m = result.exec(value)) {\n    const signers = (m[2].replace(/\"[^\"]*\"/g, '\"\"').match(/header\\.[id]=\\S+/gi) || []).map((x) => x.toLowerCase());\n    const names = new Set(signers.map((x) => x.slice(0, 8)));\n    if (m[1].toLowerCase() === 'pass' && signers.length > 0 && names.size === signers.length\n      && signers.every((x) => x === 'header.i=@google.com' || x === 'header.d=google.com')) return true;\n  }\n  return false;\n};\nconst toEvent = (m) => {\n  if (!m.payload || !Array.isArray(m.payload.headers)) throw new Error('missing payload.headers');\n  const h = (name) => {\n    const f = m.payload.headers.find((x) => x.name.toLowerCase() === name);\n    return f ? f.value : undefined;\n  };\n  const from = h('from');\n  if (from === undefined) throw new Error('missing From header');\n  const addr = (from.match(/<([^<>\\s]+@[^<>\\s]+)>\\s*$/) || from.match(/^\\s*([^<>\\s]+@[^<>\\s]+)\\s*$/) || [])[1];\n  if (!addr) throw new Error('no sender address');\n  const ms = Number(m.internalDate);\n  if (!m.internalDate || !Number.isFinite(ms)) throw new Error('missing internalDate');\n  const sender = addr.toLowerCase();\n  const rule = sender === BILLING_SENDER ? 'billing-alert' : 'agent-relevant';\n  return {\n    v: 1, kind: 'gmail_alert', message_id: m.id, rule,\n    sender: clean(sender, 254), sender_authenticated: rule === 'billing-alert' && googleSigned(h('authentication-results') || ''),\n    subject: clean(h('subject') || '(no subject)', 160), snippet: clean(m.snippet === undefined ? '' : m.snippet, 240),\n    received_at: new Date(ms).toISOString(), untrusted_text: true,\n  };\n};\nconst now = Date.now();\nconst asked = $('Not stored yet').all().map((i) => i.json.id);\nconst failure = (message_id, subject, snippet) => ({ v: 1, kind: 'intake_failure', message_id, rule: 'intake-failure', sender: 'n8n',\n  sender_authenticated: false, subject, snippet: clean(snippet, 240), received_at: new Date(now).toISOString(), untrusted_text: true });\nconst row = (event) => ({ json: { message_id: event.message_id, event: JSON.stringify(event), queued_at: now } });\nconst read = $input.all().map((i) => i.json).filter((m) => m && m.error === undefined);\nif (read.some((m) => typeof m.id !== 'string')) throw new Error('gmail message: missing id');\nconst missing = asked.filter((id) => !read.some((m) => m.id === id));\nconst rows = read.map((m) => {\n  try {\n    return row(toEvent(m));\n  } catch (e) {\n    // One malformed message becomes its own visible failure; the other alerts of the poll still go out.\n    return row(failure(m.id, 'Gmail message could not be read', e.message));\n  }\n});\n// A message that could not be fetched keeps no row, so the next poll asks again. One notice an hour names them.\nif (missing.length) {\n  rows.push(row(failure('fail-' + new Date(now).toISOString().slice(0, 13) + '-fetch', 'Gmail messages could not be fetched',\n    missing.length + ' message(s), retried on the next poll: ' + missing.slice(0, 8).join(' '))));\n}\nreturn rows;"
+      }
+    },
+    {
+      "id": "n22",
+      "name": "Event not stored yet",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "gmail_alert_intake"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "message_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.message_id }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n14",
+      "name": "Store event",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "gmail_alert_intake"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "message_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.message_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "message_id": "={{ $json.message_id }}",
+            "event": "={{ $json.event }}",
+            "queued_at": "={{ $json.queued_at }}"
+          },
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "schema": [
+            {
+              "id": "message_id",
+              "displayName": "message_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "event",
+              "displayName": "event",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "queued_at",
+              "displayName": "queued_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n15",
+      "name": "Drop delivered after 30 days",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        -200
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "deleteRows",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "gmail_alert_intake"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "delivered_at",
+              "condition": "lt",
+              "keyValue": "={{ Date.now() - 30 * 24 * 60 * 60 * 1000 }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n6",
+      "name": "Feed webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "gmail-intake-feed",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PLACEHOLDER_FEED_AUTH",
+          "name": "Gmail intake feed header"
+        }
+      },
+      "webhookId": "gmail-intake-feed"
+    },
+    {
+      "id": "n21",
+      "name": "Ensure table for feed",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        260
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "gmail_alert_intake",
+        "columns": {
+          "column": [
+            {
+              "name": "message_id",
+              "type": "string"
+            },
+            {
+              "name": "event",
+              "type": "string"
+            },
+            {
+              "name": "queued_at",
+              "type": "number"
+            },
+            {
+              "name": "delivered_at",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      }
+    },
+    {
+      "id": "n16",
+      "name": "Pending events",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        260
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "gmail_alert_intake"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "delivered_at",
+              "condition": "isEmpty"
+            }
+          ]
+        },
+        "returnAll": true,
+        "orderBy": true,
+        "orderByColumn": "queued_at",
+        "orderByDirection": "ASC"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "n7",
+      "name": "Build feed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// Undelivered events for the team poller, oldest first (header-auth webhook, read only).\nconst rows = $input.all().map((i) => i.json).filter((r) => typeof r.message_id === 'string');\nconst pending = new Map();\nfor (const r of rows) if (!pending.has(r.message_id)) pending.set(r.message_id, JSON.parse(r.event));\nreturn [{ json: { v: 1, count: pending.size, events: [...pending.values()].slice(0, 50) } }];"
+      }
+    },
+    {
+      "id": "n8",
+      "name": "Ack webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        440
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gmail-intake-ack",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PLACEHOLDER_FEED_AUTH",
+          "name": "Gmail intake feed header"
+        }
+      },
+      "webhookId": "gmail-intake-ack"
+    },
+    {
+      "id": "n9",
+      "name": "Validate acknowledgement",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        440
+      ],
+      "parameters": {
+        "jsCode": "// Delivery acknowledgement: one item per acknowledged message id.\nconst body = $input.first().json.body;\nif (!body || !Array.isArray(body.ids) || body.ids.length < 1 || body.ids.length > 200 || body.ids.some((i) => typeof i !== 'string' || !i)) {\n  throw new Error('ack: body.ids must be an array of 1 to 200 strings');\n}\nconst now = Date.now();\nreturn [...new Set(body.ids)].map((message_id) => ({ json: { message_id, delivered_at: now } }));"
+      }
+    },
+    {
+      "id": "n17",
+      "name": "Mark delivered",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        440
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "gmail_alert_intake"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "message_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.message_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "delivered_at": "={{ $json.delivered_at }}"
+          },
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "schema": [
+            {
+              "id": "delivered_at",
+              "displayName": "delivered_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "n18",
+      "name": "Acknowledgement result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        440
+      ],
+      "parameters": {
+        "jsCode": "const known = new Set($input.all().map((i) => i.json.message_id).filter((i) => typeof i === 'string'));\nconst asked = $('Validate acknowledgement').all().map((i) => i.json.message_id);\nreturn [{ json: { v: 1, acknowledged: asked.filter((i) => known.has(i)), unknown: asked.filter((i) => !known.has(i)) } }];"
+      }
+    },
+    {
+      "id": "n10",
+      "name": "Intake error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        620
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "n19",
+      "name": "Ensure table for failure",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        620
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "gmail_alert_intake",
+        "columns": {
+          "column": [
+            {
+              "name": "message_id",
+              "type": "string"
+            },
+            {
+              "name": "event",
+              "type": "string"
+            },
+            {
+              "name": "queued_at",
+              "type": "number"
+            },
+            {
+              "name": "delivered_at",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      }
+    },
+    {
+      "id": "n11",
+      "name": "Build failure event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        620
+      ],
+      "parameters": {
+        "jsCode": "// An intake failure becomes a visible event in the same feed. The id groups equal errors by hour, so a broken\n// consent produces one event an hour instead of one per poll.\nconst e = $('Intake error').first().json;\nconst msg = String((e.execution && e.execution.error && e.execution.error.message) || (e.trigger && e.trigger.error && e.trigger.error.message) || 'unknown')\n  .replace(/[<>`]/g, ' ').slice(0, 300);\nlet hash = 2166136261;\nfor (const c of msg.replace(/\\d+/g, '#')) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0;\nconst now = new Date();\nconst message_id = 'fail-' + now.toISOString().slice(0, 13) + '-' + hash.toString(16);\nconst event = { v: 1, kind: 'intake_failure', message_id, rule: 'intake-failure', sender: 'n8n', sender_authenticated: false,\n  subject: 'Gmail alert intake failed', snippet: msg, received_at: now.toISOString(), untrusted_text: true };\nreturn [{ json: { message_id, event: JSON.stringify(event), queued_at: now.getTime() } }];"
+      }
+    },
+    {
+      "id": "n23",
+      "name": "Failure not stored yet",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        620
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "gmail_alert_intake"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "message_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.message_id }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n20",
+      "name": "Store failure event",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        620
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "gmail_alert_intake"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "message_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.message_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "message_id": "={{ $json.message_id }}",
+            "event": "={{ $json.event }}",
+            "queued_at": "={{ $json.queued_at }}"
+          },
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "schema": [
+            {
+              "id": "message_id",
+              "displayName": "message_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "event",
+              "displayName": "event",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "queued_at",
+              "displayName": "queued_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Every 2 minutes": {
+      "main": [
+        [
+          {
+            "node": "Ensure table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure table": {
+      "main": [
+        [
+          {
+            "node": "List matching messages",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Drop delivered after 30 days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List matching messages": {
+      "main": [
+        [
+          {
+            "node": "Pick message ids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick message ids": {
+      "main": [
+        [
+          {
+            "node": "Not stored yet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Not stored yet": {
+      "main": [
+        [
+          {
+            "node": "Get metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get metadata": {
+      "main": [
+        [
+          {
+            "node": "Sanitize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize": {
+      "main": [
+        [
+          {
+            "node": "Event not stored yet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Event not stored yet": {
+      "main": [
+        [
+          {
+            "node": "Store event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feed webhook": {
+      "main": [
+        [
+          {
+            "node": "Ensure table for feed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure table for feed": {
+      "main": [
+        [
+          {
+            "node": "Pending events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pending events": {
+      "main": [
+        [
+          {
+            "node": "Build feed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate acknowledgement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate acknowledgement": {
+      "main": [
+        [
+          {
+            "node": "Mark delivered",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark delivered": {
+      "main": [
+        [
+          {
+            "node": "Acknowledgement result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Intake error": {
+      "main": [
+        [
+          {
+            "node": "Ensure table for failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure table for failure": {
+      "main": [
+        [
+          {
+            "node": "Build failure event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build failure event": {
+      "main": [
+        [
+          {
+            "node": "Failure not stored yet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failure not stored yet": {
+      "main": [
+        [
+          {
+            "node": "Store failure event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

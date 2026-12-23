@@ -137,6 +137,10 @@ services:
       - RCLONE_FIX_LOG_LEVEL=info
       - RCLONE_EXPECTED_NODE_ID={{.Node.ID}}
       - RCLONE_ALLOWED_PLUGIN_REFERENCES=docker.io/rclone/docker-volume-rclone:amd64-1.75.2
+      # The VFS cache tree is too large to size within the scan deadline; a full walk every cycle
+      # thrashed the 64M cgroup and the root disk. Bound it to the root entry until the controller
+      # sizes the cache without a walk: docs/adr/rclone_fixer_cache_scan_budget_adr.md
+      - RCLONE_CACHE_SCAN_MAX_ENTRIES=1
       - TOKIO_WORKER_THREADS=1
     read_only: true
     cap_drop:
@@ -175,31 +179,9 @@ services:
         constraints:
           - node.platform.os == linux
           - node.platform.arch == x86_64
-  rclone-metrics-proxy:
-    image: caddy:2
-    networks:
-      - prometheus
-    entrypoint: /bin/sh
-    command:
-      - -c
-      - |
-        GWIP=$$(ip route | awk '/default/{print $$3}')
-        cat > /etc/caddy/Caddyfile <<CADDYEOF
-        :5572 {
-          handle /metrics {
-            reverse_proxy $${GWIP}:5572
-          }
-          respond 403
-        }
-        CADDYEOF
-        exec caddy run --config /etc/caddy/Caddyfile
-    deploy:
-      mode: global
-      restart_policy:
-        condition: on-failure
-      placement:
-        constraints:
-          - node.platform.os == linux
+          # The rollout never covered the ephemeral node (image not cached, plugin installed disabled);
+          # a task there fails and rolls back every update: docs/adr/rclone_fixer_cache_scan_budget_adr.md
+          - node.labels.node.ephemeral != true
   postgres-backup:
     image: kartoza/pg-backup:17-3.5
     entrypoint: ["/bin/bash", "/maintenance/postgres-backup.sh"]
@@ -435,7 +417,8 @@ services:
       - AUTOHEAL_COOLDOWN=30
       - AUTOHEAL_MAX_RETRIES=3
     deploy:
-      replicas: 1
+      # Paused, not retired; re-enable only through the checks in docs/adr/paused_services_default_disabled_adr.md
+      replicas: 0
       restart_policy:
         condition: any
       placement:
@@ -448,17 +431,24 @@ services:
     image: docker:cli
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    # Hourly: tag images to retain (service-spec digests, newest per repository) so no prune on the node
+    # deletes them; daily: Docker's own prunes. docs/adr/deploy_source_binding_and_image_retention_adr.md
+    configs:
+      - source: image-retention-script
+        target: /image-retention.sh
+        mode: 0555
     entrypoint: /bin/sh
     command:
       - -c
       - |
+        i=0
         while true; do
-          echo "[$$(date -Iseconds)] Docker cleanup starting"
-          docker system prune -f --filter "until=72h" 2>&1
-          docker builder prune -af 2>&1
-          echo "[$$(date -Iseconds)] Done"
+          if [ $$((i % 24)) -eq 0 ]; then mode=full; else mode=retain; fi
+          echo "[$$(date -Iseconds)] Docker cleanup starting ($$mode)"
+          /image-retention.sh "$$mode" || echo "[$$(date -Iseconds)] image retention FAILED (exit $$?)"
           df -h / | tail -1
-          sleep 86400
+          i=$$((i + 1))
+          sleep 3600
         done
     deploy:
       mode: global
@@ -584,6 +574,9 @@ secrets:
     name: vault_sync_litellm_api_key-${CONFIG_VERSION:-0}
     file: ../../secrets/vault-sync/litellm_api_key
 configs:
+  image-retention-script:
+    name: image-retention-script-${CONFIG_VERSION:-0}
+    file: ./configs/maintenance/image-retention.sh
   postgres-backup-script:
     name: postgres-backup-script-${CONFIG_VERSION:-0}
     file: ./configs/maintenance/postgres-backup.sh

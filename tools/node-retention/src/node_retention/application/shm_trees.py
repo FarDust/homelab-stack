@@ -1,0 +1,288 @@
+"""Retention of the RAM-backed job trees under `/dev/shm/agent-jobs`.
+
+Decision record: docs/adr/node_disk_retention_adr.md, section "Tmpfs job trees". Read-only: it proposes candidates,
+and the planner's gate decides whether a path is in use (open file, cwd, container mount, running job of the ledger).
+
+Rules, evaluated per tree and then for the whole directory:
+
+1. a tree named `<UTC stamp>-<pid>` goes one hour after its pid died; while the pid lives it stays;
+2. any other tree untouched for `shm_idle_hours` (24 h) goes whatever its lane does;
+3. a tree whose `.agent-job` record names a creator pid that is gone goes one hour after its last use;
+3b. any other tree untouched for `shm_idle_minutes` (120 min) goes when its lane has no job running (a job waiting
+    for admission holds no tree, and the placeholder lane `unspecified` owns nothing);
+4. while the directory exceeds `shm_cap_gib`, the oldest trees idle for at least `shm_cap_min_idle_minutes` go first.
+
+Under every rule a tree that holds Git work kept nowhere else (uncommitted or untracked changes, commits, tags or
+stashes on no remote-tracking branch), or whose custody cannot be observed, is kept (section "Tmpfs collection apart
+from the root hold"). A tree kept for the work it holds still gives up its regenerable subtrees (`.venv`,
+`node_modules`, test scratch), each behind the same gates and its own custody check; a tree whose custody is unknown
+gives up nothing (section "Regenerable subtrees and finished-lane directories").
+
+Directories directly under `/dev/shm` follow the stray rule: 48 h idle, or `shm_idle_minutes` when their name starts
+with a finished lane of the ledger, or `shm_dead_idle_hours` when a pid in the name is gone.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from fnmatch import fnmatch
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
+
+from node_retention.application.unobserved import unobserved_skip
+from node_retention.config import Settings
+from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
+from node_retention.domain.models import Candidate, Category, Skipped, TreeStats
+from node_retention.domain.rules import (
+    in_use,
+    job_lanes,
+    job_pid,
+    lane_of,
+    overlaps,
+    parse_job_record,
+    stray_name_pid,
+)
+
+if TYPE_CHECKING:
+    from node_retention.application.planning import Ports
+
+HOUR = 3600.0
+MINUTE = 60.0
+
+# gate(path, category, min_age_s, reason, idle_s) -> Candidate | None; records its own skip reason.
+Gate = Callable[[str, Category, float, str, float | None], Candidate | None]
+
+
+class ShmTreePolicy:
+    def __init__(
+        self,
+        settings: Settings,
+        ports: Ports,
+        gate: Gate,
+        skipped: list[Skipped],
+        now: float,
+        held: set[str],
+    ) -> None:
+        """`held`: paths open in a process or bind-mounted into a container, read once by the planner."""
+        self._s = settings
+        self._p = ports
+        self._held = held
+        self._policy_gate = gate
+        self._skipped = skipped
+        self._now = now
+        self._reclaimed: dict[str, Candidate] = {}  # regenerable subtrees of custody-kept trees, by path
+
+    def candidates(self) -> list[Candidate]:
+        s, p = self._s, self._p
+        # Fails closed: an unreadable ledger raises, so no tree is judged without knowing the active lanes.
+        known, active = job_lanes(p.jobs.rows(), p.procs.is_alive)
+        trees: list[tuple[str, TreeStats]] = []
+        for path in p.fs.children(s.shm_jobs_root.as_posix()):
+            if p.fs.exists(path):
+                try:
+                    trees.append((path, p.fs.stats(path)))
+                except IncompleteTreeError as exc:
+                    self._keep_unobserved(path, exc)
+        total = sum(st.size_bytes for _, st in trees)
+        chosen: list[Candidate] = []
+        self._kept_for_lane = kept_for_lane = set()
+        waiting: list[tuple[str, TreeStats]] = []  # not collectable by rules 1-3, still eligible for rule 4
+        for path, st in trees:
+            try:
+                cand, evictable = self._judge(path, st, known, active)
+            except IncompleteTreeError as exc:
+                self._keep_unobserved(path, exc)
+                continue
+            if cand is not None:
+                chosen.append(cand)
+            elif evictable:
+                waiting.append((path, st))
+        remaining = total - sum(c.size_bytes for c in chosen)
+        if remaining > s.shm_cap_bytes:
+            reason = f"{s.shm_jobs_root.as_posix()} holds {total / 1024**3:.1f} GiB, cap {s.shm_cap_gib:g} GiB: oldest idle first"
+            for path, _ in sorted(waiting, key=lambda item: (item[0] in kept_for_lane, item[1].newest_ts)):
+                if remaining <= s.shm_cap_bytes:
+                    break
+                # The cap may reach a tree whose lane still runs: such a tree gives up nothing but its whole self.
+                try:
+                    cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_cap_min_idle_minutes * MINUTE, reclaim=False)
+                except IncompleteTreeError as exc:
+                    self._keep_unobserved(path, exc)
+                    continue
+                if cand is not None:
+                    chosen.append(cand)
+                    remaining -= cand.size_bytes
+        chosen += self._strays(known, active)
+        # Checked after every rule has run: a subtree is proposed once, and never beside its own whole tree.
+        whole = [c.path for c in chosen]
+        return chosen + [c for path, c in self._reclaimed.items() if not any(overlaps(path, w) for w in whole)]
+
+    def _strays(self, known: set[str], active: set[str]) -> list[Candidate]:
+        """This user's tmpfs entries outside the job trees: untouched, unused, unnamed by a running job.
+
+        The idle window shortens when the name shows the job is over: a lane of the ledger with no job running (the
+        job-tree window) or a dead pid in the name (the dead-pid window). Any other directory keeps the stray window.
+        """
+        s, p = self._s, self._p
+        if s.shm_stray_root is None:
+            return []
+        chosen: list[Candidate] = []
+        # Another rule's root (or a directory holding one) is judged by that rule, never as a stray.
+        roots = [
+            r.as_posix()
+            for r in (s.shm_jobs_root, *s.pytest_scratch_roots, *s.cache_roots, *s.cache_units, *s.ci_scratch_roots)
+        ]
+        for path in p.fs.children(s.shm_stray_root.as_posix()):
+            name = PurePosixPath(path).name
+            if any(fnmatch(name, pattern) for pattern in s.shm_stray_keep_names):
+                continue
+            # A symlink or another user's entry is not this tool's to remove.
+            if p.fs.resolve(path) != path or any(overlaps(path, r) for r in roots):
+                continue
+            reason, idle_s = self._stray_window(name, known, active)
+            try:
+                # Files may be the only copy of an archive, and a tree with another user's files is not ours.
+                if not p.fs.is_dir(path) or not p.fs.owned_throughout(path):
+                    continue
+                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s)
+            except IncompleteTreeError as exc:
+                self._keep_unobserved(path, exc)
+                continue
+            if cand is not None:
+                chosen.append(cand)
+        return chosen
+
+    def _keep_unobserved(self, path: str, exc: IncompleteTreeError) -> None:
+        self._skipped.append(unobserved_skip(path, exc))
+
+    def _stray_window(self, name: str, known: set[str], active: set[str]) -> tuple[str, float]:
+        """(reason, idle seconds) for a stray directory: the finished-lane and dead-pid windows, else the stray one."""
+        s, p = self._s, self._p
+        lane = lane_of(name, known)
+        if lane is not None and lane not in active:
+            reason = f"stray tmpfs directory untouched for {s.shm_idle_minutes:g} min; lane {lane} has no job running"
+            return reason, s.shm_idle_minutes * MINUTE
+        pid = stray_name_pid(name)
+        if pid is not None and lane is None and not p.procs.is_alive(pid):
+            reason = f"stray tmpfs directory untouched for {s.shm_dead_idle_hours:g} h; pid {pid} in its name is gone"
+            return reason, s.shm_dead_idle_hours * HOUR
+        reason = f"stray tmpfs directory untouched for {s.shm_stray_hours:g} h and used by no running job"
+        return reason, s.shm_stray_hours * HOUR
+
+    def _judge(self, path: str, st: TreeStats, known: set[str], active: set[str]) -> tuple[Candidate | None, bool]:
+        """(candidate, evictable by the cap). A tree in use or owned by a live pid is never evictable."""
+        s = self._s
+        name = PurePosixPath(path).name
+        idle = max(0.0, self._now - st.newest_ts)
+        pid = job_pid(name)
+        if pid is not None:
+            if self._p.procs.is_alive(pid):
+                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=f"job pid {pid} is alive"))
+                return None, False
+            return self._gate(path, Category.SHM, 0.0, f"job pid {pid} is dead", s.shm_dead_idle_hours * HOUR), False
+        # A gate `.agent-job` record (lanes_job_dir, or run.sh stamping a hand-made checkout) names its creator: once
+        # that process is gone the tree is a dead job's tree, whatever its lane does.
+        record_who = None
+        record = self._p.fs.read_record(f"{path}/.agent-job")
+        if record is not None:
+            record_who, owner = parse_job_record(record)
+            if owner is not None and not self._p.procs.is_alive(owner):
+                reason = f"creator pid {owner} of its .agent-job record is gone"
+                return self._gate(path, Category.SHM, 0.0, reason, s.shm_dead_idle_hours * HOUR), False
+        if idle >= s.shm_idle_hours * HOUR:
+            reason = f"tree untouched for {idle / HOUR:.1f} h (limit {s.shm_idle_hours:g} h, any lane)"
+            return self._gate(path, Category.SHM, 0.0, reason, s.shm_idle_hours * HOUR), False
+        lane = lane_of(name, known) or (record_who if record_who in known else None)
+        if lane is None or lane in active:
+            # An unknown lane left no ledger row, so nothing says its job is over: it is kept like an active lane.
+            self._kept_for_lane.add(path)
+            self._skipped.append(
+                Skipped(
+                    path=path,
+                    size_bytes=st.size_bytes,
+                    reason=f"lane {lane} has a job running"
+                    if lane
+                    else "no ledger lane owns it; kept until the 24 h ceiling",
+                )
+            )
+            return None, self._usable(path)
+        if idle >= s.shm_idle_minutes * MINUTE:
+            reason = (
+                f"tree untouched for {idle / MINUTE:.0f} min (limit {s.shm_idle_minutes:g} min); "
+                f"lane {lane} has no job running"
+            )
+            return self._gate(path, Category.SHM, 0.0, reason, s.shm_idle_minutes * MINUTE), False
+        self._skipped.append(
+            Skipped(
+                path=path,
+                size_bytes=st.size_bytes,
+                reason=f"used {idle / MINUTE:.0f} min ago, gate {s.shm_idle_minutes:g} min",
+            )
+        )
+        return None, self._usable(path)
+
+    def _gate(
+        self,
+        path: str,
+        category: Category,
+        min_age_s: float,
+        reason: str,
+        idle_s: float | None,
+        *,
+        reclaim: bool = True,
+    ) -> Candidate | None:
+        """The planner's gate, then source custody: a tree holding Git work kept nowhere else, or whose custody
+        cannot be observed, is never a candidate under any rule, the cap included.
+
+        A tree kept because it holds such work (not one whose custody is unknown) still gives up its regenerable
+        subtrees (`reclaim`): see `_reclaim_regenerable`."""
+        cand = self._policy_gate(path, category, min_age_s, reason, idle_s)
+        if cand is None:
+            return None
+        known_work = False
+        try:
+            unpreserved = self._p.custody.unpreserved_work(path)
+            known_work = unpreserved is not None
+        except SourceCustodyUnknownError as exc:
+            unpreserved = f"source custody unknown: {exc}"
+        if unpreserved is not None:
+            self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=unpreserved))
+            if known_work and reclaim:
+                self._reclaim_regenerable(path, unpreserved, idle_s)
+            return None
+        # The custody check reads `.git` and may refresh atimes; a write during it keeps the tree, and apply then
+        # compares against what was seen after the check instead of the idle window.
+        after = self._p.fs.stats(path)
+        if after.newest_mtime > self._now - cand.age_seconds + 1.0:
+            reason = "written during the source custody check"
+            self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=reason))
+            return None
+        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
+
+    def _reclaim_regenerable(self, tree: str, kept_for: str, idle_s: float | None) -> None:
+        """Propose the regenerable subtrees (`.venv`, `node_modules`, test scratch) of a tree that source custody keeps.
+
+        The tree passed its idle, open-file and mount gates; each subtree then passes them again on its own, and its
+        own custody check, so a repository nested inside it is kept. The bare repositories, refs, bundles and evidence
+        files beside it stay. Large trees only: a handful of megabytes is not worth a removal."""
+        s, p = self._s, self._p
+        if not s.shm_regenerable_names:
+            return
+        reason = f"regenerable subtree of a tree kept for source custody ({kept_for})"
+        for sub in p.fs.find_dirs(tree, s.shm_regenerable_names, s.shm_regenerable_depth):
+            if sub in self._reclaimed:
+                continue
+            try:
+                if p.fs.stats(sub).size_bytes < s.shm_regenerable_min_mib * 1024**2:
+                    continue
+            except IncompleteTreeError as exc:
+                # A subtree that changes while it is read is in use; it must not stop the rest of the run.
+                self._skipped.append(Skipped(path=sub, size_bytes=0, reason=f"unreadable while judged: {exc}"))
+                continue
+            cand = self._gate(sub, Category.SHM, 0.0, reason, idle_s, reclaim=False)
+            if cand is not None:
+                self._reclaimed[sub] = cand
+
+    def _usable(self, path: str) -> bool:
+        """True unless a process or container uses the tree (the cap never evicts those)."""
+        return not in_use(path, self._held)

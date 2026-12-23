@@ -1,0 +1,80 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'rclone_volume_limits_mismatch{volume="models",job="node-exporter",instance="node-a:9100"}'
+        values: '1x60 _x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: RcloneVolumeLimitsNotApplied
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: RcloneVolumeLimitsNotApplied
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              volume: models
+              job: node-exporter
+              instance: node-a:9100
+            exp_annotations:
+              summary: Cache limits of models are not applied on node-a:9100
+              description: Docker and the rclone plugin disagree on the cache options of models, so its cache can fill the disk. Recreate the volume as described in docs/troubleshoot/rclone.md.
+      - eval_time: 75m
+        alertname: RcloneVolumeLimitsNotApplied
+        exp_alerts: []
+  # Ten hours off: the old file is scraped again until the first check, 5 minutes after boot.
+  - interval: 1m
+    input_series:
+      - series: 'rclone_volume_limits_last_check_timestamp_seconds{job="node-exporter",instance="node-a:9100"}'
+        values: '0 _x599 0x15 37000x30'
+    alert_rule_test:
+      - eval_time: 614m
+        alertname: RcloneVolumeLimitsCheckStale
+        exp_alerts: []
+      - eval_time: 640m
+        alertname: RcloneVolumeLimitsCheckStale
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'node_uname_info{nodename="gabriel-pc-wsl",job="node-exporter",instance="node-a:9100"}'
+        values: '1x90'
+      - series: 'rclone_volume_limits_last_check_timestamp_seconds{job="node-exporter",instance="node-a:9100"}'
+        values: '_x44 2700x45'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RcloneVolumeLimitsMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              nodename: gabriel-pc-wsl
+              job: node-exporter
+              instance: node-a:9100
+            exp_annotations:
+              summary: No rclone volume limits check on gabriel-pc-wsl
+              description: The node exporter reports no completed check, so unapplied cache limits would go unnoticed. Check rclone-volume-limits.timer on the node.
+      - eval_time: 80m
+        alertname: RcloneVolumeLimitsMetricsMissing
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'rclone_volume_limits_last_check_timestamp_seconds{job="node-exporter",instance="node-a:9100"}'
+        values: '0x240'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: RcloneVolumeLimitsCheckStale
+        exp_alerts: []
+      - eval_time: 215m
+        alertname: RcloneVolumeLimitsCheckStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              instance: node-a:9100
+            exp_annotations:
+              summary: The rclone volume limits check on node-a:9100 has not completed
+              description: No check has completed on node-a:9100 for more than three hours. Read the journal of rclone-volume-limits.service.

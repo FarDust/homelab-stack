@@ -119,8 +119,7 @@ Use the inspect command above to refresh. Example snapshot:
 | Gabriel-PC | datacenter | home | heavy | true | true | On-prem, GPU |
 | fardustdev | datacenter | home | light | — | — | On-prem, swarm.leader, storage.manager |
 | frost-fang | datacenter | home | heavy | true | — | On-prem, storage.manager |
-| pop-os | datacenter | roaming | light | — | true | Mobile laptop node |
-| instance-20220415-1702 | **cloud** | oracle | light | — | true | Oracle cloud |
+| pop-os | datacenter | roaming | light | — | true | Mobile laptop node; often offline; not a Swarm member today; operator access over OpenSSH on the tailnet address only, key-restricted to the operator workstation (Tailscale SSH off) |
 | instance-20220415-1709 | **cloud** | oracle | light | — | true | Oracle cloud |
 | instance-20220415-1710 | **cloud** | oracle | light | — | true | Oracle cloud |
 

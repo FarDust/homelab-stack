@@ -41,7 +41,7 @@ services:
         - "traefik.enable=false"
         - "traefik.swarm.network=traefik"
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:latest
+    image: gcr.io/cadvisor/cadvisor:latest@sha256:3de2bd5203120b866d74a9b283b2ffb8ec382fbf9dc321814700c6ea6f44ec57
     hostname: "{{.Node.Hostname}}"
     networks:
       - traefik
@@ -50,7 +50,6 @@ services:
       - "--docker_only=true"
       - "--housekeeping_interval=15s"
       - "--store_container_labels=true"
-      - "--storage_driver_password=${REDIS_PASSWORD?err}"
       - "--storage_driver=redis"
       - "--storage_driver_host=${REDIS_HOST:?err}:${REDIS_PORT:?err}"
     volumes:
@@ -130,8 +129,48 @@ services:
         delay: 5s
         max_attempts: 3
         window: 60s
+  gcp-egress-exporter:
+    # Cloud Monitoring bucket egress as Prometheus series, for the GcpBucketEgress* alerts.
+    # As decided in docs/adr/gcp_egress_guard_adr.md (read-only metrics, paused until its credential exists).
+    image: quay.io/prometheuscommunity/stackdriver-exporter:v0.20.0
+    networks:
+      - traefik
+    secrets:
+      - source: gcp_egress_exporter_credentials
+        target: /run/secrets/gcp_egress_exporter_credentials
+    environment:
+      - GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/gcp_egress_exporter_credentials
+    command:
+      - --web.listen-address=:9255
+      - --google.project-ids=${GCP_EGRESS_PROJECT_ID:-}
+      - --monitoring.metrics-prefixes=storage.googleapis.com/network/sent_bytes_count
+      - --monitoring.filters=storage.googleapis.com/network/sent_bytes_count:resource.labels.bucket_name="${GCP_EGRESS_BUCKET_NAME:-}"
+      - --monitoring.metrics-interval=5m
+      - --monitoring.metrics-offset=3m
+      - --monitoring.aggregate-deltas
+      - --monitoring.aggregate-deltas-ttl=26h
+    deploy:
+      mode: replicated
+      # Paused until the read-only credential exists: see docs/adr/gcp_egress_guard_adr.md.
+      replicas: 0
+      placement:
+        constraints:
+          - node.labels.node.ephemeral != true
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 64M
+        reservations:
+          memory: 16M
+      labels:
+        - "traefik.enable=false"
+        - "traefik.swarm.network=traefik"
+      restart_policy:
+        condition: any
+        delay: 30s
   blackbox-exporter:
-    image: prom/blackbox-exporter:latest
+    # Pinned by version and digest: `latest` re-resolved on every deploy and forced a registry pull; as decided in docs/adr/identity_login_alert_adr.md
+    image: prom/blackbox-exporter:v0.29.1@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
     networks:
       - traefik
       - prometheus
@@ -143,11 +182,15 @@ services:
     deploy:
       mode: replicated
       replicas: 1
+      # Keep the prober off ephemeral nodes: they restart with an empty image
+      # cache and no network, so the pull fails and the exporter never starts.
+      placement:
+        constraints:
+          - node.labels.node.ephemeral != true
+      # No max_attempts: giving up after 3 tries left the exporter down for hours.
       restart_policy:
         condition: any
-        delay: 5s
-        max_attempts: 3
-        window: 60s
+        delay: 30s
       labels:
         - "traefik.enable=false"
         - "traefik.swarm.network=traefik"
@@ -280,7 +323,7 @@ services:
   #netdatacache: {}
 configs:
   blackbox_config:
-    name: blackbox_config-${CONFIG_VERSION:-0}
+    name: blackbox_config_v2-${CONFIG_VERSION:-0}
     file: ./configs/blackbox/blackbox.yml
   telegraf_docker_health_config:
     name: telegraf_docker_health_config-${CONFIG_VERSION:-0}
@@ -292,3 +335,7 @@ secrets:
   postgres_exporter_db_password:
     name: postgres_exporter_db_password-${CONFIG_VERSION:-0}
     file: ../../secrets/postgres_exporter/db_password
+  gcp_egress_exporter_credentials:
+    name: gcp_egress_exporter_credentials-${CONFIG_VERSION:-0}
+    # The default is a committed empty document, so a paused exporter does not block deploys of this stack; see docs/adr/gcp_egress_guard_adr.md
+    file: ${GCP_EGRESS_CREDENTIALS_FILE:-./configs/monitoring/gcp_egress_credentials.paused.json}

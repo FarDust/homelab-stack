@@ -18,9 +18,17 @@ services:
     environment:
       - GATUS_CONFIG_PATH=/config/config.yml
       - GATUS_DATABASE_URL=${GATUS_DATABASE_URL?err}
+      # Hostnames and ports the generated probes use (scripts/gatus_probes.py; tests/test_gatus_config.py checks the set)
       - LOCAL_DOMAIN=${LOCAL_DOMAIN?err}
       - DOMAIN_NAME=${DOMAIN_NAME?err}
-      - INTERNAL_PORT=${POSTGRES_INTERNAL_PORT:-5432}
+      - APPS_DIST_HOSTNAME=${APPS_DIST_HOSTNAME?err}
+      - APPS_DIST_PUBLISH_HOSTNAME=${APPS_DIST_PUBLISH_HOSTNAME?err}
+      - FLAGS_FRONTEND_HOSTNAME=${FLAGS_FRONTEND_HOSTNAME?err}
+      - JOURNEY_HOSTNAME=${JOURNEY_HOSTNAME?err}
+      # The Traefik TCP entrypoint (host-internal) that the tls:// probes dial; not the database's own port.
+      - INTERNAL_PORT=${INTERNAL_PORT:-5578}
+      # Only the secondary diagnostic probe that uses the internal service path
+      - POSTGRES_INTERNAL_PORT=${POSTGRES_INTERNAL_PORT:-5432}
     deploy:
       replicas: 1
       restart_policy:
@@ -28,6 +36,10 @@ services:
         delay: ${RESTART_DELAY_STANDARD}
         max_attempts: ${RESTART_MAX_ATTEMPTS}
         window: ${RESTART_WINDOW_STANDARD}
+      # A monitor stays off the ephemeral desktop node (node-labels.md: node.ephemeral); see docs/adr/gatus_checks_must_fail_adr.md
+      placement:
+        constraints:
+          - node.labels.node.ephemeral != true
       labels:
         - "traefik.enable=true"
         - "traefik.http.routers.gatus.rule=Host(`gatus.${LOCAL_DOMAIN?err}`)"
@@ -55,7 +67,8 @@ services:
       - uptime-kuma-data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock:ro
     deploy:
-      replicas: 1
+      # Paused, not retired; re-enable only through the checks in docs/adr/paused_services_default_disabled_adr.md
+      replicas: 0
       restart_policy:
         condition: on-failure
         delay: ${RESTART_DELAY_STANDARD}

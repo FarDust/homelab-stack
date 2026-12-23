@@ -297,7 +297,11 @@ services:
         - "traefik.swarm.network=traefik-public"
 
   minio:
-    image: quay.io/minio/minio:latest
+    # Upstream quay.io/docker.io MinIO images were withdrawn (pulls denied since 2026-11); Chainguard builds the
+    # AGPL community source. Root keeps the existing root-owned xl-single volume readable; as decided in
+    # docs/adr/zero_replica_service_recovery_adr.md
+    image: cgr.dev/chainguard/minio:latest@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
+    user: "0:0"
     networks:
       - traefik-public
     volumes:
@@ -546,8 +550,13 @@ services:
         - "traefik.swarm.network=traefik-public"
 
   clickhouse:
-    image: clickhouse/clickhouse-server:latest
+    # Exact release plus digest (the build that was running under `latest`), and
+    # self-telemetry tables off; as decided in docs/adr/hdd_node_io_budget_adr.md
+    image: clickhouse/clickhouse-server:26.3.9.8@sha256:537014a67ce8bf1f5c79c2e2b26fb30b8285a86ffff03875bb14ed17ea35db62
     hostname: clickhouse
+    configs:
+      - source: clickhouse_system_logs
+        target: /etc/clickhouse-server/config.d/system-logs.xml
     environment:
       - CLICKHOUSE_USER=${CLICKHOUSE_USER:-clickhouse}
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD?err} # TODO: Change to CLICKHOUSE_PASSWORD_FILE
@@ -679,6 +688,9 @@ secrets:
     file: ../../secrets/qdrant/api_key
 
 configs:
+  clickhouse_system_logs:
+    name: clickhouse_system_logs-${CONFIG_VERSION:-0}
+    file: ./configs/clickhouse/system-logs.xml
   postgres_pgvector_bootstrap_sh:
     name: postgres_pgvector_bootstrap_sh-${CONFIG_VERSION:-0}
     file: ./configs/postgres/pgvector-bootstrap.sh

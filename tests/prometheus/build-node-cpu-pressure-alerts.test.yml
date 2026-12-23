@@ -1,0 +1,76 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 15s
+tests:
+  # frost-fang waits 40 % of the time (6 s per 15 s): pending for 5 minutes, then firing; the join adds nodename.
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="node-exporter",instance="build:9100"}'
+        values: '0+6x400'
+      - series: 'node_uname_info{job="node-exporter",instance="build:9100",nodename="frost-fang"}'
+        values: '1x400'
+    promql_expr_test:
+      - expr: node:cpu_psi_some_pct:rate1m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'node:cpu_psi_some_pct:rate1m{job="node-exporter",instance="build:9100",nodename="frost-fang"}'
+            value: 40
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BuildNodeCpuPressureHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BuildNodeCpuPressureHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              instance: build:9100
+              nodename: frost-fang
+            exp_annotations:
+              summary: "CPU pressure on frost-fang: 40 % of time some task waited for a CPU (PSI some > 25 % for 5 min)"
+              description: "Lane jobs run at their cgroup grants. Compare cpu_usage_ms and cpu_nr_throttled of recent end rows in the CI gate ledger with their cpu_grant_pct, and the services outside the lane scopes, before changing any threshold. Acceptance level: p95 of node:cpu_psi_some_pct:rate1m at or below 15 over 60 min."
+              runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/build_node_cpu_pressure_alert_adr.md"
+
+  # 10 % (acceptance level is 15) on frost-fang and 60 % on another node: the alert stays silent for both,
+  # and the recording rule keeps one series per node.
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="node-exporter",instance="build:9100"}'
+        values: '0+1.5x400'
+      - series: 'node_uname_info{job="node-exporter",instance="build:9100",nodename="frost-fang"}'
+        values: '1x400'
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="node-exporter",instance="manager:9100"}'
+        values: '0+9x400'
+      - series: 'node_uname_info{job="node-exporter",instance="manager:9100",nodename="other-node"}'
+        values: '1x400'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BuildNodeCpuPressureHigh
+        exp_alerts: []
+    promql_expr_test:
+      - expr: count(node:cpu_psi_some_pct:rate1m) by (nodename)
+        eval_time: 30m
+        exp_samples:
+          - labels: '{nodename="frost-fang"}'
+            value: 1
+          - labels: '{nodename="other-node"}'
+            value: 1
+
+  # Acceptance series: a constant 40 % for 90 minutes gives a 60 minute p95 of 40. A node_uname_info series of another
+  # job on the same address does not make the join ambiguous (the join is on job and instance).
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="node-exporter",instance="build:9100"}'
+        values: '0+6x400'
+      - series: 'node_uname_info{job="node-exporter",instance="build:9100",nodename="frost-fang"}'
+        values: '1x400'
+      - series: 'node_uname_info{job="other-exporter",instance="build:9100",nodename="duplicate"}'
+        values: '1x400'
+    promql_expr_test:
+      - expr: node:cpu_psi_some_pct:p95_60m
+        eval_time: 90m
+        exp_samples:
+          - labels: 'node:cpu_psi_some_pct:p95_60m{job="node-exporter",instance="build:9100",nodename="frost-fang"}'
+            value: 40

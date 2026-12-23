@@ -1,0 +1,5 @@
+--- a/gate-lib.sh
++++ b/gate-lib.sh
+@@ -287 +287 @@
+-    [ -z "$why" ] && [ "$class" != light ] && [ ! -d "$where" ] && [ $(( $(shm_used_kb) + LANES_SHM_NEW_KB )) -gt "$LANES_SHM_BUDGET_KB" ] && why="/dev/shm used $(( $(shm_used_kb) / 1024 )) MB + new tree $(( LANES_SHM_NEW_KB / 1024 )) MB > budget $(( LANES_SHM_BUDGET_KB / 1024 )) MB"
++    [ -z "$why" ] && [ "$class" != light ] && [ $(( $(shm_used_kb) + LANES_SHM_NEW_KB )) -gt "$LANES_SHM_BUDGET_KB" ] && why="/dev/shm used $(( $(shm_used_kb) / 1024 )) MB + new tree $(( LANES_SHM_NEW_KB / 1024 )) MB > budget $(( LANES_SHM_BUDGET_KB / 1024 )) MB"

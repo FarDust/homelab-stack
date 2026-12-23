@@ -56,9 +56,13 @@ def _catalogue_body(location: str) -> dict:
     text = CATALOGUE.read_text()
     marker = f"location = {location} {{"
     assert marker in text, f"{CATALOGUE.name} has no exact location {location}; keep it in step with the engine"
-    block = text[text.index(marker) :]
-    body = block[block.index("return 200 '") + len("return 200 '") : block.index("';")]
-    return json.loads(body)
+    rest = text[text.index(marker) + len(marker) :]
+    # The block ends at a closing brace on its own line; the JSON body holds braces of its own.
+    end = re.search(r"^\s*}\s*$", rest, re.MULTILINE)
+    assert end, f"{CATALOGUE.name}: location {location} has no closing brace"
+    body = re.search(r"return 200 '(.*)';", rest[: end.start()])
+    assert body, f"{CATALOGUE.name}: location {location} does not return 200 with a body"
+    return json.loads(body.group(1))
 
 
 def _wake_middleware() -> dict:

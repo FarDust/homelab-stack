@@ -1,0 +1,22 @@
+[Unit]
+Description=Node retention guard: publish free-space metric, prune when / is under its floor (user %i)
+Documentation=file:///home/%i/node-retention/docs/adr/node_disk_retention_adr.md
+
+# System unit with read capabilities: since 0.8.0 the process scan fails closed unless it can read other users'
+# /proc/PID/{cwd,exe,fd,maps}, which a user unit cannot be granted. See docs/adr/node_disk_retention_adr.md,
+# "Guard and apply as system units".
+[Service]
+Type=oneshot
+User=%i
+EnvironmentFile=/home/%i/.config/node-retention.env
+# Keep imports independent of the uv cache.
+Environment=UV_LINK_MODE=copy
+WorkingDirectory=/
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ExecStartPre=/home/%i/node-retention/.venv/bin/python -c "import rich.console, psutil"
+ExecStart=/home/%i/node-retention/.venv/bin/node-retention guard
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle

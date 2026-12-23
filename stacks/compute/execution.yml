@@ -55,7 +55,7 @@ services:
           memory: 512M
 
   playwright:
-    image: ghcr.io/firecrawl/playwright-service:latest
+    image: ghcr.io/firecrawl/playwright-service:latest@sha256:3b0d6b90a1e12fe9393db04390ba77c2abc3073cc437c85f3e313814ec5de9fa
     environment:
       - PORT=3000
       - PROXY_SERVER=${PROXY_SERVER}
@@ -79,14 +79,19 @@ services:
       - "traefik.swarm.network=traefik-public"
     deploy:
       mode: replicated
-      replicas: 3
+      # One browser pool for firecrawl-worker, kept off the light manager node (live shape since 2026-10-13).
+      replicas: 1
       placement:
-        preferences:
-          - spread: node.hostname
+        max_replicas_per_node: 1
+        constraints:
+          - node.labels.load.tier != light
+      # condition any + window: a node loss or graceful exit 0 must refill the slot instead of
+      # leaving 0/1; as decided in docs/adr/zero_replica_service_recovery_adr.md
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 5s
-        max_attempts: 3
+        max_attempts: 10
+        window: 300s
       resources:
         limits:
           memory: 768m

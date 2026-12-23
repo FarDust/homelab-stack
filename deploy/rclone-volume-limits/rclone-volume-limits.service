@@ -1,0 +1,23 @@
+[Unit]
+Description=Compare the rclone volume options Docker records with the ones the plugin applies
+Documentation=https://github.com/FarDust/homelab-stack/blob/main/docs/adr/rclone_cache_disk_budget_adr.md
+After=docker.service
+
+[Service]
+Type=oneshot
+# Root: the plugin state file and the Docker socket are root-only.
+User=root
+CacheDirectory=rclone-volume-limits
+Environment=UV_CACHE_DIR=/var/cache/rclone-volume-limits
+Environment=UV_PYTHON_INSTALL_DIR=/var/cache/rclone-volume-limits/python
+ExecStart=/usr/local/bin/uv run --script /opt/rclone-volume-limits/rclone_volume_limits.py publish
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=300
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/node_exporter/textfile_collector
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
