@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add the LiteLLM LM Studio wiring: the `litellm` service gets `LMSTUDIO_DELTA_FLYER_API_BASE` (required, no default) and the token as the Swarm secret `litellm_lmstudio_delta_flyer_api_key`, fetched at deploy time from trust-agent federated custody (entity `cluster-litellm`). The entrypoint exits 78 when the token is empty or missing or the base is not `https://.../v1`, so the model can never fall back to the default OpenAI endpoint. See `docs/adr/litellm_lmstudio_delta_flyer_adr.md`. Rollback: redeploy the previous `llms-governance` litellm spec.
+
 - Fix: `apps-dist_web` (internal app-distribution origin) uses `restart_policy.condition: any` (delay 5s, 10 attempts per 300 s) so a clean exit no longer leaves it at 0/1 with a 502 on the public route; its task had exited 0 about four hours before 2026-12-23. Image, placement, volume and health check are unchanged. See `docs/adr/zero_replica_service_recovery_adr.md`, addendum 2026-12-23. Rollback: revert and redeploy `apps-dist`.
 
 - Activate the Image Review blob cutover: `stacks/apps/image-review.yml` defaults `IMAGE_REVIEW_BLOB_STORE` to `s3` (RustFS bucket `image-review`) and sets `IMAGE_REVIEW_S3_READ_THROUGH_POSTGRES=true` so objects that still live in PostgreSQL stay readable; no PostgreSQL blob is deleted. Gates: service 0.8.0 deployed, 749/749 objects sha256-verified, RustFS volume in the verified restic backup. Rollback: `IMAGE_REVIEW_BLOB_STORE_MODE=postgres` and redeploy. See `docs/adr/s3_object_store_adr.md` in minecraft-render-review.
