@@ -129,7 +129,17 @@ class CheckMemory:
             return self._t.nonpaged_reminder
         return self._t.alert_interval
 
-    def _attribute(self, breached: dict[Condition, bool], due: list, eligible: bool) -> Attribution | None:
+    def _codex(self) -> tuple[ProcessTreeUsage | None, bool | None, GuardError | None]:
+        """Reading, verdict and error of the fan-out probe. Its failure never stops the memory conditions."""
+        if self._codex_tree is None:
+            return None, None, None
+        try:
+            usage = self._codex_tree.usage()
+        except GuardError as exc:
+            return None, None, exc
+        return usage, self._t.codex_breached(usage), None
+
+    def _attribute(self, breached: dict[Condition, bool | None], due: list, eligible: bool) -> Attribution | None:
         """Attribute only low free virtual memory (host commit), and only when an alert or a drop is possible."""
         if self._attributor is None or not breached[Condition.VIRTUAL]:
             return None
@@ -141,11 +151,13 @@ class CheckMemory:
         sample = self._probe.sample()
         now = self._clock.now()
         state: GuardState = self._store.load()
-        codex = self._codex_tree.usage() if self._codex_tree is not None else None
-        breached = self._t.breached(sample, codex)
+        codex, codex_hit, codex_error = self._codex()
+        breached = self._t.breached(sample, codex_hit)
         due: list = []
         recovered: list = []
         for cond, hit in breached.items():
+            if hit is None:
+                continue  # no verdict: neither a breach nor a recovery, the counters stay
             st = state.conditions[cond]
             st.consecutive = st.consecutive + 1 if hit else 0
             if hit and st.consecutive >= self._t.samples:
@@ -167,14 +179,18 @@ class CheckMemory:
             notes.append(f"WSL cache drop failed: {reclaim_error}")
         elif cause is not None and cause.gpu_resident and eligible:
             notes.append("WSL cache drop skipped: a resident GPU model is not guest cache, a drop cannot free it")
+        errors = [e for e in (codex_error, reclaim_error) if e is not None]
         try:
             self._notify(sample, state, now, due, recovered, notes)
         except GuardError as exc:
-            if reclaim_error is not None:
-                raise GuardError(f"{reclaim_error}; additionally the alert path failed: {exc}") from exc
+            if errors:
+                earlier = "; ".join(str(e) for e in errors)
+                raise GuardError(f"{earlier}; additionally the alert path failed: {exc}") from exc
             raise
-        if reclaim_error is not None:
-            raise reclaim_error
+        if len(errors) > 1:
+            raise GuardError("; ".join(str(e) for e in errors)) from errors[0]
+        if errors:
+            raise errors[0]
         return CheckResult(sample, tuple(due), tuple(recovered), record)
 
     def _notify(

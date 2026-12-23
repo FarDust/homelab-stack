@@ -67,18 +67,21 @@ class Thresholds:
     def nonpaged_limit(self, sample: MemorySample) -> int:
         return int(self.max_nonpaged_fraction * sample.physical_total)
 
-    def codex_breached(self, usage: ProcessTreeUsage | None) -> bool:
-        """No reading (probe off, or no codex.exe running) is not a breach."""
+    def codex_breached(self, usage: ProcessTreeUsage | None) -> bool | None:
+        """No codex.exe running (`usage` None) is not a breach. None: unreadable processes leave the verdict open."""
         if usage is None:
             return False
-        return usage.descendants > self.max_codex_descendants or usage.node_private_bytes > self.max_codex_node_bytes
+        if usage.descendants > self.max_codex_descendants or usage.node_private_bytes > self.max_codex_node_bytes:
+            return True
+        return None if usage.unreadable else False
 
-    def breached(self, sample: MemorySample, codex: ProcessTreeUsage | None = None) -> dict[Condition, bool]:
+    def breached(self, sample: MemorySample, codex: bool | None = None) -> dict[Condition, bool | None]:
+        """Per condition: over its limit, within it, or None when this run has no verdict."""
         return {
             Condition.VIRTUAL: sample.free_virtual < self.min_free_virtual,
             Condition.RAM: sample.free_ram < self.min_free_ram,
             Condition.NONPAGED: sample.nonpaged_pool > self.nonpaged_limit(sample),
-            Condition.CODEX_FANOUT: self.codex_breached(codex),
+            Condition.CODEX_FANOUT: codex,
         }
 
 

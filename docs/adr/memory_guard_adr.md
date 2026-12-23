@@ -425,12 +425,17 @@ hint of the owner beyond a top-10 list that splits the load over hundreds of sma
 ### Decision
 
 Add a fourth condition, `codex_fanout`, evaluated on every run from one process-table pass
-(`adapters/process_tree.py`, library: psutil, already a dependency): the descendants of every `codex.exe` (roots are
+(`adapters/process_tree.py`, library: psutil `children(recursive=True)`): the descendants of every `codex.exe` (roots are
 not counted) and the sum of private bytes of the `node` descendants. Either `> 150` descendants or `> 8 GiB` of node
 private bytes breaches; the usual two-sample rule and 30-minute repeat apply. The alert states both numbers with their
 limits, the count of unreadable processes, and the remedy (archive idle threads, whose MCP sets are then released).
 Absence of `codex.exe` is no breach. Limits are settings; the feature has a kill switch
 (`MEMORY_GUARD_CODEX_FANOUT_ENABLED=false`). The guard still touches no process.
+
+A run without a verdict changes nothing: with the switch off, with a failed probe, or with unreadable `node` processes
+while the readable part is within both limits, the counters stay and no recovery is announced. A process that exits
+during the read is left out. A failed probe never stops the memory conditions: their alerts go out first, then the run
+fails with the probe error.
 
 ### Alternatives
 
@@ -440,7 +445,8 @@ Absence of `codex.exe` is no breach. Limits are settings; the feature has a kill
 
 ### Consequences
 
-- One extra process-table walk per run (already done for the top-N list).
+- One extra process-table walk per run. `children()` reads the parent map once per `codex.exe`; asking every process
+  for `ppid()` reads the map each time and took 8.6 s for 751 processes on Windows (measured 2026-12-23).
 - Sharing the heavy servers (google-maps, mcpfabric, terraform) through loopback endpoints removes most of the
   fan-out at the source; the guard remains the early warning for what stays per thread (chrome-devtools, lsp proxy).
 
@@ -448,4 +454,5 @@ Absence of `codex.exe` is no breach. Limits are settings; the feature has a kill
 
 - `tests/test_codex_fanout.py`: boundary values of both limits, roots excluded, nested descendants, unreadable node
   processes counted, absence of Codex, the alert text, the two-sample rule, recovery, an old state file without the new
-  row, and the settings kill switch.
+  row, the settings kill switch, processes that exit during the read, runs without a verdict, and a failed probe that
+  still lets the memory alert out.

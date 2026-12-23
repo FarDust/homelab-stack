@@ -6,8 +6,9 @@
   exceed 8 GB, in two consecutive samples. The alert states the counts and limits and says to archive idle Codex
   threads, because each loaded thread holds its own stdio MCP set (measured 2026-12-16: 642 descendants, 22 GB).
   Settings `MEMORY_GUARD_CODEX_FANOUT_ENABLED` (default true, kill switch), `MEMORY_GUARD_CODEX_PROCESS_NAME`,
-  `MEMORY_GUARD_CODEX_MAX_DESCENDANTS`, `MEMORY_GUARD_CODEX_MAX_NODE_GB`. No Codex running is not a breach. State files
-  without the new row load unchanged. See `docs/adr/memory_guard_adr.md` (addendum 2026-12-16, 0.7.0).
+  `MEMORY_GUARD_CODEX_MAX_DESCENDANTS`, `MEMORY_GUARD_CODEX_MAX_NODE_GB`. No Codex running is not a breach. A run
+  without a verdict (switch off, failed probe, unreadable processes) never announces a recovery, and a failed probe
+  never holds back a memory alert. State files without the new row load unchanged. See `docs/adr/memory_guard_adr.md` (addendum 2026-12-16, 0.7.0).
 
 ## 0.6.0
 
