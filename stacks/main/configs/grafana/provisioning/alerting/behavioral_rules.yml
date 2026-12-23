@@ -771,8 +771,8 @@ groups:
         execErrState: Alerting
         for: 5m
         annotations:
-          summary: "Alerts may not be delivered: {{ if $labels.service_name }}{{ $labels.service_name }}{{ else }}replica data missing{{ end }}"
-          description: "Alertmanager or the blackbox exporter has no running task, or Prometheus is dropping notifications. Alerts that only exist in Prometheus do not reach anybody until this is fixed."
+          summary: "{{ if not $labels.service_name }}Alert delivery state is unknown: Prometheus gave no answer{{ else if eq $labels.service_name \"prometheus-to-alertmanager\" }}Alerts are being lost: Prometheus is dropping notifications{{ else if lt $values.A.Value 0.0 }}State of {{ $labels.service_name }} is unknown{{ else }}Alerts may be lost: {{ $labels.service_name }} has no running task{{ end }}"
+          description: "Alertmanager or the blackbox exporter is down or its state is unknown, or Prometheus is dropping notifications. Alerts that only exist in Prometheus may not reach anybody until this is fixed."
           runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/identity_login_alert_adr.md
         labels:
           tier: core

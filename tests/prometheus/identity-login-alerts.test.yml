@@ -163,3 +163,46 @@ tests:
             value: 1
           - labels: 'alert_delivery:tasks:state{service_name="main-monitoring_blackbox-exporter"}'
             value: 1
+  - name: normal operation is healthy in every state
+    interval: 1m
+    input_series:
+      - series: 'swarm_replica_snapshot_timestamp_seconds{job="node-exporter",instance="m1"}'
+        values: '0+60x20'
+      - series: 'probe_success{job="blackbox",monitor_group="identity_login",probe="identity_discovery",instance="https://idp.example.com/identity_discovery"}'
+        values: '1x20'
+      - series: 'probe_success{job="blackbox",monitor_group="identity_login",probe="identity_token_endpoint",instance="https://idp.example.com/identity_token_endpoint"}'
+        values: '1x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-identity_keycloak",service_name="main-identity_keycloak"}'
+        values: '1x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-identity_keycloak-db",service_name="main-identity_keycloak-db"}'
+        values: '1x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-identity-gateway_oauth2-proxy",service_name="main-identity-gateway_oauth2-proxy"}'
+        values: '1x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-logging_alertmanager",service_name="main-logging_alertmanager"}'
+        values: '1x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-monitoring_blackbox-exporter",service_name="main-monitoring_blackbox-exporter"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: identity_login:probe:state
+        eval_time: 10m
+        exp_samples:
+          - labels: 'identity_login:probe:state{probe="identity_discovery"}'
+            value: 1
+          - labels: 'identity_login:probe:state{probe="identity_token_endpoint"}'
+            value: 1
+      - expr: identity_login:tasks:state
+        eval_time: 10m
+        exp_samples:
+          - labels: 'identity_login:tasks:state{service_name="main-identity_keycloak"}'
+            value: 1
+          - labels: 'identity_login:tasks:state{service_name="main-identity_keycloak-db"}'
+            value: 1
+          - labels: 'identity_login:tasks:state{service_name="main-identity-gateway_oauth2-proxy"}'
+            value: 1
+      - expr: alert_delivery:tasks:state
+        eval_time: 10m
+        exp_samples:
+          - labels: 'alert_delivery:tasks:state{service_name="main-logging_alertmanager"}'
+            value: 1
+          - labels: 'alert_delivery:tasks:state{service_name="main-monitoring_blackbox-exporter"}'
+            value: 1

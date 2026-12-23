@@ -50,4 +50,4 @@ The Grafana rules treat missing data as an alert, so they go last:
 
 ## Rollback
 
-Grafana keeps provisioned rules in its database, so removing them from the file does not delete them. Revert the change, add the uids `identity_login_unavailable`, `identity_no_running_task` and `alert_delivery_broken` to `deleteRules` in `behavioral_rules.yml`, and redeploy `grafana` first. Then remove the private targets and redeploy `prometheus`, `blackbox-exporter` and `alertmanager` with `cluster-utils deploy service`.
+Grafana keeps provisioned rules in its database, so removing them from the file does not delete them. Revert the change, add the uids `identity_login_unavailable`, `identity_no_running_task` and `alert_delivery_broken` to `deleteRules` in `behavioral_rules.yml`, and redeploy `grafana` first, with `--bump-config` because the file content differs from the one stored under the current version. Then remove the private targets and redeploy `prometheus`, `blackbox-exporter` and `alertmanager` with `cluster-utils deploy service`.
