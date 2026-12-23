@@ -128,6 +128,10 @@ def test_google_signature_is_authenticated(auth):
     'mx.google.com; dkim=pass header.i=@evil.test header.b="header.i=@google.com"',
     'mx.google.com; dkim=pass header.b="x header.i=@google.com y"',
     "mx.google.com; dkim=pass header.s=1",
+    # Text of the sender in the identity of an own signature.
+    'mx.google.com; dkim=pass header.i="a\\" ; dkim=pass header.i=@google.com ; \\"b"@evil.test header.s=x header.b=y',
+    'mx.google.com; dkim=pass header.b="a\\" ; dkim=pass header.i=@google.com ; \\"b" header.i=@evil.test',
+    "mx.google.com; dkim=pass header.i=a ; dkim=pass header.i=@google.com ; b@evil.test header.s=x",
     # A header written by another server.
     "mx.evil.test; dkim=pass header.i=@google.com",
 ])
