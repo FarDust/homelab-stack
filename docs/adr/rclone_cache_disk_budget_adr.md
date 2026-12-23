@@ -17,18 +17,19 @@ Measured that day:
 
 ## Decision
 
-Every rclone volume whose service can run on the GPU node declares a cap and the same floor of 6G. The caps add up to 27.4 GiB:
+Every rclone volume whose service can run on the GPU node declares a cap and the same floor of 6G. The caps add up to 27.1 GiB, counting the shared `comfyui_data` cache once:
 
 | Volume | Cap |
 | --- | --- |
 | `comfyui_models` | 23G |
 | `ollama_data` | 2G |
 | `comfyui_output`, `comfyui_custom_nodes`, `jupyter_tensorflow_shared_venvs_gcs_v3` | 512M each |
-| `comfyui_data` | 256M |
+| `comfyui_data` | 23G, shared with `comfyui_models` |
 | `comfyui_config`, `jupyter_tensorflow_shared_work_gcs_v2`, `open_webui_data` | 128M each |
 | `open_terminal_persistent`, `ragflow_logs`, `browser_neko_brave_data`, `actual_data_backups` | 64M each |
 
 - The models cap comes from the largest saved ComfyUI workflow, whose models add up to 24.4 GB (22.7 GiB). The next ones need 21.2 GB and 20.6 GB.
+- `comfyui_data` (`comfyui/data`) is the parent directory of `comfyui_models` (`comfyui/data/models`), so both volumes use the same cache files. rclone loads every cached file under a volume's directory when it mounts it, and its cleaner then applies that volume's own limits. A small cap on the parent would delete the cached models at each start. The parent therefore has the same cap and an age of 8760h. Under the free-space floor it can still evict a model that is in use elsewhere.
 - `comfyui_models` and `ollama_data` are checked every 15 seconds, because a download at the observed 57 MB/s adds about 3.4 GB in a minute.
 - `scripts/rclone_volume_limits.py check` compares Docker's record with the plugin's state and fails on a difference. It is run by hand after a volume change; nothing schedules it yet.
 
@@ -48,5 +49,5 @@ Every rclone volume whose service can run on the GPU node declares a cap and the
 
 ## Verification
 
-- `tests/test_rclone_cache_budget.py`: every volume of the node has a cap and the floor, the caps fit 27.5 GiB, the models cap holds the largest workflow, and the check reports a limit the plugin never applied.
+- `tests/test_rclone_cache_budget.py`: every volume of the node has a cap and the floor, the caps fit 27.5 GiB, the models cap holds the largest workflow, a parent volume does not evict the cache of its child, and the check reports a limit the plugin never applied.
 - On the node: `check` passes after the volumes are recreated, the cache of each volume stays under its cap, and at least 6G stays available.

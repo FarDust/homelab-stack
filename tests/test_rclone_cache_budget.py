@@ -55,9 +55,26 @@ def test_every_volume_of_the_gpu_node_has_a_cap_and_the_shared_floor() -> None:
         assert options.get("vfs_cache_min_free_space") == "6G", f"{name} lacks the free-space floor"
 
 
+def _parents(volumes: dict[str, dict[str, str]]) -> dict[str, str]:
+    """Volumes whose remote contains another volume's remote, with that volume: both use the same cache files."""
+    remotes = {name: options["remote"] for name, options in volumes.items()}
+    return {a: b for a in remotes for b in remotes if a != b and remotes[b].startswith(remotes[a] + "/")}
+
+
 def test_the_caps_together_fit_the_disk() -> None:
-    caps = {name: _size(options["vfs_cache_max_size"]) for name, options in _node_volumes().items()}
+    volumes = _node_volumes()
+    shared = _parents(volumes)
+    caps = {name: _size(options["vfs_cache_max_size"]) for name, options in volumes.items() if name not in shared}
     assert sum(caps.values()) <= TOTAL, caps
+
+
+def test_a_parent_volume_does_not_evict_the_cache_of_its_child() -> None:
+    volumes = _node_volumes()
+    shared = _parents(volumes)
+    assert shared == {"generation/comfyui_data": "generation/comfyui_models"}
+    for parent, child in shared.items():
+        assert _size(volumes[parent]["vfs_cache_max_size"]) >= _size(volumes[child]["vfs_cache_max_size"])
+        assert volumes[parent]["vfs_cache_max_age"] == "8760h"
 
 
 def test_the_models_cap_holds_the_largest_workflow() -> None:
