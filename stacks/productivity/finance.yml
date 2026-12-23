@@ -418,6 +418,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/backups/actual"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 64M
+      vfs_cache_min_free_space: 6G
   actual_data_restore_probe:
     driver: local
   firefly_iii_upload:

@@ -1,6 +1,6 @@
 # ComfyUI rclone cache retention
 
-- Status: accepted 2026-10-12 (owner decision); applies when the volumes are recreated
+- Status: accepted 2026-10-12 (owner decision). The 7-day age stays; the caps and the floor are superseded by [the rclone cache disk budget](rclone_cache_disk_budget_adr.md) (2026-12-23)
 - Owner decision: keep the ComfyUI cache 7 days (14 at most), and never let it fill the disk
 
 ## Context

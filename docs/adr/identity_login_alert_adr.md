@@ -35,7 +35,13 @@ Grafana sends its own alerts through its built-in Alertmanager, so its broadcast
 
 ## Verification
 
-- `promtool test rules tests/prometheus/identity-login-alerts.test.yml`, `blackbox_exporter --config.check` and `tests/test_identity_login_alert.py`.
+- `tests/test_identity_login_alert.py`, `blackbox_exporter --config.check` (run by hand), and the rule tests as CI runs them, from the repository root:
+
+  ```bash
+  docker run --rm -v "$PWD/stacks/main/configs/prometheus:/rules:ro" -v "$PWD/tests/prometheus:/tests:ro" \
+    --entrypoint promtool prom/prometheus:v3.10.0 test rules /tests/identity-login-alerts.test.yml
+  ```
+
 - Live: both probes return `probe_success` 1, a probe of a wrong realm returns 0, and a temporary rule titled as a test reaches the broadcast contact point.
 
 ## Rollout order
@@ -50,4 +56,6 @@ The Grafana rules treat missing data as an alert, so they go last:
 
 ## Rollback
 
-Grafana keeps provisioned rules in its database, so removing them from the file does not delete them. Revert the change, add the uids `identity_login_unavailable`, `identity_no_running_task` and `alert_delivery_broken` to `deleteRules` in `behavioral_rules.yml`, and redeploy `grafana` first, with `--bump-config` because the file content differs from the one stored under the current version. Then remove the private targets and redeploy `prometheus`, `blackbox-exporter` and `alertmanager` with `cluster-utils deploy service`.
+Keep the `GCP_EGRESS_CREDENTIALS_FILE` default and its empty document when reverting: without them, `main-monitoring` is refused again until the real credential file exists.
+
+Grafana keeps provisioned rules in its database, so removing them from the file does not delete them. Revert the rest of the change, add the uids `identity_login_unavailable`, `identity_no_running_task` and `alert_delivery_broken` to `deleteRules` in `behavioral_rules.yml`, and redeploy `grafana` first, with `--bump-config` because the file content differs from the one stored under the current version. Then remove the private targets and redeploy `prometheus`, `blackbox-exporter` and `alertmanager` with `cluster-utils deploy service`.
