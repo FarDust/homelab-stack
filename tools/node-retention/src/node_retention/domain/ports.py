@@ -40,6 +40,15 @@ class FileSystem(Protocol):
         """Device id (`st_dev` of `lstat`) of the filesystem that holds `path`; raises when it does not exist."""
         ...
 
+    def find_dirs(self, path: str, names: list[str], max_depth: int) -> list[str]:
+        """Outermost directories below `path` (never `path` itself) whose name matches a glob of `names`, at most
+        `max_depth` levels down, sorted.
+
+        A match is not entered, `.git` directories and links are not entered or reported, and a folder that cannot be
+        listed is passed over (nothing in it is proposed). A missing `path` has none.
+        """
+        ...
+
     def read_record(self, path: str) -> str | None:
         """Text of a small record file (at most 4 KiB) read without updating its atime, or None when absent.
 

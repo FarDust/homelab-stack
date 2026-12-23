@@ -5,7 +5,7 @@ Decision and design: `docs/adr/n8n_gmail_alert_intake_adr.md`. The workflow is c
 ## One-time Google setup (Gabriel, in a browser)
 
 1. Google Cloud console, project `personal-stack`: APIs and Services, Library, enable **Gmail API** (free).
-2. Google Auth Platform: audience **External**; add `gabriel.faundez@gmail.com` as test user; then **Publish app** so the status is In production (otherwise refresh tokens expire after 7 days). The scope screen lists only `https://www.googleapis.com/auth/gmail.readonly`.
+2. Google Auth Platform: audience **External**; add the operator Google account (`$OPERATOR_GOOGLE_EMAIL`) as test user; then **Publish app** so the status is In production (otherwise refresh tokens expire after 7 days). The scope screen lists only `https://www.googleapis.com/auth/gmail.readonly`.
 3. Clients, Create client, type **Web application**, authorized redirect URI exactly `https://n8n.local.tralmor.com/rest/oauth2-credential/callback`. Keep the client id and secret for the next step.
 4. In Gmail create the label `agent-relevant` (optional filter for other mail).
 

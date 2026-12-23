@@ -23,6 +23,10 @@ class LedgerRowInvalidError(LedgerUnreadableError):
         self.field = field
 
 
+class LedgerWriteError(RetentionError):
+    """The ledger did not acknowledge a complete append. A later writer separates any partial record."""
+
+
 class IncompleteTreeError(RetentionError):
     """A candidate tree could not be completely observed; its age and size are unknown."""
 

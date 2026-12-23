@@ -72,6 +72,20 @@ class Settings(BaseSettings):
     shm_stray_root: Path | None = Path("/dev/shm")
     shm_stray_hours: float = Field(default=48.0, ge=25.0)
     shm_stray_keep_names: list[str] = ["agent-jobs", "lt-*", "sem.*"]
+    # Regenerable subtrees inside a tmpfs tree that source custody keeps (a bare repository, unpushed refs): swap-backed
+    # pages of venvs and test scratch are the bulk of what such trees hold, and `uv sync` or the next run rebuilds them.
+    # Directory names or globs; an empty list disables the rule (docs/adr/node_disk_retention_adr.md, "Regenerable
+    # subtrees and finished-lane directories"). Add runner-specific scratch names through the environment.
+    shm_regenerable_names: list[str] = [
+        ".venv",
+        "node_modules",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "pytest-of-*",
+    ]
+    shm_regenerable_depth: int = Field(default=6, ge=1, le=10)
+    shm_regenerable_min_mib: int = Field(default=16, ge=1)
     # A guard run that found nothing to free on the floor's filesystem is not repeated for this long, unless free
     # space drops further ("Guard back-off").
     guard_futile_backoff_hours: float = Field(default=6.0, ge=0)
@@ -140,6 +154,15 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_disables_strays(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("shm_regenerable_names")
+    @classmethod
+    def _regenerable_names_are_specific(cls, names: list[str]) -> list[str]:
+        """A name is one directory name or glob: never a path, `.git`, or a pattern that matches everything."""
+        for name in names:
+            if not name.strip("*?") or "/" in name or name == ".git":
+                raise ValueError(f"shm_regenerable_names holds {name!r}: use specific directory names or globs")
+        return names
 
     @model_validator(mode="after")
     def _pytest_scratch_is_bounded(self) -> Settings:
