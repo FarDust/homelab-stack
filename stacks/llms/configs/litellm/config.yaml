@@ -1334,8 +1334,9 @@ model_list:
       disable_background_health_check: true
 
   # LM Studio on the delta-flyer Mac, reached over the tailnet with a bearer token.
-  # Dark until both env vars are wired (token delivered through trust-agent federated
-  # custody); see docs/adr/litellm_lmstudio_delta_flyer_adr.md.
+  # Endpoint from the stack environment, token from a Swarm secret fetched through trust-agent
+  # federated custody; the entrypoint refuses to start when either is missing.
+  # See docs/adr/litellm_lmstudio_delta_flyer_adr.md.
   - model_name: qwen4-35b-a3b-lmstudio
     litellm_params:
       model: openai/qwen4-35b-a3b@iq2_xxs
