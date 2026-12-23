@@ -98,7 +98,7 @@ volumes:
       vfs_cache_max_age: 168h
       vfs_cache_max_size: 512M
       vfs_cache_min_free_space: 6G
-  # Parent directory of comfyui_models, so both share cache files: same cap, and an age that never evicts models
+  # Parent directory of comfyui_models: both share cache files, so this volume's cleaner is off and only comfyui_models evicts
   comfyui_data:
     driver: rclone
     driver_opts:
@@ -106,9 +106,7 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/comfyui/data"
       allow_other: "true"
       vfs_cache_mode: full
-      vfs_cache_max_age: 8760h
-      vfs_cache_max_size: 23G
-      vfs_cache_min_free_space: 6G
+      vfs_cache_poll_interval: 0s
   comfyui_models:
     driver: rclone
     driver_opts:

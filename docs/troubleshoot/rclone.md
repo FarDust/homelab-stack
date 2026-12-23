@@ -24,10 +24,10 @@ This is usually caused by a corrupted or inconsistent state file, often due to u
 sudo uv run --script scripts/rclone_volume_limits.py check
 ```
 
-To apply new options, recreate the volume. The data stays in the bucket and the local cache files are reused.
+To apply new options, recreate the volume. The data stays in the bucket. Local cache files are reused when more than the free-space floor is available; below it, the new mount evicts them, so free space first.
 
 1. Stop every service that uses the volume (`docker service scale <service>=0`) and wait until its containers are gone. Remove task containers in state `created`; they never ran.
-2. `sudo uv run --script scripts/rclone_volume_limits.py release <volume>`. It refuses while a container uses the volume or a cached file waits for upload.
+2. `sudo uv run --script scripts/rclone_volume_limits.py release <volume>`. It refuses while a container uses the volume or a cached file waits for upload. If it fails while unmounting, stop and check `findmnt` before you go on: the plugin forgets a mount reference before it unmounts.
 3. `docker volume rm <volume>`, without `--force`: a forced removal can drop Docker's record while the plugin keeps the old volume.
 4. Deploy the service with `cluster-utils deploy service`, which creates the volume again, and run `check`.
 

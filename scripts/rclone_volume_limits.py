@@ -67,16 +67,39 @@ def differences(docker: list[DockerVolume], plugin: list[PluginVolume]) -> list[
 
 
 def pending_uploads(meta_root: Path) -> list[Path]:
-    """Cached files under `meta_root` that rclone has not uploaded yet."""
+    """Cached files under `meta_root` that rclone has not uploaded yet; fails when that cannot be read."""
     if not meta_root.is_dir():
-        return []
-    files = (path for path in sorted(meta_root.rglob("*")) if path.is_file())
-    return [path for path in files if json.loads(path.read_text())["Dirty"]]
+        raise RuntimeError(f"no cache metadata at {meta_root}, so pending uploads are unknown")
+    pending = []
+    for path in sorted(item for item in meta_root.rglob("*") if item.is_file()):
+        try:
+            dirty = json.loads(path.read_text(encoding="utf-8"))["Dirty"]
+        except (ValueError, KeyError) as error:
+            raise RuntimeError(f"unreadable cache metadata {path}, so its upload state is unknown") from error
+        if dirty:
+            pending.append(path)
+    return pending
 
 
 def read_plugin(cache_dir: Path) -> list[PluginVolume]:
     """The volumes in the plugin's state file."""
     return TypeAdapter(list[PluginVolume]).validate_json((cache_dir / "docker-plugin.state").read_bytes())
+
+
+def unmount(client: httpx.Client, name: str, mount: str) -> None:
+    """Ask the plugin to drop one mount reference."""
+    answer = client.post("/VolumeDriver.Unmount", json={"Name": name, "ID": mount})
+    error = answer.json().get("Err")
+    if error or answer.is_error:
+        raise RuntimeError(f"the plugin refused to release {name} (HTTP {answer.status_code}): {error}")
+
+
+def plugin_client() -> httpx.Client:
+    """A client for the node's one rclone plugin socket."""
+    sockets = list(SOCKETS.glob("*/rclone.sock"))
+    if len(sockets) != 1:
+        raise RuntimeError(f"expected one rclone plugin socket, found {len(sockets)}")
+    return httpx.Client(transport=httpx.HTTPTransport(uds=str(sockets[0])), base_url="http://plugin", timeout=60)
 
 
 def docker(*args: str) -> str:
@@ -113,16 +136,9 @@ def release(name: Annotated[str, typer.Argument(help="Docker volume name")], cac
     if pending:
         console.print(f"{len(pending)} files still wait for upload, first: {pending[0]}", markup=False)
         raise typer.Exit(1)
-    sockets = list(SOCKETS.glob("*/rclone.sock"))
-    if len(sockets) != 1:
-        console.print(f"expected one rclone plugin socket, found {len(sockets)}")
-        raise typer.Exit(1)
-    with httpx.Client(transport=httpx.HTTPTransport(uds=str(sockets[0])), base_url="http://plugin", timeout=60) as client:
+    with plugin_client() as client:
         for mount in volume.mounts or []:
-            answer = client.post("/VolumeDriver.Unmount", json={"Name": name, "ID": mount})
-            answer.raise_for_status()
-            if error := answer.json().get("Err"):
-                raise RuntimeError(f"the plugin refused to release {name}: {error}")
+            unmount(client, name, mount)
     left = next(item for item in read_plugin(cache_dir) if item.name == name).mounts or []
     if left:
         console.print(f"{len(left)} mount references are left on {name}", markup=False)
