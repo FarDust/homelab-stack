@@ -23,6 +23,7 @@ The repository is public, so the config carries no hostname or token: both come 
 ## Consequences
 
 - Until the wiring lands, a request to `qwen4-35b-a3b-lmstudio` cannot succeed; the model must not be deployed to the gateway before that.
+- Deploy this entry only together with the wiring. With the variables unset, LiteLLM may resolve the endpoint to its default OpenAI base and fail at request time, and the model is still listed by `/models`; a startup smoke test with both variables unset is part of the wiring change.
 - The Mac sleeping makes the route unavailable; callers need a fallback or a retry decision of their own.
 
 ## Verification
