@@ -25,7 +25,7 @@ Cloud Monitoring publishes `storage.googleapis.com/network/sent_bytes_count` per
 ### Activation (owner action)
 
 1. In the infrastructure repository, create a dedicated service account for the exporter with only `roles/monitoring.viewer` on the project that owns the bucket, and a credential for the Swarm secret through the trust agent (custody and rotation per its rules).
-2. Write the credential to `secrets/gcp_egress_exporter/credentials` on the manager and set `GCP_EGRESS_PROJECT_ID` and `GCP_EGRESS_BUCKET_NAME` in the live `.env`.
+2. Write the credential to `secrets/gcp_egress_exporter/credentials` on the manager, set `GCP_EGRESS_CREDENTIALS_FILE=../../secrets/gcp_egress_exporter/credentials` and set `GCP_EGRESS_PROJECT_ID` and `GCP_EGRESS_BUCKET_NAME` in the live `.env`.
 3. Set `replicas: 1`, bump `CONFIG_VERSION` and deploy the single service with `cluster-utils deploy service main-monitoring gcp-egress-exporter --bump-config`; reload Prometheus the same way as in the build-node CPU pressure ADR (new config version, service update, no daemon restart).
 4. Verify: the `gcp-egress-exporter` target is `up`, `stackdriver_gcs_bucket_storage_googleapis_com_network_sent_bytes_count` has one series for the bucket and its 24 h increase matches the console value within a few percent.
 

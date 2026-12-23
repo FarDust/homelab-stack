@@ -1,4 +1,24 @@
 modules:
+  # Login probes for monitor_group identity_login; as decided in docs/adr/identity_login_alert_adr.md
+  oidc_discovery:
+    prober: http
+    timeout: 10s
+    http:
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp:
+        - '"token_endpoint"'
+  # A request without grant_type: a working token endpoint answers 400 invalid_request, and no credential is involved.
+  oidc_token_endpoint:
+    prober: http
+    timeout: 10s
+    http:
+      method: POST
+      headers:
+        Content-Type: application/x-www-form-urlencoded
+      body: probe=identity_login
+      valid_status_codes: [400]
+      fail_if_body_not_matches_regexp:
+        - '"invalid_request"'
   http_2xx:
     prober: http
     timeout: 10s
