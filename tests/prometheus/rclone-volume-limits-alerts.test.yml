@@ -1,0 +1,43 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'rclone_volume_limits_mismatch{volume="models",job="node-exporter",instance="node-a:9100"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: RcloneVolumeLimitsNotApplied
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: RcloneVolumeLimitsNotApplied
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              volume: models
+              job: node-exporter
+              instance: node-a:9100
+            exp_annotations:
+              summary: Cache limits of models are not applied on node-a:9100
+              description: Docker records cache options for models that the rclone plugin does not apply, so its cache can fill the disk. Recreate the volume as described in docs/troubleshoot/rclone.md.
+  - interval: 1m
+    input_series:
+      - series: 'rclone_volume_limits_last_check_timestamp_seconds{job="node-exporter",instance="node-a:9100"}'
+        values: '0x240'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: RcloneVolumeLimitsCheckStale
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: RcloneVolumeLimitsCheckStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              instance: node-a:9100
+            exp_annotations:
+              summary: The rclone volume limits check on node-a:9100 has not completed
+              description: No check has completed on node-a:9100 for more than three hours. Read the journal of rclone-volume-limits.service.

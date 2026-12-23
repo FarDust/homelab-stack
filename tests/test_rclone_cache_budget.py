@@ -99,7 +99,15 @@ def test_a_limit_the_plugin_never_applied_is_reported() -> None:
     applied = tool.PluginVolume(name="models", options={"vfs-cache-mode": "full", "vfs_cache_max_size": "23G"})
     assert len(tool.differences([recorded], [stale])) == 1
     assert len(tool.differences([recorded], [])) == 1
-    assert tool.differences([recorded], [applied]) == []
+    assert tool.differences([recorded], [applied]) == {}
+
+
+def test_metrics_name_each_volume_and_the_check_time() -> None:
+    tool = _tool()
+    assert 'rclone_volume_limits_mismatch{volume="models"} 1\n' in tool.metrics({"models": "differs"}, 100.4)
+    clean = tool.metrics({}, 100.4)
+    assert "mismatch{" not in clean
+    assert "rclone_volume_limits_last_check_timestamp_seconds 100\n" in clean
 
 
 def test_only_files_waiting_for_upload_are_pending(tmp_path: Path) -> None:

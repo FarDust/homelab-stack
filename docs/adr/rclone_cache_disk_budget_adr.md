@@ -31,7 +31,8 @@ Every rclone volume whose service can run on the GPU node declares a cap and the
 - The models cap comes from the largest saved ComfyUI workflow, whose models add up to 24.4 GB (22.7 GiB). The next ones need 21.2 GB and 20.6 GB.
 - `comfyui_data` (`comfyui/data`) is the parent directory of `comfyui_models` (`comfyui/data/models`), so both volumes use the same cache files. rclone loads every cached file under a volume's directory when it mounts it, and its cleaner then applies that volume's own limits. A small cap on the parent would delete the cached models at each start. The parent therefore has the same cap and an age of 8760h. Under the free-space floor it can still evict a model that is in use elsewhere.
 - `comfyui_models` and `ollama_data` are checked every 15 seconds, because a download at the observed 57 MB/s adds about 3.4 GB in a minute.
-- `scripts/rclone_volume_limits.py check` compares Docker's record with the plugin's state and fails on a difference. It is run by hand after a volume change; nothing schedules it yet.
+- `scripts/rclone_volume_limits.py check` compares Docker's record with the plugin's state and fails on a difference. A systemd timer on the node runs `publish` every hour, node-exporter picks up the result, and the alerts `RcloneVolumeLimitsNotApplied` and `RcloneVolumeLimitsCheckStale` report a difference or a check that stopped.
+- This follows the operator's direction of 2026-12-23 for the cluster's AI models: the bucket is the central, shared store, and the node keeps only a bounded read-through copy.
 
 ## Alternatives
 
@@ -50,4 +51,5 @@ Every rclone volume whose service can run on the GPU node declares a cap and the
 ## Verification
 
 - `tests/test_rclone_cache_budget.py`: every volume of the node has a cap and the floor, the caps fit 27.5 GiB, the models cap holds the largest workflow, a parent volume does not evict the cache of its child, and the check reports a limit the plugin never applied.
+- `tests/prometheus/rclone-volume-limits-alerts.test.yml` covers both alerts.
 - On the node: `check` passes after the volumes are recreated, the cache of each volume stays under its cap, and at least 6G stays available.
