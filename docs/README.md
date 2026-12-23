@@ -63,6 +63,7 @@
 - [Open WebUI memory limit](adr/open_webui_memory_limit_adr.md): why Open WebUI is limited to 3 GiB with a 768 MiB reservation, the 7-day measurements, the swap statement and the rollback (config in `stacks/llms/governance.yml`).
 - [llama.cpp Qwen4 35B-A3B abliterated service](adr/llamacpp_qwen4_abliterated_adr.md): official llama.cpp CUDA server on the RTX 5090 node, scale-to-zero through Sablier, GGUF weights on the node's own disk, direct OpenAI-compatible route for OpenChamber (tests in `tests/test_llamacpp_qwen4.py`).
 - [LiteLLM route to LM Studio on delta-flyer](adr/litellm_lmstudio_delta_flyer_adr.md): `qwen4-35b-a3b-lmstudio` model entry endpoint from the environment, token as a Swarm secret fetched from trust-agent federated custody, entrypoint fails closed when either is missing (tests in `tests/test_litellm_lmstudio_delta_flyer.py`).
+- [ComfyUI idle model release](adr/comfyui_idle_release_adr.md): why ComfyUI unloads its models after 10 idle minutes, the commit measurements behind it and the whisper restart policy (tests in `tests/test_comfyui_idle_release.py`).
 - [Staggered start of GPU and AI services](adr/gpu_node_staggered_start_adr.md): uptime-slot startup gate and ordered restart delays so the ephemeral node's services come up one at a time after a VM start (tests in `tests/test_gpu_node_staggered_start.py`).
 - [Node disk retention policy](adr/node_disk_retention_adr.md): source custody for CI job dirs (owner notices), thresholds, protected set, the `tools/node-retention` planner and applier, timers, ledger row and textfile alert for a CI/build worker whose root filesystem fills with caches and job scratch; plus the measured state of dangling Docker volumes and a conservative rule for them.
 - [Open PR feed for node-retention](adr/open_prs_feed_adr.md): `tools/open-prs-feed` writes the open pull request list that node-retention reads, fail-closed (any repository failure, malformed row or empty answer keeps the last good file), atomic over SSH from a host with an authenticated `gh`, every 15 minutes (tests in `tools/open-prs-feed/tests`).
@@ -88,6 +89,7 @@
 ## Observability and identity
 
 - [Authenticated Marquez write route](adr/lineage_write_gate_adr.md): bearer-only oauth2-proxy gate for `POST /api/v1/lineage`, why its middleware lives on the `marquez` service, audience rule and rollback (tests in `tests/test_marquez_lineage_gate.py`).
+- [Keycloak runs two instances](adr/keycloak_two_instances_adr.md): clustering, placement, health checks, what still stops login (database node, Swarm manager) and the database options
 - [Login alert that does not depend on Alertmanager](adr/identity_login_alert_adr.md): login probes, the Grafana group that reaches the broadcast channel, alert-delivery watch and the remaining external dead-man gap
 - [Trust Agent operational flag mounts](adr/trust_operational_flag_mounts_adr.md): protected source-file variables, scoped Swarm mounts and rollback.
 - [Trust Agent dependency routing](adr/trust_agent_dependency_routing_adr.md): exact TLS aliases on the existing isolated Traefik overlay avoid local Tailscale hairpin failures without widening service networks.

@@ -17,7 +17,7 @@ Grafana sends its own alerts through its built-in Alertmanager, so its broadcast
    - `alert_delivery_broken`: Alertmanager or the blackbox exporter has no running task, or Prometheus drops notifications, for 5 minutes.
    Each rule reads one Prometheus recording rule (`identity_login:probe:state`, `identity_login:tasks:state`, `alert_delivery:tasks:state`) that lists every expected probe and service: 1 or more is healthy, 0 is down, -1 is blind. One missing series therefore raises the alert even while its neighbours report, a stale second replica snapshot is ignored, and `promtool` tests the logic in CI. The message says "blind" or "unknown" when the check has no answer, so a Prometheus outage is not reported as a Keycloak outage.
 3. Prometheus group `identity-login` repeats the login condition for the Alertmanager path and adds `GrafanaAlertingDown`, so each alert sender is watched by the other. The two directions are not equal: Alertmanager has a single receiver, the routine webhook, so a Grafana outage does not reach the broadcast contact point directly.
-4. Alertmanager stays off the ephemeral node and restarts without an attempt limit. With the leader also excluded, one node is eligible today; if that node is lost, Alertmanager stays down and `alert_delivery_broken` reports it through Grafana, which runs on another node. The blackbox exporter is pinned by version and digest.
+4. Alertmanager stays off the ephemeral node and restarts without an attempt limit. With the leader also excluded, one node is eligible today; if that node is lost, Alertmanager stays down and `alert_delivery_broken` reports it through Grafana. The blackbox exporter is pinned by version and digest.
 5. The paused bucket egress exporter mounts a committed empty document by default (`GCP_EGRESS_CREDENTIALS_FILE`). Its missing credential file blocked every deploy of `main-monitoring`, including the repair of the blackbox exporter.
 
 ## Alternatives
@@ -31,7 +31,7 @@ Grafana sends its own alerts through its built-in Alertmanager, so its broadcast
 - Detection takes about 1.5 to 3 minutes: a 15 s scrape, a 15 s rule evaluation, 1 minute of persistence, 30 s evaluation and 30 s of notification grouping.
 - The token probe reaches the realm and the endpoint. It does not prove that a password login succeeds, and Keycloak can serve cached realm data while its database is down; the zero-task rule covers the database service.
 - Grafana keeps its state in the shared PostgreSQL; an outage there can stop rule evaluation while Grafana still answers its scrape.
-- Grafana, Prometheus and the ingress run on the Swarm manager. If that node is down, no alert leaves the cluster. An external dead-man check is still missing.
+- Prometheus and the ingress run on the Swarm manager. Grafana may run on either stable node, so it can share a node with Alertmanager; if that node is lost, no alert leaves until Swarm starts Grafana on the other one. An external dead-man check is still missing.
 
 ## Verification
 
