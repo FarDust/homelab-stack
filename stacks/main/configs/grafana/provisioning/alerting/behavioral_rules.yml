@@ -737,7 +737,7 @@ groups:
                 max by (service_name) (swarm_replica_tasks_desired{job="node-exporter",service_name=~"main-identity_keycloak|main-identity-gateway_oauth2-proxy"} and on (job, instance) swarm_replica:snapshot_fresh)
                 or
                 label_replace(
-                  sum(traefik_service_server_up{service="keycloak@swarm"})
+                  sum(max by (url) (traefik_service_server_up{service="keycloak@swarm"}))
                   / scalar(max(swarm_replica_tasks_desired{job="node-exporter",service_name="main-identity_keycloak"})),
                   "service_name", "keycloak instances ready behind Traefik", "", "")
               instant: true

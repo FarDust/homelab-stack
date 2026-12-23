@@ -13,7 +13,7 @@ On 2026-12-23 the only Keycloak task was killed several times while the build no
 3. **Traefik decides who gets traffic, Docker only replaces what is dead.** Traefik asks `/health/ready` on the management port every 5 s and drops an instance that refuses at once, or one that does not answer within 15 s. That check asks the database, which both instances share, so a short timeout would drop both when the database is slow. Docker checks `/health/live` with 12 retries and a 300 s start period, so a slow node no longer kills a working instance. A cookie keeps a browser on one instance, which Keycloak recommends before 26.6, and a failed connection is retried once. The retry helps clients without the cookie; a browser whose instance just died can see errors until Traefik drops it.
 4. **Restart after any exit**, without an attempt limit, for Keycloak, its database and oauth2-proxy.
 5. **oauth2-proxy also runs twice.** Its session is in the browser cookie, so the copies share nothing. Other services reach it through the Swarm address, so it has a Docker health check that keeps a copy out until it answers.
-6. **Updates are `stop-first`, one at a time.** With one instance per node and two nodes there is no free slot for `start-first`. The first rollout goes from one to two: scale the old definition to two first, then deploy, so one instance always serves. Two instances only cluster safely with the same Keycloak version: a minor or major upgrade still needs both stopped.
+6. **Updates are `stop-first`, one at a time.** With one instance per node and two nodes there is no free slot for `start-first`. The first rollout has one short gap: the old instance had bound its cluster port to a Docker bridge address that other nodes cannot reach, so it cannot pair with a new one. Two instances only cluster safely with the same Keycloak version: a minor or major upgrade still needs both stopped.
 7. Grafana warns when either service has had fewer copies than desired, or Traefik fewer ready Keycloak instances, for 10 minutes (`identity_redundancy_lost`).
 
 ## What this does not cover
@@ -22,7 +22,7 @@ On 2026-12-23 the only Keycloak task was killed several times while the build no
 |---|---|
 | One Keycloak or oauth2-proxy instance | keeps working |
 | The ephemeral node | keeps working |
-| A node so busy that `keycloak-db` needs more than 15 s to answer | **stops** until it answers again: both instances use that database |
+| A node so busy that `keycloak-db` needs more than about 5 to 15 s to answer | **stops** until it answers again: both instances use that database |
 | `keycloak-db`, or the node it runs on (load tier heavy) | **stops**: there is one database with a local volume |
 | The Swarm manager | **stops**: Traefik, the only entry point, runs there |
 
