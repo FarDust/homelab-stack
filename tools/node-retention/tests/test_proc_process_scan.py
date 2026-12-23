@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import signal
+import subprocess
 import sys
+import time
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -202,16 +205,22 @@ class FakeProc:
         denied: frozenset[str] = frozenset(),
     ) -> None:
         self.identities, self.links, self.listings, self.denied = identities, links, listings, denied
+        self.reads: dict[str, int] = {}
+        self.missing_once: set[str] = set()
         monkeypatch.setattr(ProcProcesses, "_identity", staticmethod(self.identity))
         monkeypatch.setattr(ProcProcesses, "_mapped_files", staticmethod(lambda path: set()))
         monkeypatch.setattr(os, "readlink", self.readlink)
         monkeypatch.setattr(os, "listdir", self.listdir)
 
     def identity(self, base: str) -> ProcIdentity | None:
+        self.reads[base] = self.reads.get(base, 0) + 1
         queue = self.identities.get(base, [None])
         return queue.pop(0) if len(queue) > 1 else queue[0]
 
     def readlink(self, path: str) -> str:
+        if path in self.missing_once:
+            self.missing_once.discard(path)
+            raise FileNotFoundError(path)
         if path in self.links:
             return self.links[path]
         raise FileNotFoundError(path)
@@ -283,9 +292,8 @@ def test_unreadable_threads_of_a_zombie_leader_fail_closed(monkeypatch: pytest.M
 def test_a_live_thread_without_its_links_fails_closed_after_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     proc = _zombie_leader_with_a_live_thread(monkeypatch, [ZOMBIE])
     proc.links.clear()  # thread 43 is alive (state S) but none of its references can be read
-    with pytest.raises(
-        IncompleteProcessScanError, match=r"process reference vanished while process remains: /proc/42 "
-    ):
+    expected = rf"reference vanished while process remains: /proc/42/task/43 \(unsettled after {PROCESS_SCAN_ATTEMPTS}"
+    with pytest.raises(IncompleteProcessScanError, match=expected):
         ProcProcesses().open_paths()
 
 
@@ -293,6 +301,16 @@ def test_a_thread_that_exits_during_the_read_is_skipped(monkeypatch: pytest.Monk
     proc = _zombie_leader_with_a_live_thread(monkeypatch, [ZOMBIE])
     proc.identities["/proc/42/task/43"] = [None]
     assert ProcProcesses().open_paths() == set()
+
+
+def test_a_thread_caught_exiting_is_read_again_without_rereading_the_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Thread churn: one thread between running and gone is retried on its own, within its own bound."""
+    proc = _zombie_leader_with_a_live_thread(monkeypatch, [ZOMBIE])
+    proc.missing_once.add("/proc/42/task/43/cwd")
+    paths = ProcProcesses().open_paths()
+    assert "/candidate/held.lock" in paths
+    assert proc.reads["/proc/42"] == 4  # one pass over the leader: before, cwd, exe, end
+    assert proc.reads["/proc/42/task/43"] > 2  # the thread alone was read again
 
 
 def test_attempts_below_one_are_refused() -> None:
@@ -351,3 +369,55 @@ def test_the_real_process_table_scans_and_sees_this_process(tmp_path: Path) -> N
     held = tmp_path / "held"
     with held.open("w"):
         assert in_use(str(tmp_path), ProcProcesses().open_paths())
+
+
+_PTHREAD_EXIT_PROBE = """
+import ctypes, os, sys, threading, time
+handle = open(sys.argv[1], "w")
+threading.Thread(target=time.sleep, args=(120,), daemon=False).start()
+print(os.getpid(), flush=True)
+ctypes.CDLL(None).pthread_exit(None)
+"""
+
+
+def _leader_exited_with_a_live_thread(pid: int) -> bool:
+    states = {}
+    for tid in os.listdir(f"/proc/{pid}/task"):
+        text = Path(f"/proc/{pid}/task/{tid}/stat").read_text(encoding="latin-1")
+        states[tid] = text[text.rfind(")") + 2]
+    return states.get(str(pid)) == "Z" and any(state != "Z" for tid, state in states.items() if tid != str(pid))
+
+
+@linux_only
+def test_a_real_pthread_exit_leader_never_hides_what_its_thread_holds(tmp_path: Path) -> None:
+    """Real kernel: the main thread calls pthread_exit while a second thread keeps a file open in the tree.
+
+    Unprivileged, the zombie leader's own descriptors (and its own task entry) are unreadable and the scan fails
+    closed; with the unit's capabilities (or as root) it returns the held file. Either way it never reports the tree as
+    unused.
+    """
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    held = tree / "held.lock"
+    probe = subprocess.Popen([sys.executable, "-c", _PTHREAD_EXIT_PROBE, str(held)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert probe.stdout is not None
+        pid = int(probe.stdout.readline())
+        deadline = time.monotonic() + 10
+        while not _leader_exited_with_a_live_thread(pid):
+            assert time.monotonic() < deadline, "probe leader never became a zombie with a live thread"
+            time.sleep(0.05)
+        scanner = ProcProcesses()
+        # The live thread's own view holds the file (readable by its owner); the zombie leader's own entry is not.
+        live = [tid for tid in os.listdir(f"/proc/{pid}/task") if tid != str(pid)]
+        assert any(str(held) in scanner._read_process(f"/proc/{pid}/task/{tid}", threads=False) for tid in live)
+        try:
+            paths = scanner._process_paths(f"/proc/{pid}")
+        except IncompleteProcessScanError:
+            return  # unprivileged: unknown is reported as unknown, which keeps the tree
+        assert in_use(str(tree), paths)
+    finally:
+        os.kill(probe.pid, signal.SIGKILL)
+        probe.wait(timeout=10)
+        if probe.stdout is not None:
+            probe.stdout.close()

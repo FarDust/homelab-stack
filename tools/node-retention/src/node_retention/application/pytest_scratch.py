@@ -19,7 +19,9 @@ from collections.abc import Callable
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
+from node_retention.domain.errors import IncompleteTreeError
 from node_retention.domain.models import Candidate, Category, Skipped, TreeStats
 from node_retention.domain.rules import pytest_run_pid
 
@@ -54,7 +56,11 @@ class PytestScratchPolicy:
         for path in p.fs.children(root):
             if not p.fs.exists(path):
                 continue
-            st = p.fs.stats(path)
+            try:
+                st = p.fs.stats(path)
+            except IncompleteTreeError as exc:
+                self._skipped.append(unobserved_skip(path, exc))
+                continue
             total += st.size_bytes
             pid = pytest_run_pid(PurePosixPath(path).name)
             if pid is None:
