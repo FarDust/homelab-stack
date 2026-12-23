@@ -28,7 +28,12 @@ Constraints:
 6. Raw MongoDB and ClickHouse files, Keycloak PostgreSQL, Loki, Ollama models and `/srv/media` are not in this job: MongoDB and ClickHouse are covered by the logical dumps, Keycloak by `keycloak-db-backup`, Loki by `loki-sync`, the models are downloadable; `/srv/media` (383 GB of downloaded movies and TV) needs an explicit cost decision (about 11 USD a month at Standard prices).
 7. I/O: each run waits until host `some avg60` I/O pressure is at most 60 (bounded to 90 minutes, then fails) and reads with `nice -n 19 ionice -c3`. Incremental runs only read changed files' metadata plus new content.
 
+8. App repository (2026-12-23): `apps-dist_apps_dist_data` holds more data than the restore tmpfs. `VB_FDROID_TAGS` names volumes with a signed F-Droid repository; their weekly check streams files with `restic dump` and compares them with the SHA-256 values of the repository index, and the `drill` mode reads every APK. A dump that fails counts as unreadable even when its bytes match. Rules and restore steps: [app_distribution_internal_adr.md](app_distribution_internal_adr.md).
+9. Size (2026-12-23): after each successful source the job publishes `node_volume_backup_source_bytes{source}` from `du`, right after restic walked the same tree.
+
 ## Alternatives
+
+- A larger restore tmpfs for the app repository: rejected; the container's memory limit is 1.5 GiB and the volume grows with every release. A restore onto the storage disk writes the same bytes to the failing disk each week.
 
 - Extend `main-maintenance` instead of a new stack: rejected for now because that file carries other in-flight changes; the new stack uses the same patterns (config script, textfile metrics, Prometheus rules) and can be merged later.
 - rclone volume as the restic repository: rejected for the documented plugin deadlock and non-durable `fsync` on `vfs_cache_mode=full` (see `loki_gcs_durability_adr.md`).
@@ -38,7 +43,8 @@ Constraints:
 
 ## Consequences
 
-- Expected cost: the first snapshot set stores about 190 MiB; with retention the repository should stay below 2 GiB, about 0.06 USD a month at Standard prices, plus well under 0.10 USD of operations and weekly verification egress.
+- The app repository adds about 1.6 GB of APKs (already compressed) and, each week, about 400 MB of egress for its sample; a full drill reads all of it once.
+- Expected cost without it: the first snapshot set stores about 190 MiB; with retention the repository should stay below 2 GiB, about 0.06 USD a month at Standard prices, plus well under 0.10 USD of operations and weekly verification egress.
 - Losing the storage node no longer loses these volumes. Recovery needs either the operational key (trust-agent custody or the Swarm secret source) or the independent recovery password.
 - The storage-worker key can delete objects in the whole bucket; restic needs deletion for locks and pruning. Versioning plus soft delete give a bounded recovery window, not immutability.
 - Crash-consistent copies (Neo4j, Qdrant, Redis, OpenSearch) rely on each engine's recovery on start; the restore checks start Neo4j and Qdrant on restored copies to prove it.

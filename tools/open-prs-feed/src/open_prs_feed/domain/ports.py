@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from open_prs_feed.domain.models import OpenPr
+from open_prs_feed.domain.models import OpenPr, OwnerPrs
 
 
 class PullRequestSource(Protocol):
@@ -13,8 +13,8 @@ class PullRequestSource(Protocol):
         """Every open PR of `repo`, or a FeedError. Never a partial list."""
         ...
 
-    def open_prs_of_owner(self, owner: str) -> list[OpenPr]:
-        """Every open PR of every repository `owner` owns, or a FeedError. Never a partial list."""
+    def open_prs_of_owner(self, owner: str) -> OwnerPrs:
+        """Every repository `owner` owns with every open PR, or a FeedError. Never a partial answer."""
         ...
 
 

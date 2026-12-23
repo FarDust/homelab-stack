@@ -19,6 +19,17 @@ The `nodename` label is joined from `node_uname_info` so messages name the node.
 
 Why these numbers (measured through Grafana on 2026-11-27): root free was 14 percent (130 GB) on the 930 GB tralmor node, 16 percent (13.5 GB) on frost-fang and 3.4 percent (11 GB) on the gabriel-pc-wsl VHD. A pure 20 percent rule would page permanently for tralmor, where 130 GB is ample, so the warning also requires under 50 GB free. The warning excludes the critical range so one condition never raises both. Both use `tier=core` because the warning exists to be seen before the critical one, and the n8n-only `maintenance` tier is not read in time.
 
+### Docker data disk of the storage node (2026-12-23, issue #129)
+
+The storage node keeps `/var/lib/docker` on its own disk (492 GB, 92 percent used on 2026-12-23), with every node-local volume, the image store and the app repository. No rule covered it. Two rules in the same group read `node_filesystem_avail_bytes{mountpoint="/var/lib/docker"}`:
+
+| Rule | Condition | For | Labels |
+| --- | --- | --- | --- |
+| `docker_data_fs_low_free_bytes` | 10 GB to 25 GB free | 30 m | `severity=warning`, `tier=core`, `service=host-resources` |
+| `docker_data_fs_critical_free_bytes` | under 10 GB free | 10 m | `severity=critical`, `tier=core`, `service=host-resources` |
+
+The disk had 41 GB free that day and 38 GB at its lowest of the previous seven days. A percentage rule would page all the time, because the disk runs near 90 percent by design. 25 GB is several image pulls plus a CI build cache; at 10 GB one large pull can fill the disk. The 30-minute wait of the warning lets a build finish and be pruned. The rules name the storage node because on the GPU node the same mountpoint is covered by its own disk budget.
+
 ## Alternatives
 
 - Prometheus alert rules with the standalone Alertmanager: rejected by the ingress ADR (a second routing surface).

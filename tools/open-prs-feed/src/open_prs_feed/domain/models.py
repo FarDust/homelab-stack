@@ -29,6 +29,15 @@ class OpenPr(BaseModel):
         return v
 
 
+class OwnerPrs(BaseModel):
+    """Open PRs of one owner and every repository that was asked, including those without an open PR."""
+
+    model_config = ConfigDict(frozen=True)
+
+    repos: tuple[str, ...]
+    prs: tuple[OpenPr, ...]
+
+
 class Snapshot(BaseModel):
     """A complete answer for every configured repository."""
 
@@ -38,6 +47,8 @@ class Snapshot(BaseModel):
     generated_at: AwareDatetime
     owners: tuple[str, ...] = ()
     repos: tuple[str, ...]
+    # Every repository this snapshot answers for: a PR of one of them that is not in `prs` is not open.
+    covered_repos: tuple[str, ...] = Field(min_length=1)
     prs: tuple[OpenPr, ...]
 
     def numbers(self) -> list[int]:

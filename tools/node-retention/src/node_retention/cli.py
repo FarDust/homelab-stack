@@ -34,6 +34,7 @@ from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metr
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.safety import protected_image_violations
 from node_retention.config import Settings
+from node_retention.domain.errors import ImageLookupError
 from node_retention.domain.models import Plan
 from node_retention.domain.ports import JobLedger
 
@@ -71,7 +72,9 @@ def _ports(settings: Settings) -> Ports:
         docker=DockerCli(settings.textfile_helper_image),
         clock=clock,
         jobs=_job_ledger(settings),
-        prs=OpenPrsFile(settings.open_prs_file, settings.open_prs_max_age_hours * 3600, clock),
+        prs=OpenPrsFile(
+            settings.open_prs_file, settings.open_prs_max_age_hours * 3600, clock, settings.open_prs_detail_path
+        ),
         custody=GitCustody(),
         provenance=WalkTreeProvenance(),
         outputs=LocalBuildOutputs(),
@@ -230,6 +233,18 @@ def _apply(settings: Settings, *, as_json: bool) -> None:
         raise typer.Exit(code=1)
 
 
+def _images_ok(settings: Settings, ports: Ports) -> bool:
+    """The published `verify-images` answer. A failed lookup is not ok: other prunes on the node wait for a clean one."""
+    try:
+        found = protected_image_violations(settings, ports.docker)
+    except ImageLookupError as exc:
+        err.print(f"[bold red]image guard unknown: {exc}[/]")
+        return False
+    for line in found:
+        err.print(f"[bold red]image guard failed: {line}[/]")
+    return not found
+
+
 @app.command()
 def guard(as_json: JsonFlag = False) -> None:
     """Publish the free-space metric; run `apply` when the root filesystem is under its floor."""
@@ -237,7 +252,10 @@ def guard(as_json: JsonFlag = False) -> None:
     ports = _ports(settings)
     free = ports.fs.free_bytes(settings.root_mount.as_posix())
     publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
-    publisher.publish(CHECK_FILE, render_metrics(settings, free_bytes=free, now=ports.clock.now()))
+    publisher.publish(
+        CHECK_FILE,
+        render_metrics(settings, free_bytes=free, now=ports.clock.now(), images_ok=_images_ok(settings, ports)),
+    )
     # tmpfs is RAM: it is collected on every guard run (10 minutes), not only when `/` is under its floor.
     shm_failed = False
     try:

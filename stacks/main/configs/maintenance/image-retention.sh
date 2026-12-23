@@ -13,6 +13,10 @@
 # are no longer wanted are released once the image is older than RELEASE_AFTER_HOURS. Every failure to
 # establish the keep set stops the run before anything is released or pruned.
 #
+# On a node that runs node-retention, releasing and pruning also need its fresh `verify-images` answer: while a
+# protected image is missing, drifted or unverified, nothing on the node may remove images
+# (docs/adr/node_disk_retention_adr.md).
+#
 # Usage: image-retention.sh [retain|full]   retain = tag only (hourly); full = tag, release, prune (daily).
 set -eu
 
@@ -20,10 +24,12 @@ MODE="${1:-full}"
 RETAIN_PER_REPO="${RETAIN_PER_REPO:-3}"
 RELEASE_AFTER_HOURS="${RELEASE_AFTER_HOURS:-72}"
 TAG_PREFIX="retained-"
+VERIFY_FILE="${VERIFY_FILE:-/metrics/node_retention.prom}"
+VERIFY_MAX_AGE_SECONDS="${VERIFY_MAX_AGE_SECONDS:-3600}"
 
 case "$MODE" in retain|full) ;; *) echo "usage: $0 [retain|full]" >&2; exit 2 ;; esac
-for n in "$RETAIN_PER_REPO" "$RELEASE_AFTER_HOURS"; do
-  case "$n" in ''|*[!0-9]*) echo "RETAIN_PER_REPO and RELEASE_AFTER_HOURS must be non-negative integers" >&2; exit 2 ;; esac
+for n in "$RETAIN_PER_REPO" "$RELEASE_AFTER_HOURS" "$VERIFY_MAX_AGE_SECONDS"; do
+  case "$n" in ''|*[!0-9]*) echo "RETAIN_PER_REPO, RELEASE_AFTER_HOURS and VERIFY_MAX_AGE_SECONDS must be non-negative integers" >&2; exit 2 ;; esac
 done
 
 # Decimal normalisation: busybox arithmetic reads a leading zero as octal.
@@ -76,7 +82,24 @@ log "retained tags: $(wc -l < "$work/keep")"
 
 [ "$MODE" = full ] || exit 0
 
-# 4. Release stale retained tags of images older than RELEASE_AFTER_HOURS (same age rule as the prune).
+# 4. Protected images. node-retention rewrites this file every 10 minutes; a missing gauge or an old timestamp means
+# the answer is unknown, which counts as a violation. Without the file the node has no protected images to verify.
+gauge() { sed -n "s/^$1{[^}]*} \([0-9][0-9]*\)\$/\1/p" "$VERIFY_FILE" | tail -n 1; }
+if [ -e "$VERIFY_FILE" ]; then
+  images_ok=$(gauge node_retention_protected_images_ok)
+  checked=$(gauge node_retention_last_check_timestamp_seconds)
+  age=$(( $(date -u +%s) - ${checked:-0} ))
+  if [ "$images_ok" != 1 ] || [ "$age" -gt "$VERIFY_MAX_AGE_SECONDS" ]; then
+    log "protected images not verified (ok=${images_ok:-missing}, checked ${age}s ago); nothing released or pruned." \
+      "Run node-retention verify-images on this node"
+    exit 1
+  fi
+  log "protected images verified ${age}s ago"
+else
+  log "no node-retention on this node; no protected images to verify"
+fi
+
+# 5. Release stale retained tags of images older than RELEASE_AFTER_HOURS (same age rule as the prune).
 now=$(date -u +%s)
 docker image ls --format '{{.Repository}}:{{.Tag}}' > "$work/all_tags"
 grep ":$TAG_PREFIX" "$work/all_tags" | sort -u > "$work/present" || true
@@ -88,7 +111,7 @@ while read -r stale; do
   if docker image rm "$stale" >/dev/null 2>&1; then log "released $stale"; else log "kept $stale (in use)"; fi
 done < "$work/stale"
 
-# 5. Docker's own prunes; tagged images are never dangling. Both run even if one fails.
+# 6. Docker's own prunes; tagged images are never dangling. Both run even if one fails.
 rc=0
 docker system prune -f --filter "until=${RELEASE_AFTER_HOURS}h" 2>&1 || { rc=$?; log "system prune failed"; }
 # DOCKER_BUILDKIT=0 keeps the Engine endpoint /build/prune: buildx prune uses /grpc, which the manager refuses

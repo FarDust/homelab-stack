@@ -5,6 +5,8 @@ Decision record: docs/adr/node_volume_restic_backup_adr.md
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -24,11 +26,11 @@ def fake(bin_dir: Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
-def run(tmp_path: Path, script: str, extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def run(tmp_path: Path, script: str, extra: dict[str, str], mode: str = "run") -> subprocess.CompletedProcess[str]:
     env = {**os.environ, **extra}
-    command = 'PATH="$(cd "$1" && pwd):$PATH" exec bash "$2" run'
+    command = 'PATH="$(cd "$1" && pwd):$PATH" exec bash "$2" "$3"'
     return subprocess.run(
-        [BASH, "-c", command, "_", (tmp_path / "bin").as_posix(), (SCRIPTS / script).as_posix()],
+        [BASH, "-c", command, "_", (tmp_path / "bin").as_posix(), (SCRIPTS / script).as_posix(), mode],
         env=env, capture_output=True, text=True, timeout=60, check=False,
     )
 
@@ -103,3 +105,148 @@ def test_unreadable_quiesced_volume_is_not_a_success(dirs: Path) -> None:
 def test_dump_metrics_are_readable_by_node_exporter(script: str) -> None:
     source = (SCRIPTS / script).read_text()
     assert 'chmod 0644 "$METRICS_FILE.partial" && mv -f' in source
+
+
+# -- signed app repository (issue 127): content check against the hashes of the F-Droid index ---------------------------
+
+TAG = "apps-dist_apps_dist_data"
+FAKE_RESTIC = r"""
+echo "$*" >> "$FAKE_LOG"
+case "$1" in
+  check|forget) exit 0 ;;
+  backup) echo 'snapshot abc123 saved' ;;
+  ls) for last in "$@"; do :; done; find "$FAKE_SNAP$last" -type f | sed "s|^$FAKE_SNAP||" ;;
+  dump) for last in "$@"; do :; done
+        cat "$FAKE_SNAP$last" || exit 1
+        case "$last" in *"${FAKE_BREAK:-nothing-breaks}") exit 1 ;; esac ;;
+esac
+"""
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _snapshot(dirs: Path, count: int = 5) -> Path:
+    """A repository as fdroidserver writes it, laid out below the fake snapshot at its path inside the container."""
+    repo = dirs / f"snap/source/{TAG}/www/repo"
+    repo.mkdir(parents=True)
+    versions = {}
+    for n in range(count):
+        data = f"apk {n}".encode()
+        (repo / f"app-{n}.apk").write_bytes(data)
+        versions[f"v{n}"] = {"file": {"name": f"/app-{n}.apk", "sha256": _sha(data), "size": len(data)}}
+    index = json.dumps({"repo": {"name": "x"}, "packages": {"p": {"versions": versions}}}, indent=1).encode()
+    (repo / "index-v2.json").write_bytes(index)
+    _write_entry(repo)
+    return repo
+
+
+def _write_entry(repo: Path) -> None:
+    index = (repo / "index-v2.json").read_bytes()
+    entry = {"timestamp": 1, "index": {"name": "/index-v2.json", "sha256": _sha(index), "size": len(index)}}
+    (repo / "entry.json").write_text(json.dumps(entry, indent=1))
+
+
+def _content_check(dirs: Path, mode: str = "drill", **extra: str) -> tuple[subprocess.CompletedProcess[str], str, str]:
+    fake(dirs / "bin", "restic", FAKE_RESTIC)
+    fake(dirs / "bin", "ionice", 'shift; exec "$@"')
+    (dirs / "work").mkdir(exist_ok=True)
+    (dirs / "log").write_text("")
+    result = run(dirs, "volume-backup.sh", {
+        "VB_HOST": "node",
+        "VB_FDROID_TAGS": TAG,
+        "VB_WORK_DIR": (dirs / "work").as_posix(),
+        "VB_VERIFY_ROOT": (dirs / "verify").as_posix(),
+        "VB_STATE_DIR": (dirs / "state").as_posix(),
+        "VB_METRICS_FILE": (dirs / "vb.prom").as_posix(),
+        "RESTIC_REPOSITORY": "synthetic",
+        "RESTIC_PASSWORD_FILE": (dirs / "password").as_posix(),
+        "FAKE_SNAP": (dirs / "snap").as_posix(),
+        "FAKE_LOG": (dirs / "log").as_posix(),
+        **extra,
+    }, mode)
+    return result, (dirs / "vb.prom").read_text(), (dirs / "log").read_text()
+
+
+def test_drill_reads_back_every_apk_of_the_index(dirs: Path) -> None:
+    _snapshot(dirs)
+    result, metrics, log = _content_check(dirs)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f'kind="verify",source="{TAG}"}} 1' in metrics
+    assert all(f"/app-{n}.apk" in log for n in range(5))
+    assert "5 APKs present, 5 read back" in result.stdout
+
+
+def _corrupt_apk(repo: Path) -> None:
+    (repo / "app-3.apk").write_bytes(b"other bytes")
+
+
+def _drop_apk(repo: Path) -> None:
+    (repo / "app-3.apk").unlink()
+
+
+def _corrupt_index(repo: Path) -> None:
+    (repo / "index-v2.json").write_bytes((repo / "index-v2.json").read_bytes() + b" ")
+
+
+def _empty_index(repo: Path) -> None:
+    (repo / "index-v2.json").write_text('{"packages": {}}')
+    _write_entry(repo)
+
+
+def _apk_without_hash(repo: Path) -> None:
+    text = (repo / "index-v2.json").read_text().replace(_sha(b"apk 3"), "none")
+    (repo / "index-v2.json").write_text(text)
+    _write_entry(repo)
+
+
+def _no_entry(repo: Path) -> None:
+    (repo / "entry.json").unlink()
+
+
+@pytest.mark.parametrize(
+    "damage", [_corrupt_apk, _drop_apk, _corrupt_index, _empty_index, _apk_without_hash, _no_entry]
+)
+@pytest.mark.parametrize("mode", ["drill", "verify"])
+def test_a_damaged_app_repository_fails_and_stops_retention(dirs: Path, damage, mode: str) -> None:
+    damage(_snapshot(dirs))
+    result, metrics, log = _content_check(dirs, mode, VB_FDROID_SAMPLE="0")
+    assert result.returncode != 0, result.stdout
+    assert f'kind="verify",source="{TAG}"}} 0' in metrics
+    assert "forget" not in log
+
+
+def test_a_dump_that_fails_after_the_last_byte_is_not_a_match(dirs: Path) -> None:
+    _snapshot(dirs)
+    result, metrics, _ = _content_check(dirs, FAKE_BREAK="app-2.apk")
+    assert result.returncode != 0 and "app-2.apk is unreadable" in result.stdout
+    assert f'kind="verify",source="{TAG}"}} 0' in metrics
+
+
+def test_the_weekly_check_samples_apks_but_finds_every_missing_one(dirs: Path) -> None:
+    repo = _snapshot(dirs)
+    result, _, log = _content_check(dirs, "verify", VB_FDROID_SAMPLE="2")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert log.count(".apk") == 2 and "forget" in log
+    for n in range(5):
+        path = repo / f"app-{n}.apk"
+        data = path.read_bytes()
+        path.unlink()
+        result, _, _ = _content_check(dirs, "verify", VB_FDROID_SAMPLE="1")
+        assert result.returncode != 0 and f"app-{n}.apk is in the index but not in the snapshot" in result.stdout
+        path.write_bytes(data)
+
+
+def test_backup_publishes_the_size_of_each_source(dirs: Path) -> None:
+    (dirs / "source/vol/data").write_bytes(b"x" * 300_000)
+    result, metrics, _ = _content_check(
+        dirs, "run",
+        VB_SOURCE_ROOT=(dirs / "source").as_posix(),
+        VB_STABLE_ROOT=(dirs / "stable").as_posix(),
+        VB_SPOOL_DIR=(dirs / "absent").as_posix(),
+        VB_PSI_FILE=(dirs / "absent").as_posix(),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    (line,) = [x for x in metrics.splitlines() if x.startswith("node_volume_backup_source_bytes{")]
+    assert 'host="node",source="vol"' in line and int(line.split()[-1]) >= 300_000

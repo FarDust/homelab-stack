@@ -22,7 +22,7 @@ Telegraf and native Swarm service counts share the Down-node limitation. cAdviso
 
 ## Verification and rollout
 
-The fixtures cover a Down worker still reported Running, a pending replacement, retiring tasks, idle and job services, unknown nodes, and unavailable telemetry. The named maintenance owner follows the [probe runbook](../../tools/swarm-replica-probe/README.md) to install on one Ready manager and verify exactly one fresh producer. The systemd unit hides home directories, so the runbook keeps the interpreter under `/opt` and copies reinstalled dependencies out of the uv cache. On handoff, retire the old producer's exact textfile before seeding the replacement. Compare raw service, task and node records with the observed counts and check existing container-health coverage. The rule fixtures verify alerts fire and resolve in a disposable simulation.
+The fixtures cover a Down worker still reported Running, a pending replacement, retiring tasks, idle and job services, unknown nodes, and unavailable telemetry. The named maintenance owner follows the [probe runbook](https://github.com/FarDust/homelab-stack/blob/main/tools/swarm-replica-probe/README.md) to install on one Ready manager and verify exactly one fresh producer. The systemd unit hides home directories, so the runbook keeps the interpreter under `/opt` and copies reinstalled dependencies out of the uv cache. On handoff, retire the old producer's exact textfile before seeding the replacement. Compare raw service, task and node records with the observed counts and check existing container-health coverage. The rule fixtures verify alerts fire and resolve in a disposable simulation.
 
 ## Rule config revision
 

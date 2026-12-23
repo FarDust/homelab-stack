@@ -190,7 +190,11 @@ def test_retention_append_separates_torn_legacy_row_and_preserves_physical_offse
     ledger.append(row)
 
     assert path.read_bytes().startswith(prior + legacy_fragment + b"\n")
-    assert ledger.rows() == [{"event": "end", "id": "earlier"}, row]
+    with pytest.raises(LedgerUnreadableError, match="line 2"):
+        ledger.rows()  # the torn start row may belong to a job that still runs
+    ended = {"event": "end", "id": "torn"}
+    ledger.append(ended)
+    assert ledger.rows() == [{"event": "end", "id": "earlier"}, row, ended]
     assert ledger.skipped_lines == [2]
     with pytest.raises(LedgerUnreadableError, match="line 2"):
         JsonlLedger(path).rows()
@@ -222,9 +226,9 @@ def test_retention_short_write_leaves_fragment_for_the_next_framed_writer(
     with path.open("ab", buffering=0) as stream:
         stream.write(b'\n{"event":"end","id":"next-jra"}\n')
 
-    ledger = JsonlLedger(path, malformed_tolerance_s=48 * 3600)
-    assert ledger.rows() == [{"event": "end", "id": "earlier"}, {"event": "end", "id": "next-jra"}]
-    assert ledger.skipped_lines == [3]
+    # The fragment is a start row whose id was lost: nothing can prove that its job ended.
+    with pytest.raises(LedgerUnreadableError, match="line 3"):
+        JsonlLedger(path, malformed_tolerance_s=48 * 3600).rows()
 
 
 def test_retention_append_failure_produces_no_success_or_repair_write(
@@ -246,3 +250,83 @@ def test_retention_append_failure_produces_no_success_or_repair_write(
 
     assert calls == 1
     assert path.read_bytes() == before
+
+
+# -- amendment 0.17.0: age alone does not prove that a malformed row is harmless --------------------------------------
+
+OLD_TS = "2020-01-01T00:00:00Z"
+OLD_START = {"ts": OLD_TS, "event": "start", "id": "long", "pid": "4242", "where": f"{R019}/sub"}
+TWO_DAYS = 48 * 3600
+
+
+def _tolerant(path: Path) -> JsonlLedger:
+    return JsonlLedger(path, malformed_tolerance_s=TWO_DAYS)
+
+
+def test_an_old_malformed_start_row_of_a_live_job_stops_the_plan(tmp_path: Path) -> None:
+    """Issue 169: the job runs for longer than the tolerance, so its row must keep protecting (or stop) the run."""
+    path = _write(tmp_path / "jobs.jsonl", [*_job("a", R019, 5 * DAY), OLD_START])
+    fs = _fs()
+    settings = make_settings(tmp_path, ci_job_roots=[Path(f"{CI}/b")])
+    with pytest.raises(LedgerRowInvalidError, match="line 3"):
+        Planner(settings, _ports(fs, _tolerant(path))).build()
+    assert fs.removed == []
+
+
+def test_apply_deletes_nothing_when_an_old_malformed_start_row_appears(tmp_path: Path) -> None:
+    path = _write(tmp_path / "jobs.jsonl", list(_job("a", R019, 5 * DAY)))
+    fs = _fs()
+    settings = make_settings(tmp_path, ci_job_roots=[Path(f"{CI}/b")])
+    ports = _ports(fs, _tolerant(path))
+    plan = Planner(settings, ports).build()
+    assert _paths(plan, Category.CI_JOB) == [R019]
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(OLD_START) + "\n")
+    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r1", 1)
+    assert fs.removed == [] and {e.outcome for e in manifest.entries} == {Outcome.FAILED}
+
+
+@pytest.mark.parametrize("event", ["end", "refused"])
+def test_an_old_malformed_start_row_is_skipped_once_a_later_row_ends_its_job(tmp_path: Path, event: str) -> None:
+    end = {"event": event, "id": "long"}
+    path = _write(tmp_path / "l.jsonl", [OLD_START, end])
+    ledger = _tolerant(path)
+    assert ledger.rows() == [end] and ledger.skipped_lines == [1]
+    _write(path, [end, OLD_START])  # an end before the row belongs to an earlier use of the id
+    with pytest.raises(LedgerRowInvalidError, match="line 2"):
+        _tolerant(path).rows()
+
+
+def test_a_recent_malformed_row_still_fails_even_when_its_job_ended(tmp_path: Path) -> None:
+    recent = {**OLD_START, "ts": "2099-01-01T00:00:00Z"}
+    path = _write(tmp_path / "l.jsonl", [recent, {"event": "end", "id": "long"}])
+    with pytest.raises(LedgerRowInvalidError, match="line 1"):
+        _tolerant(path).rows()
+
+
+@pytest.mark.parametrize(
+    ("line", "skipped"),
+    [
+        (f'{{"ts":"{OLD_TS}","event":"end","id":"x","what":"bad "quote""}}', True),
+        (f'{{"ts":"{OLD_TS}","event":"refused","id":"x",', True),
+        (f'{{"ts":"{OLD_TS}","event":"start","id":"x",', False),
+        (f'{{"ts":"{OLD_TS}","event":"sta', False),
+        (f'{{"ts":"{OLD_TS}","id":"x"', False),
+        # two torn rows on one line: the end of one job proves nothing about the start of the other
+        (f'{{"ts":"{OLD_TS}","event":"end","id":"x",{{"ts":"{OLD_TS}","event":"start","id":"long",', False),
+        (f'{{"ts":"{OLD_TS}","event":"end","id":"x",{{"ts":"{OLD_TS}","event":"sta', False),
+        (f'{{"ts":"{OLD_TS}","event":"start","id":"done",{{"ts":"{OLD_TS}","event":"start","id":"done",', True),
+    ],
+)
+def test_an_old_line_that_is_not_json_needs_a_proof_for_every_row_in_it(
+    tmp_path: Path, line: str, skipped: bool
+) -> None:
+    path = tmp_path / "l.jsonl"
+    end = '{"event":"end","id":"done"}'
+    path.write_text(f"{line}\n{end}\n", encoding="utf-8")
+    if skipped:
+        ledger = _tolerant(path)
+        assert ledger.rows() == [{"event": "end", "id": "done"}] and ledger.skipped_lines == [1]
+    else:
+        with pytest.raises(LedgerUnreadableError, match="line 1"):
+            _tolerant(path).rows()

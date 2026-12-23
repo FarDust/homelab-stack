@@ -49,7 +49,8 @@ reinstall that release with the same command before starting its units.
 Protected images: `NODE_RETENTION_PROTECTED_IMAGE_REFS` is a JSON object of image reference to expected image id
 (empty by default; the node's private settings file supplies the real value, nothing node-specific is committed).
 Every image prune is refused, and the command exits 1, when a reference is missing or resolves to another id. Any
-other script that prunes images on the node must call `verify-images` first and must never pass `-a` or `--all`.
+other script that prunes images on the node must call `verify-images` first, or read
+`node_retention_protected_images_ok` from the textfile directory, and must never pass `-a` or `--all`.
 
 Layout: `domain` (types, ports, rules; no I/O), `application` (planner, applier, metrics), `adapters` (local
 filesystem, `/proc`, Docker CLI, JSONL ledger, textfile publisher), `cli` (composition root).

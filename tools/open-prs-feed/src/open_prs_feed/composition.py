@@ -32,6 +32,7 @@ def build_sink(settings: Settings, runner: CommandRunner | None = None) -> Atomi
         settings.ssh_host,
         settings.remote_dir(),
         settings.ssh_timeout_s,
+        settings.ssh_forced_command,
     )
 
 

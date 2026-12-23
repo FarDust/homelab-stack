@@ -49,7 +49,11 @@ class LocalAtomicSink:
 
 
 class SshAtomicSink:
-    """Streams the bytes to `ssh <host> sh -c <script>`; the rename happens on the remote filesystem."""
+    """Streams the bytes to `ssh <host> sh -c <script>`; the rename happens on the remote filesystem.
+
+    With `forced_command` the key on the host may only run `deploy/open-prs-feed-receive.sh`, which owns the script and
+    the directory: the client then sends just `open-prs-feed-put <name> <size>`.
+    """
 
     def __init__(
         self,
@@ -58,7 +62,9 @@ class SshAtomicSink:
         host: str,
         directory: PurePosixPath,
         timeout_s: float,
+        forced_command: bool = False,
     ) -> None:
+        self._forced = forced_command
         self._runner = runner
         self._ssh = list(ssh_command)
         self._host = host
@@ -69,9 +75,12 @@ class SshAtomicSink:
         return f"{self._host}:{self._dir / name}"
 
     def write(self, name: str, data: bytes) -> None:
-        remote = " ".join(
-            shlex.quote(a) for a in ["sh", "-c", _REMOTE_SCRIPT, "_", str(self._dir), name, str(len(data))]
+        words = (
+            ["open-prs-feed-put", name, str(len(data))]
+            if self._forced
+            else ["sh", "-c", _REMOTE_SCRIPT, "_", str(self._dir), name, str(len(data))]
         )
+        remote = " ".join(shlex.quote(word) for word in words)
         argv = [*self._ssh, "-o", "BatchMode=yes", self._host, remote]
         try:
             res = self._runner.run(argv, data, self._timeout_s)

@@ -158,6 +158,6 @@ an already admitted job.
 - Independent source review, locked tests, wheel-installed CLI/import checks,
   native no-delete lifecycle evidence and exact source/runtime hashes precede
   canonical adoption. Source tests alone do not establish deployment.
-- Follow the [host-config adoption/rollback guide](../../host-config/ci-job-reporting/README.md).
+- Follow the [host-config adoption/rollback guide](https://github.com/FarDust/homelab-stack/blob/main/host-config/ci-job-reporting/README.md).
   Retention activation, data deletion, restarts and host-budget changes are not
   part of this reporting rollout.

@@ -25,7 +25,7 @@ from node_retention.domain.ports import (
     SourceCustody,
     TreeProvenanceProbe,
 )
-from node_retention.domain.rules import in_use, is_within, matches_any, name_matches_any
+from node_retention.domain.rules import OpenPrs, in_use, is_within, matches_any, name_matches_any
 
 HOUR = 3600.0
 DAY = 86400.0
@@ -34,7 +34,7 @@ DAY = 86400.0
 class UnknownPullRequests:
     """Default answer when nothing reports open PRs: unknown, so every PR-tied dir is kept by the step-down."""
 
-    def numbers(self) -> set[int] | None:
+    def open_prs(self) -> OpenPrs | None:
         return None
 
 

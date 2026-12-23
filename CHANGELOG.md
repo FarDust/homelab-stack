@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix (safety): `tools/node-retention` 0.17.0 no longer skips an old malformed `start` row of the job ledger unless a later row proves that its job ended, and matches PR-tied directories by repository when the feed knows it (`tools/open-prs-feed` 0.2.0 publishes `covered_repos`, and can write through a dedicated SSH key restricted to `deploy/open-prs-feed-receive.sh`). See `docs/adr/node_disk_retention_adr.md`, amendment 0.17.0, and `docs/adr/open_prs_feed_adr.md`.
+- Fix: `disk-cleanup` releases and prunes images only while node-retention's protected-image check on the node is fresh and clean (`node_retention_protected_images_ok`). Deploy node-retention 0.17.0 before this service.
+- Add: the app-distribution volume is in the nightly off-host backup, with a weekly check and an on-demand `drill` that compare the APKs in the snapshot with the SHA-256 values of the signed index; a mismatch stops backup retention. See `docs/adr/app_distribution_internal_adr.md`.
+- Add free-space alerts for the storage node's Docker data disk (under 25 GB warning, under 10 GB critical, Grafana) and `AppRepositoryVolumeLarge` on the new `node_volume_backup_source_bytes` metric.
+- Docs: the repository builds as a Backstage TechDocs site (`catalog-info.yaml`, `mkdocs.yml`); the index moved from `docs/README.md` to `docs/index.md` and lists every decision record.
 - Add `vision-generation_comfy-idle-release`: ComfyUI unloads its models after 10 minutes without a job (`COMFY_IDLE_RELEASE_S`), because idle models hold host commit on the GPU node. ComfyUI's image and flags are unchanged. See `docs/adr/comfyui_idle_release_adr.md`.
 - Fix: `llms-speech-gpu_whisper` uses `restart_policy.condition: any`, so a clean exit during a node loss no longer leaves it at 0/1.
 - Check the applied rclone volume limits every hour on the GPU node: `scripts/rclone_volume_limits.py publish`, the systemd units in `deploy/rclone-volume-limits/` and the alerts `RcloneVolumeLimitsNotApplied`, `RcloneVolumeLimitsCheckStale` and `RcloneVolumeLimitsMetricsMissing`.

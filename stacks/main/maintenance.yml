@@ -431,6 +431,8 @@ services:
     image: docker:cli
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # node-retention's verify-images answer gates the prunes: docs/adr/node_disk_retention_adr.md
+      - /var/lib/node_exporter/textfile_collector:/metrics:ro
     # Hourly: tag images to retain (service-spec digests, newest per repository) so no prune on the node
     # deletes them; daily: Docker's own prunes. docs/adr/deploy_source_binding_and_image_retention_adr.md
     configs:
@@ -575,7 +577,7 @@ secrets:
     file: ../../secrets/vault-sync/litellm_api_key
 configs:
   image-retention-script:
-    name: image-retention-script-${CONFIG_VERSION:-0}
+    name: image-retention-script-v2-${CONFIG_VERSION:-0}
     file: ./configs/maintenance/image-retention.sh
   postgres-backup-script:
     name: postgres-backup-script-${CONFIG_VERSION:-0}

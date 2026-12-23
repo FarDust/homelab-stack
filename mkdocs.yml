@@ -1,0 +1,11 @@
+site_name: homelab-stack
+site_description: Decisions, runbooks and operating notes of the Swarm cluster.
+docs_dir: docs
+# No nav: MkDocs builds it from the tree, so a new ADR is published without editing this file.
+# docs/index.md is the topic index; tests/test_docs_site.py checks that it lists every ADR.
+plugins:
+  - techdocs-core
+validation:
+  links:
+    not_found: warn
+    unrecognized_links: warn

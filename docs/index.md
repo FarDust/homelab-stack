@@ -23,8 +23,8 @@
 ## Placement and operations
 
 - [Swarm replica deficit monitoring](adr/swarm_replica_deficit_monitoring_adr.md): single-manager replica metrics, alert behavior and recovery checks.
-- [Manager admission guard](adr/manager_admission_guard_adr.md): login-slice CPU weight, ad-hoc container admission and caps on the Swarm manager, and the manager saturation alert ([tool](../tools/manager-admission-guard/README.md)).
-- [Manager build refusal](adr/manager_build_refusal_adr.md): Docker authorization plugin that refuses image builds on the Swarm manager and points to the build node ([tool](../tools/manager-admission-guard/README.md)).
+- [Manager admission guard](adr/manager_admission_guard_adr.md): login-slice CPU weight, ad-hoc container admission and caps on the Swarm manager, and the manager saturation alert ([tool](https://github.com/FarDust/homelab-stack/blob/main/tools/manager-admission-guard/README.md)).
+- [Manager build refusal](adr/manager_build_refusal_adr.md): Docker authorization plugin that refuses image builds on the Swarm manager and points to the build node ([tool](https://github.com/FarDust/homelab-stack/blob/main/tools/manager-admission-guard/README.md)).
 
 - [Paused services deploy at zero replicas until a deliberate re-enable](adr/paused_services_default_disabled_adr.md)
 - [Deploy source binding and image retention](adr/deploy_source_binding_and_image_retention_adr.md): `cluster-utils deploy` stops unless the deployed files equal `origin/main` (break-glass needs a reason), and `disk-cleanup` tags service-spec and newest digests so no prune deletes pinned images (tests in `tests/test_image_retention_script.py`; the gate's tests live in the nested cluster-utils repository).
@@ -81,6 +81,7 @@
 ## Configuration and secrets
 
 - [Android signing key custody policy](adr/openbao_android_signing_custody_adr.md): application-specific OpenBao permissions, effective policy verification and rollback.
+- [TechDocs and Backstage catalog files](adr/techdocs_backstage_adr.md): `docs/index.md` as the published entry point, link rules and the strict build (tests in `tests/test_docs_site.py`).
 - [Private deployment directory](homelab-private.md): `HOMELAB_PRIVATE_DIR`, the files each stack expects there, and the templates in `examples/homelab-private/`.
 - [Required-variable messages in stack files](adr/swarm_interpolation_required_message_adr.md): `docker stack deploy` reads a hyphen in a `${VAR:?message}` as the default operator; messages stay hyphen-free, guarded by `tests/test_stack_interpolation_messages.py`.
 - [PR-Agent CI review](adr/pr_agent_ci_adr.md): A2A review server behind LiteLLM, the `scripts/pr-agent-review.py` client, tailnet-only reachability and key renewal.
@@ -93,22 +94,52 @@
 - [Trust Agent dependency routing](adr/trust_agent_dependency_routing_adr.md): exact TLS aliases on the existing isolated Traefik overlay avoid local Tailscale hairpin failures without widening service networks.
 - [Traefik immutable image pin](adr/traefik_image_pin_adr.md): configuration-only deployments retain the reviewed proxy image digest.
 - [Grafana managed ingress alert routing](adr/grafana_managed_ingress_alert_routing_adr.md): alert routing for managed ingress.
-- [Node root filesystem alerts](adr/node_root_filesystem_alerts_adr.md): warning and critical free-space alerts for every node root filesystem.
+- [Node root filesystem alerts](adr/node_root_filesystem_alerts_adr.md): warning and critical free-space alerts for every node root filesystem and for the Docker data disk of the storage node (tests in `tests/grafana/test_docker_data_disk_rules.py`).
 - [Physical drive health](adr/drive_health_monitoring_adr.md): `tools/drive-health` SMART textfile metrics, plain-language states from one wording source, their thresholds and sources, the `drive-health` dashboard and alert group, install and rollback (tests in `tools/drive-health/tests`).
 - [Volcano Prometheus jobs disabled](adr/prometheus_volcano_targets_disabled_adr.md): retired Kubernetes scrape jobs commented out; deploy needs a `CONFIG_VERSION` bump.
 - [Authelia backup direct discovery](adr/authelia_backup_direct_discovery_adr.md): how the backup finds its target.
 
+## Further decision records
+
+- [Authelia to Keycloak forwardAuth migration](adr/authelia_to_keycloak_forwardauth_adr.md)
+- [ComfyUI rclone cache retention](adr/comfyui_cache_retention_adr.md)
+- [Crash-loop sentinel rollout](adr/crash_loop_sentinel_rollout_adr.md)
+- [Firefly III upload backup placement and Firefly pin](adr/firefly_upload_backup_placement_adr.md)
+- [Gatus probes follow the client path and must be able to fail](adr/gatus_checks_must_fail_adr.md)
+- [Grafana queries Loki directly on the overlay network](adr/grafana_loki_direct_datasource_adr.md)
+- [Remove the Infinity vector database](adr/infinity_removal_adr.md)
+- [Jackett stack definition](adr/jackett_stack_definition_adr.md)
+- [Keycloak runs from a pre-built image with `start --optimized`](adr/keycloak_optimized_image_adr.md)
+- [Keycloak is pinned to the storage-manager node](adr/keycloak_pinned_placement_adr.md)
+- [Versioned LiteLLM upgrades](adr/litellm_versioned_upgrade_adr.md)
+- [Loki log durability through scheduled GCS archives](adr/loki_gcs_durability_adr.md)
+- [Loki stores chunks and index natively in GCS](adr/loki_gcs_native_storage_adr.md)
+- [Loki primary store is local; GCS is a write-only backup; a second node holds a warm copy](adr/loki_local_primary_backup_adr.md)
+- [Loki is pinned to the storage-manager nodes](adr/loki_pinned_placement_adr.md)
+- [MLflow authentication through the mlflow-oidc-auth plugin](adr/mlflow_oidc_auth_adr.md)
+- [Pooler orphan connections and role connection limits](adr/pooler_orphan_connection_limits_adr.md)
+- [Portainer data on a local volume on the Swarm leader](adr/portainer_local_storage_adr.md)
+- [Pooled databases opt out of the server-wide idle session timeout](adr/postgres_pooled_idle_session_adr.md)
+- [Pre-commit dotenv-linter without image builds](adr/pre_commit_dotenv_linter_prebuilt_adr.md)
+- [Private indicator guard](adr/private_indicator_guard_adr.md)
+- [Private static journey hosting](adr/private_static_journey_adr.md)
+- [Scoped Rust recovery controller rollout](adr/rclone_fixer_rust_rollout_adr.md)
+- [RustFS single-node storage](adr/rustfs_single_node_storage_adr.md)
+- [Independent secret gates in Linux CI](adr/secret_scan_ci_adr.md)
+- [Grafana-managed alerts for task churn, log storms and Loki archives](adr/workload_churn_log_storm_alerts_adr.md)
+
 ## Troubleshooting notes
 
-Small, generic notes in [troubleshoot/](troubleshoot/); the vault sync turns their links into wikilinks.
+Small, generic notes in [troubleshoot/](https://github.com/FarDust/homelab-stack/tree/main/docs/troubleshoot); the vault sync turns their links into wikilinks.
 
 - Database pooling: [pool versus server idle-session timeout](troubleshoot/postgres-client-pool-vs-server-idle-session-timeout.md), [triage](troubleshoot/postgres-idle-session-timeout-triage.md), [pool liveness settings](troubleshoot/connection-pool-liveness-settings.md), [warning printed by every credentialless client](troubleshoot/warning-printed-by-every-credentialless-client.md).
 - Secrets in output: [`docker stack config` prints resolved secrets](troubleshoot/docker-stack-config-prints-resolved-secrets.md), [scrubbing a leaked secret](troubleshoot/scrubbing-a-leaked-secret-from-transcripts.md).
 - Docker networking: [published ports unreachable from containers (Docker 29.8)](troubleshoot/docker-29-8-published-ports-unreachable-from-containers.md), [gwbridge ingress DNAT remediation](troubleshoot/gwbridge-ingress-dnat-remediation.md), [gwbridge return routing](troubleshoot/docker-gwbridge-return-routing.md), [reversible live network changes](troubleshoot/dead-man-switch-for-live-network-changes.md).
 - LiteLLM local fallback: [design](troubleshoot/litellm-local-text-only-fallback-design.md), [tool requests excluded](troubleshoot/litellm-tool-requests-excluded-from-local-fallback.md), [testing egress cost](troubleshoot/litellm-fallback-testing-egress-cost.md), [config version rollback](troubleshoot/litellm-config-version-rollback.md), [cold start versus caller timeout](troubleshoot/local-model-cold-start-versus-caller-timeout.md).
+- Storage: [Loki failover restore](troubleshoot/loki-failover-restore.md), [rclone volumes](troubleshoot/rclone.md).
 - Disk I/O: [ephemeral test databases belong in memory](troubleshoot/ephemeral-test-databases-belong-in-memory.md).
 - Node loss and the WSL node: [node loss with a retained boot volume](troubleshoot/node-loss-with-retained-boot-volume.md), [capacity retry loops](troubleshoot/capacity-retry-loops-need-caps-and-fail-closed-state.md), [data disk after a WSL VM rebuild](troubleshoot/wsl-ephemeral-node-data-disk-after-vm-rebuild.md), [exec failure is not guest down](troubleshoot/wsl-exec-failure-is-not-guest-down.md), [WSL and Tailscale MTU black hole](troubleshoot/wsl-tailscale-mtu-black-hole.md).
 
 ## Examples
 
-Review-only compose fragments in [examples/](examples/): Pterodactyl DB rotation, panel v1 upgrade overlay, Wings GCS backup volume and native GCS S3 settings. Merge them into the reconciled live stack; never deploy them alone.
+Review-only compose fragments in [examples/](https://github.com/FarDust/homelab-stack/tree/main/docs/examples): Pterodactyl DB rotation, panel v1 upgrade overlay, Wings GCS backup volume and native GCS S3 settings. Merge them into the reconciled live stack; never deploy them alone.

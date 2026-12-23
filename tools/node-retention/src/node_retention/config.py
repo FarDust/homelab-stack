@@ -135,6 +135,9 @@ class Settings(BaseSettings):
     # JSON list of open PR numbers (`[201, 382]`) written by whatever has GitHub access; absent or older than
     # `open_prs_max_age_hours` means unknown, and every dir tied to any PR number is then kept.
     open_prs_file: Path | None = None
+    # Repository of each open PR and the repositories the feed covers (`open-prs.detail.json` of tools/open-prs-feed).
+    # Unset: `<open_prs_file stem>.detail.json` beside it. Missing or stale: a PR number protects in any repository.
+    open_prs_detail_file: Path | None = None
     open_prs_max_age_hours: float = 2.0
     # Images that must never be pruned, as reference -> expected image id (`sha256:...`). Empty by default: the
     # real mapping comes from the node's private settings (JSON in NODE_RETENTION_PROTECTED_IMAGE_REFS).
@@ -243,6 +246,12 @@ class Settings(BaseSettings):
             )
         ]
         return any(is_within(path, r) and path != r for r in roots)
+
+    @property
+    def open_prs_detail_path(self) -> Path | None:
+        if self.open_prs_detail_file is not None or self.open_prs_file is None:
+            return self.open_prs_detail_file
+        return self.open_prs_file.with_name(f"{self.open_prs_file.stem}.detail.json")
 
     @property
     def shm_cap_bytes(self) -> int:

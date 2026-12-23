@@ -72,7 +72,9 @@ only) and once a day in `full` mode. In both modes it first tags the images that
 If any part of building the keep set fails, the run stops before anything is released or pruned: `docker info`,
 `service ls` or `service inspect` on a manager, or a single `docker tag`.
 
-`full` mode then does two more things:
+`full` mode first reads node-retention's `verify-images` answer from the node's textfile directory. When the file exists
+and the answer is not a fresh 1, it stops with exit 1 before any release or prune (issue 123,
+[node_disk_retention_adr.md](node_disk_retention_adr.md), amendment 0.17.0). It then does two more things:
 
 - It releases retained tags that are no longer wanted, but only for images older than `RELEASE_AFTER_HOURS` (72),
   the same age rule the prune applies.

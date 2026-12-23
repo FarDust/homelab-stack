@@ -5,7 +5,9 @@
 # Modes:
 #   serve    run busybox crond with VB_BACKUP_SCHEDULE (backup) and VB_VERIFY_SCHEDULE (verify)
 #   run      back up every volume mounted under VB_SOURCE_ROOT plus the database dump spool
-#   verify   repository check, restore check of VB_VERIFY_TAGS, then retention (forget --prune)
+#   verify   repository check, restore check of VB_VERIFY_TAGS, content check of VB_FDROID_TAGS, then retention
+#            (forget --prune)
+#   drill    content check of VB_FDROID_TAGS that reads every APK the signed index lists (after a change, on demand)
 set -eu
 
 SOURCE_ROOT=${VB_SOURCE_ROOT:-/source}
@@ -22,6 +24,12 @@ PSI_MAX=${VB_PSI_MAX_AVG60:-60}
 PSI_DEADLINE=${VB_PSI_DEADLINE_SECONDS:-5400}
 VERIFY_ROOT=${VB_VERIFY_ROOT:-/verify}
 VERIFY_TAGS=${VB_VERIFY_TAGS:-}
+# Volumes that hold an F-Droid repository: too large for the restore tmpfs, so their files are streamed and compared
+# with the SHA-256 values of the index. The weekly check reads this many APKs, a different window each week.
+FDROID_TAGS=${VB_FDROID_TAGS:-}
+FDROID_REPO=${VB_FDROID_REPO_DIR:-www/repo}
+FDROID_SAMPLE=${VB_FDROID_SAMPLE:-8}
+WORK_DIR=${VB_WORK_DIR:-/tmp}
 READ_SUBSET=${VB_VERIFY_READ_SUBSET:-1/20}
 KEEP_DAILY=${VB_KEEP_DAILY:-7}
 KEEP_WEEKLY=${VB_KEEP_WEEKLY:-5}
@@ -61,6 +69,13 @@ emit_metrics() {
       succ=0; [ -s "$STATE_DIR/$base.success" ] && read -r succ < "$STATE_DIR/$base.success"
       echo "node_volume_backup_last_run_success{host=\"$HOST_TAG\",kind=\"$kind\",source=\"$src\"} $ok"
       echo "node_volume_backup_last_success_timestamp_seconds{host=\"$HOST_TAG\",kind=\"$kind\",source=\"$src\"} $succ"
+    done
+    echo '# HELP node_volume_backup_source_bytes Bytes the source used on disk at its last successful backup.'
+    echo '# TYPE node_volume_backup_source_bytes gauge'
+    for f in "$STATE_DIR"/*.bytes; do
+      [ -e "$f" ] || continue
+      read -r bytes < "$f"
+      echo "node_volume_backup_source_bytes{host=\"$HOST_TAG\",source=\"$(basename "$f" .bytes)\"} $bytes"
     done
   } > "$tmp" && mv -f "$tmp" "$METRICS_FILE"
 }
@@ -108,6 +123,11 @@ backup_path() {
   log "$1: snapshot $snap $(printf '%s\n' "$out" | grep '^Added' || true)"
 }
 
+record_size() {
+  # record_size <source> <path>; no number is published when du cannot read the whole tree.
+  if kib=$(du -sk "$2"); then echo $(( ${kib%%[!0-9]*} * 1024 )) > "$STATE_DIR/$1.bytes"; else log "ERROR: cannot size $1"; rm -f "$STATE_DIR/$1.bytes"; fi
+}
+
 run_backup() {
   failed=0
   wait_for_io_headroom || { log "ERROR: io pressure stayed above $PSI_MAX for ${PSI_DEADLINE}s"; record backup io-gate 0; emit_metrics; exit 1; }
@@ -122,7 +142,7 @@ run_backup() {
       *" $name "*) stable_copy "$name" || { log "ERROR: $name never quiesced"; record backup "$name" 0; failed=1; continue; }
                    path="$STABLE_ROOT/$name" ;;
     esac
-    if backup_path "$name" "$path"; then record backup "$name" 1; else record backup "$name" 0; failed=1; fi
+    if backup_path "$name" "$path"; then record backup "$name" 1; record_size "$name" "$path"; else record backup "$name" 0; failed=1; fi
     rm -rf "${STABLE_ROOT:?}/$name"
   done
   [ "$found" -gt 0 ] || { log "ERROR: no sources under $SOURCE_ROOT"; failed=1; }
@@ -140,6 +160,62 @@ run_backup() {
   log "backup complete"
 }
 
+snapshot_sha256() {
+  # snapshot_sha256 <tag> <path>; a failed or partial dump gives no hash, never the hash of a truncated stream.
+  rm -f "$WORK_DIR/dump.failed"
+  { restic dump --retry-lock "$RESTIC_RETRY_LOCK" --host "$HOST_TAG" --tag "$1" latest "$2" 2>>"$WORK_DIR/fdroid.log" \
+      || : > "$WORK_DIR/dump.failed"; } | sha256sum | cut -c1-64 > "$WORK_DIR/dump.sha256"
+  [ ! -e "$WORK_DIR/dump.failed" ] && cat "$WORK_DIR/dump.sha256"
+}
+
+check_fdroid() {
+  # check_fdroid <tag> <sample, 0 = every APK>
+  # entry.json (its signed copy is entry.jar) names the index and its hash; the index names every APK and its hash.
+  tag=$1; sample=$2; repo="$SOURCE_ROOT/$tag/$FDROID_REPO"
+  : > "$WORK_DIR/fdroid.log"
+  restic dump --retry-lock "$RESTIC_RETRY_LOCK" --host "$HOST_TAG" --tag "$tag" latest "$repo/entry.json" > "$WORK_DIR/entry.json" 2>>"$WORK_DIR/fdroid.log" \
+    || { log "ERROR: $tag: no entry.json in the snapshot"; return 1; }
+  restic dump --retry-lock "$RESTIC_RETRY_LOCK" --host "$HOST_TAG" --tag "$tag" latest "$repo/index-v2.json" > "$WORK_DIR/index.json" 2>>"$WORK_DIR/fdroid.log" \
+    || { log "ERROR: $tag: no index-v2.json in the snapshot"; return 1; }
+  want=$(tr -d ' \n\r\t' < "$WORK_DIR/entry.json" | grep -o '"name":"/index-v2.json","sha256":"[0-9a-f]\{64\}"' | grep -o '[0-9a-f]\{64\}') || want=
+  [ -n "$want" ] && [ "$(sha256sum < "$WORK_DIR/index.json" | cut -c1-64)" = "$want" ] \
+    || { log "ERROR: $tag: index-v2.json does not match entry.json"; return 1; }
+  tr -d ' \n\r\t' < "$WORK_DIR/index.json" > "$WORK_DIR/index.min"
+  grep -o '"name":"/[^"/]*\.apk","sha256":"[0-9a-f]\{64\}"' "$WORK_DIR/index.min" | sed 's/^"name":"\/\(.*\)","sha256":"\(.*\)"$/\2 \1/' | sort -u > "$WORK_DIR/apks" || true
+  total=$(wc -l < "$WORK_DIR/apks")
+  named=$(grep -o '"name":"/[^"]*\.apk"' "$WORK_DIR/index.min" | sort -u | wc -l)
+  [ "$total" -gt 0 ] && [ "$total" -eq "$named" ] || { log "ERROR: $tag: read $total of the $named APKs the index names"; return 1; }
+  restic ls --retry-lock "$RESTIC_RETRY_LOCK" --host "$HOST_TAG" --tag "$tag" latest "$repo" > "$WORK_DIR/files" 2>>"$WORK_DIR/fdroid.log" \
+    || { log "ERROR: $tag: cannot list the snapshot"; return 1; }
+  if [ "$sample" -eq 0 ] || [ "$sample" -ge "$total" ]; then sample=$total; first=0; else first=$(( $(date +%s) / 604800 * sample % total )); fi
+  bad=0; row=0; read_apks=0
+  while read -r sha apk; do
+    offset=$(( (row - first + total) % total )); row=$((row + 1))
+    grep -qxF "$repo/$apk" "$WORK_DIR/files" || { log "ERROR: $tag: $apk is in the index but not in the snapshot"; bad=1; continue; }
+    [ "$offset" -lt "$sample" ] || continue
+    got=$(snapshot_sha256 "$tag" "$repo/$apk" < /dev/null) || got="unreadable"
+    if [ "$got" = "$sha" ]; then read_apks=$((read_apks + 1)); else log "ERROR: $tag: $apk is $got, the index says $sha"; bad=1; fi
+  done < "$WORK_DIR/apks"
+  [ "$bad" = 0 ] || return 1
+  log "$tag: index matches entry.json, $total APKs present, $read_apks read back with the SHA-256 of the index"
+}
+
+verify_fdroid_tags() {
+  # verify_fdroid_tags <sample>
+  for tag in $FDROID_TAGS; do
+    if check_fdroid "$tag" "$1"; then record verify "$tag" 1; else log "ERROR: $tag content check failed: $(tail -n 2 "$WORK_DIR/fdroid.log" | tr '\n' ' ')"; record verify "$tag" 0; failed=1; fi
+  done
+}
+
+run_drill() {
+  failed=0
+  [ -n "$FDROID_TAGS" ] || { log "ERROR: VB_FDROID_TAGS is empty"; exit 1; }
+  verify_fdroid_tags 0
+  emit_metrics
+  [ "$failed" = 0 ] || exit 1
+  log "drill complete"
+}
+
 run_verify() {
   failed=0
   if restic check --retry-lock "$RESTIC_RETRY_LOCK" --read-data-subset="$READ_SUBSET" >/tmp/check.log 2>&1; then record verify repository 1; else log "ERROR: restic check: $(tail -n 3 /tmp/check.log | tr '\n' ' ')"; record verify repository 0; failed=1; fi
@@ -154,6 +230,7 @@ run_verify() {
     fi
     rm -rf "${VERIFY_ROOT:?}/$tag"
   done
+  verify_fdroid_tags "$FDROID_SAMPLE"
   # Retention runs only after a clean check, so a damaged repository is never pruned further.
   if [ "$failed" = 0 ]; then
     if restic forget --retry-lock "$RESTIC_RETRY_LOCK" --host "$HOST_TAG" --group-by host,tags --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" --prune >/tmp/forget.log 2>&1; then
@@ -183,5 +260,6 @@ case "${1:-}" in
     ;;
   run) run_backup ;;
   verify) run_verify ;;
-  *) echo "usage: $0 {serve|run|verify}" >&2; exit 2 ;;
+  drill) run_drill ;;
+  *) echo "usage: $0 {serve|run|verify|drill}" >&2; exit 2 ;;
 esac

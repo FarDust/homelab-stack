@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from node_retention.domain.models import OutputPartition, ProjectScan, StaleFiles, TreeProvenance, TreeStats
+from node_retention.domain.rules import OpenPrs
 
 
 class FileSystem(Protocol):
@@ -138,8 +139,8 @@ class JobLedger(Protocol):
 
 
 class OpenPullRequests(Protocol):
-    def numbers(self) -> set[int] | None:
-        """PR numbers that are open in the repositories CI runs for, or None when that is unknown.
+    def open_prs(self) -> OpenPrs | None:
+        """PRs that are open in the repositories CI runs for, or None when that is unknown.
 
         Unknown is a valid answer: the node may have no GitHub credentials. Callers then protect every path
         tied to any PR number (fail closed).
