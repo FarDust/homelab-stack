@@ -99,14 +99,17 @@ class IdleRelease:
         self._requested = False
 
     def step(self) -> bool:
-        """Poll once; return True when a release was requested."""
+        """Poll once; return True when a release was requested. An outage restarts the period."""
         now = self._clock()
         try:
-            seen = self._comfy.snapshot()
+            return self._poll(now)
         except ComfyUnavailable:
             self._active_at = now
             self._requested = False
             raise
+
+    def _poll(self, now: float) -> bool:
+        seen = self._comfy.snapshot()
         if seen.queued or seen.last_job != self._last_job:
             self._last_job = seen.last_job
             self._active_at = now

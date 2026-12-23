@@ -92,6 +92,21 @@ def test_an_outage_restarts_the_idle_period(rig) -> None:
     assert fake.releases == 0
 
 
+def test_a_failed_release_request_waits_a_full_period_again(rig, monkeypatch) -> None:
+    """A /free call that fails is an outage too, not a reason to retry every poll."""
+    fake, at = rig
+
+    def fail() -> None:
+        raise idle_release.ComfyUnavailable("down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fake, "release", fail)
+        with pytest.raises(idle_release.ComfyUnavailable):
+            at(600)
+    assert not at(630)
+    assert at(1200)
+
+
 def test_an_ineffective_release_is_reported_and_retried(rig, caplog) -> None:
     """Memory that stays allocated is an error in the log, retried one period later."""
     fake, at = rig
