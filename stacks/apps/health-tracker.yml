@@ -5,7 +5,8 @@ version: '3.9'
 # audience health-tracker-api); no oauth2-proxy, no public route.
 #
 # Environment (.env on the deploying manager): HEALTH_TRACKER_IMAGE (image with digest), LOCAL_DOMAIN,
-#   HEALTH_TRACKER_ENABLED_SUBS (JSON list of OIDC subjects allowed through the dark launch flag, empty list = nobody).
+#   HEALTH_TRACKER_ENABLED_SUBS (JSON list of OIDC subjects allowed through the dark launch flag; an empty list
+#   admits every valid token, so keep it non-empty), HEALTH_TRACKER_SUBJECT_ALIASES (JSON map agent subject -> owner subject).
 # Swarm secrets: health_tracker_db_dsn_v<N> (secrets/health-tracker/postgres_dsn, cluster-utils db write-dsn,
 #   created with docker secret create); health_tracker_s3_access_key / _secret_key (files in secrets/health-tracker/,
 #   bucket-scoped RustFS user, not the RustFS root key).
@@ -42,7 +43,8 @@ services:
       HEALTH_TRACKER_S3_SECRET_KEY_FILE: /run/secrets/health_tracker_s3_secret_key
       HEALTH_TRACKER_OIDC_ISSUERS: https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore
       HEALTH_TRACKER_OIDC_AUDIENCES: health-tracker-api
-      HEALTH_TRACKER_ENABLED_SUBS: ${HEALTH_TRACKER_ENABLED_SUBS:-[]}
+      HEALTH_TRACKER_ENABLED_SUBS: ${HEALTH_TRACKER_ENABLED_SUBS?err}
+      HEALTH_TRACKER_SUBJECT_ALIASES: ${HEALTH_TRACKER_SUBJECT_ALIASES?err}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status == 200 else 1)"]
       interval: 30s

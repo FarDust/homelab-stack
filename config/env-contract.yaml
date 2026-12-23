@@ -922,9 +922,8 @@ variables:
   owner: apps/health-tracker
   used_by:
   - apps/health-tracker
-  required: false
-  default: '[]'
-  description: JSON list of OIDC subjects the Health Tracker API admits (dark launch allow-list); empty admits nobody.
+  required: true
+  description: JSON list of OIDC subjects the Health Tracker API admits (dark launch allow-list); an empty list admits every valid token.
   example: '["subject-id"]'
 - name: HEALTH_TRACKER_IMAGE
   kind: literal
@@ -934,6 +933,14 @@ variables:
   required: true
   description: Health Tracker backend image (tag and digest), built and pushed by the application's release procedure.
   example: your_health_tracker_image_reference
+- name: HEALTH_TRACKER_SUBJECT_ALIASES
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: JSON map from a service-account subject to the owner subject whose rows it reads and writes.
+  example: '{"agent-subject": "owner-subject"}'
 - name: HEALTH_TRACKER_S3_SECRET_VERSION
   kind: literal
   owner: apps/health-tracker
