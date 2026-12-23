@@ -97,6 +97,8 @@ def test_billing_alert_becomes_structured_event():
     "mx.google.com; dkim=pass header.i=@google.com header.s=20230601 header.b=ab; spf=pass smtp.mailfrom=x@google.com",
     "mx.google.com; dkim=pass (2048-bit key) header.d=google.com; dmarc=pass (p=REJECT) header.from=google.com",
     "mx.google.com; dkim=fail header.i=@other.test; dkim=pass header.i=@google.com",
+    'mx.google.com;\r\n       dkim=pass header.i=@google.com header.s=20230601 header.b="F+2O9/qd";\r\n       spf=pass (x) smtp.mailfrom=x',
+    "mx.google.com; dkim=neutral (body hash did not verify) header.i=@list.test header.b=a; dkim=pass header.i=@google.com",
 ])
 def test_google_signature_is_authenticated(auth):
     assert event_of(run("Sanitize", [message(auth=auth)]))["sender_authenticated"] is True
@@ -117,6 +119,15 @@ def test_google_signature_is_authenticated(auth):
     "mx.google.com; dkim=pass header.i=a header.i=@google.com b@evil.test",
     "mx.google.com; dkim=pass header.i=@evil.test header.d=google.com",
     "mx.google.com; spf=pass (open ; dkim=pass header.i=@google.com",
+    # Quoted, escaped or bare text of the sender after the DKIM results.
+    'mx.google.com; spf=pass (domain of "a) ; dkim=pass header.i=@google.com ; (b"@evil.test designates x) smtp.mailfrom=y',
+    'mx.google.com; spf=pass (a " ) ; dkim=pass header.i=@google.com ; ( " b)',
+    "mx.google.com; spf=pass smtp.mailfrom=a; dkim=pass header.i=@google.com ;b@evil.test",
+    "mx.google.com; dkim=pass header.i=@goo\\xgle.com",
+    "mx.google.com; dkim=pass header.i=@goo(x)gle.com",
+    'mx.google.com; dkim=pass header.i=@evil.test header.b="header.i=@google.com"',
+    'mx.google.com; dkim=pass header.b="x header.i=@google.com y"',
+    "mx.google.com; dkim=pass header.s=1",
     # A header written by another server.
     "mx.evil.test; dkim=pass header.i=@google.com",
 ])
@@ -144,9 +155,9 @@ def test_invisible_characters_and_entities_are_removed():
     invisible = "".join(chr(c) for c in (
         0x00AD, 0x034F, 0x061C, 0x115F, 0x180E, 0x200B, 0x202E, 0x2028, 0x2066, 0x2069, 0x206F, 0x3164, 0xFE0F, 0xFEFF,
         0xE0001, 0xE0041, 0xE007F))
-    text = "a" + invisible + "b &lt;i&gt; &#96;x&#96; &amp;lt; R&amp;D Q&A \U0001F600"
+    text = "a" + invisible + "b &lt;i&gt; &#96;x&#96; &amp;lt; &ltu &#60 R&amp;D Q&A \U0001F600"
     event = event_of(run("Sanitize", [message(subject=text, snippet=text)]))
-    assert event["subject"] == event["snippet"] == "a b i x lt; R&D Q&A \U0001F600"
+    assert event["subject"] == event["snippet"] == "a b i x lt; ltu #60 R&D Q&A \U0001F600"
     assert event_of(run("Sanitize", [message(subject="\U0001F600" * 200)]))["subject"] == "\U0001F600" * 160
 
 
