@@ -131,6 +131,10 @@ def test_entrypoint_starts_with_a_token_and_an_https_base(tmp_path):
         ("sk-lm-test-value", "", "empty base"),
         ("sk-lm-test-value", "http://example.invalid:1234/v1", "plain http base"),
         ("sk-lm-test-value", "https://example.invalid:1234", "base without /v1"),
+        ("   ", "https://example.invalid:1234/v1", "whitespace-only token"),
+        ("sk-lm-test value", "https://example.invalid:1234/v1", "token containing whitespace"),
+        ("sk-lm-test-value", "https:///v1", "empty host"),
+        ("sk-lm-test-value", "https://exa mple.invalid/v1", "whitespace in base"),
     ],
 )
 def test_entrypoint_refuses_to_start_on_missing_or_malformed_input(tmp_path, token, base, reason):

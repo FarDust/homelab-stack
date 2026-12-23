@@ -549,12 +549,12 @@ services:
         # Fail closed: an unset LM Studio endpoint or token would let LiteLLM fall back to the
         # default OpenAI base (docs/adr/litellm_lmstudio_delta_flyer_adr.md); refuse to start instead.
         LMSTUDIO_DELTA_FLYER_API_KEY="$$(cat /run/secrets/litellm_lmstudio_delta_flyer_api_key)" || exit 78
-        if [ -z "$$LMSTUDIO_DELTA_FLYER_API_KEY" ]; then
-          echo "litellm: LM Studio token secret is empty; refusing to start" >&2
-          exit 78
-        fi
+        case "$$LMSTUDIO_DELTA_FLYER_API_KEY" in
+          ""|*[[:space:]]*) echo "litellm: LM Studio token secret is empty or contains whitespace; refusing to start" >&2; exit 78 ;;
+        esac
         case "$$LMSTUDIO_DELTA_FLYER_API_BASE" in
-          https://*/v1) ;;
+          *[[:space:]]*) echo "litellm: LMSTUDIO_DELTA_FLYER_API_BASE contains whitespace; refusing to start" >&2; exit 78 ;;
+          https://[!/]*/v1) ;;
           *) echo "litellm: LMSTUDIO_DELTA_FLYER_API_BASE must be an https URL ending in /v1; refusing to start" >&2; exit 78 ;;
         esac
         export LMSTUDIO_DELTA_FLYER_API_KEY
