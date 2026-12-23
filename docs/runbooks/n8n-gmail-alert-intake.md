@@ -6,17 +6,17 @@ Decision and design: `docs/adr/n8n_gmail_alert_intake_adr.md`. The workflow is c
 
 1. Google Cloud console, project `personal-stack`: APIs and Services, Library, enable **Gmail API** (free).
 2. Google Auth Platform: audience **External**; add the operator Google account (`$OPERATOR_GOOGLE_EMAIL`) as test user; then **Publish app** so the status is In production (otherwise refresh tokens expire after 7 days). The scope screen lists only `https://www.googleapis.com/auth/gmail.readonly`.
-3. Clients, Create client, type **Web application**, authorized redirect URI exactly `https://n8n.local.tralmor.com/rest/oauth2-credential/callback`. Keep the client id and secret for the next step.
+3. Clients, Create client, type **Web application**, authorized redirect URI exactly `https://n8n.${LOCAL_DOMAIN}/rest/oauth2-credential/callback`. Keep the client id and secret for the next step.
 4. In Gmail create the label `agent-relevant` (optional filter for other mail).
 
 ## n8n side (agent, after step 3)
 
-1. In n8n (`https://n8n.local.tralmor.com`) create a credential **Google OAuth2 API** named `Gmail read-only (gmail.readonly)`, client id and secret from step 3, scope `https://www.googleapis.com/auth/gmail.readonly`, then **Sign in with Google** (Gabriel's single consent click; the "unverified app" warning is expected, choose Advanced, continue).
+1. In n8n (`https://n8n.${LOCAL_DOMAIN}`) create a credential **Google OAuth2 API** named `Gmail read-only (gmail.readonly)`, client id and secret from step 3, scope `https://www.googleapis.com/auth/gmail.readonly`, then **Sign in with Google** (Gabriel's single consent click; the "unverified app" warning is expected, choose Advanced, continue).
 2. Create a **Header Auth** credential `Gmail intake feed header` (header `X-Feed-Key`, a generated value kept in gopass `n8n/gmail-intake-feed-key`).
 3. Import `stacks/productivity/configs/n8n/workflows/gmail-alert-intake.workflow.json` with the n8n CLI inside the service container (as in the 2026-11-27 Notification Forwarder change), replace the two `PLACEHOLDER_*` credential ids with the real ones, set the workflow's error workflow to itself, publish it.
-4. Verify: run once from the editor, check `GET /webhook/gmail-intake-feed` returns the queued billing alert, acknowledge it with POST `/webhook/gmail-intake-ack`.
+4. Verify with a message of your own: send a mail to the account and put the label `agent-relevant` on it. Within two minutes `GET /webhook/gmail-intake-feed` lists it. Deliver it to the team mailbox, confirm the receipt, and only then send its id to `POST /webhook/gmail-intake-ack`; the answer names it under `acknowledged` and the next feed call no longer lists it. Leave real billing alerts in the feed until the poller delivers them.
 
 ## Operating
 
-- Failure signals: `intake_failure` events in the feed, n8n execution list. `invalid_grant` means reconnect the credential.
+- Failure signals: `intake_failure` events in the feed, n8n execution list. Equal errors share one event an hour. Stored events are visible in n8n under Data tables, `gmail_alert_intake`. `invalid_grant` means reconnect the credential.
 - Rollback: see the ADR.

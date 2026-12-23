@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add the n8n Gmail alert intake workflow (inactive): read-only `gmail.readonly` polling through the generic Google OAuth2 credential, sanitized structured events with dedupe, header-auth feed and ack webhooks for the team poller, failure events, fixture tests and a runbook. See `docs/adr/n8n_gmail_alert_intake_adr.md`.
+- Add the n8n Gmail alert intake workflow (inactive): read-only `gmail.readonly` polling through the generic Google OAuth2 credential, sanitized structured events stored as rows of an n8n Data Table with dedupe, header-auth feed and ack webhooks for the team poller, failure events, fixture tests and a runbook. See `docs/adr/n8n_gmail_alert_intake_adr.md`.
 
 - Add the LiteLLM LM Studio wiring: the `litellm` service gets `LMSTUDIO_DELTA_FLYER_API_BASE` (required, no default) and the token as the Swarm secret `litellm_lmstudio_delta_flyer_api_key`, fetched at deploy time from trust-agent federated custody (entity `cluster-litellm`). The entrypoint exits 78 when the token is empty or missing or the base is not `https://.../v1`, so the model can never fall back to the default OpenAI endpoint. See `docs/adr/litellm_lmstudio_delta_flyer_adr.md`. Rollback: redeploy the previous `llms-governance` litellm spec.
 
