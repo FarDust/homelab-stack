@@ -38,7 +38,7 @@ class ProcessUsage:
 
 @dataclass(frozen=True)
 class ProcessTreeUsage:
-    """What the descendants of one named root process (every `codex.exe`) hold, from one process-table pass."""
+    """What the descendants of one named root process (every `codex.exe`) hold."""
 
     roots: int
     descendants: int

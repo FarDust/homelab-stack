@@ -146,6 +146,11 @@ def test_unreadable_node_processes_are_counted_not_hidden(monkeypatch: pytest.Mo
     assert result == ProcessTreeUsage(1, 2, GIB, unreadable=1)
 
 
+def test_a_descendant_with_an_unreadable_name_counts_as_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = read(monkeypatch, Proc(10, 1, "codex.exe"), Proc(11, 10, psutil.AccessDenied(11)))
+    assert result == ProcessTreeUsage(1, 1, 0, unreadable=1)
+
+
 def test_processes_that_exit_during_the_read_do_not_abort_it(monkeypatch: pytest.MonkeyPatch) -> None:
     gone_root = Proc(20, 1, "codex.exe")
     gone_root.gone = True
@@ -255,6 +260,8 @@ def test_settings_default_on_and_kill_switch(monkeypatch: pytest.MonkeyPatch, tm
 
     monkeypatch.setenv("MEMORY_GUARD_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("MEMORY_GUARD_ALERT_COMMAND", "echo|{message}")
-    assert build_check(Settings())._codex_tree is not None
+    check = build_check(Settings())
+    assert check._codex_tree is not None
+    assert (check._t.max_codex_descendants, check._t.max_codex_node_bytes) == (150, 8 * GIB)
     monkeypatch.setenv("MEMORY_GUARD_CODEX_FANOUT_ENABLED", "false")
     assert build_check(Settings())._codex_tree is None

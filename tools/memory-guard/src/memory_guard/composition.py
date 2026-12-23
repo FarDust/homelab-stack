@@ -40,8 +40,8 @@ def build_check(settings: Settings) -> CheckMemory:
         settings.max_nonpaged_pct / 100,
         timedelta(hours=settings.nonpaged_reminder_h),
         int(settings.nonpaged_growth_gb * GIB),
-        settings.codex_max_descendants,
-        int(settings.codex_max_node_gb * GIB),
+        max_codex_descendants=settings.codex_max_descendants,
+        max_codex_node_bytes=int(settings.codex_max_node_gb * GIB),
     )
     probe = WindowsMemoryProbe()
     clock = SystemClock()

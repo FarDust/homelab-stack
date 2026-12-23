@@ -15,7 +15,7 @@ class PsutilProcessTreeProbe:
         self._root = root_name.lower()
 
     def usage(self) -> ProcessTreeUsage | None:
-        """None when no root process runs. A process that exits while it is read is left out."""
+        """None when no root process runs. A process that exits while it is read holds 0 bytes."""
         try:
             roots = {p.pid: p for p in psutil.process_iter() if _name(p) == self._root}
             found = [child for root in roots.values() for child in _descendants(root)]
@@ -24,16 +24,23 @@ class PsutilProcessTreeProbe:
         if not roots:
             return None
         below = {p.pid: p for p in found if p.pid not in roots}
-        node = [_private(p) for p in below.values() if _name(p) in NODE_NAMES]
+        names = {pid: _name(p) for pid, p in below.items()}
+        # A descendant whose name cannot be read may be a node process: it counts as unreadable.
+        node = [
+            _private(below[pid]) if name else None for pid, name in names.items() if name is None or name in NODE_NAMES
+        ]
         known = [value for value in node if value is not None]
         return ProcessTreeUsage(len(roots), len(below), sum(known), len(node) - len(known))
 
 
-def _name(proc: psutil.Process) -> str:
+def _name(proc: psutil.Process) -> str | None:
+    """Lowercase name, empty for a process that has exited, None when it cannot be read."""
     try:
-        return (proc.name() or "").lower()
-    except (psutil.Error, OSError):
+        return proc.name().lower()
+    except psutil.NoSuchProcess:
         return ""
+    except (psutil.Error, OSError):
+        return None
 
 
 def _descendants(root: psutil.Process) -> list[psutil.Process]:
