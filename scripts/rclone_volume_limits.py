@@ -1,0 +1,134 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["typer>=0.15", "rich>=13", "pydantic>=2.10", "httpx>=0.28"]
+# ///
+"""Compare the options Docker records for rclone volumes with the options the rclone plugin applies.
+
+The plugin ignores a create request for a volume it already knows, so `docker volume inspect` can show limits that no
+mount uses. Run as root on the node that holds the mounts. Decision record: docs/adr/rclone_cache_disk_budget_adr.md.
+
+Commands: `check` exits 1 on any difference; `release` drops the plugin's leftover mount references of one volume so that
+Docker can remove it. `release` refuses while a container uses the volume or a cached file still waits for upload.
+"""
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Annotated
+
+import httpx
+import typer
+from pydantic import BaseModel, Field, TypeAdapter
+from rich.console import Console
+
+CACHE_DIR = Path("/var/lib/docker-plugins/rclone/cache")
+SOCKETS = Path("/run/docker/plugins")
+app = typer.Typer(no_args_is_help=True, add_completion=False)
+console = Console(soft_wrap=True)
+
+
+class PluginVolume(BaseModel):
+    """One volume in the plugin's state file."""
+
+    name: str
+    fs: str = ""
+    options: dict[str, str] = Field(default_factory=dict)
+    mounts: list[str] | None = None
+
+
+class DockerVolume(BaseModel):
+    """One volume as Docker records it."""
+
+    name: str = Field(alias="Name")
+    driver: str = Field(alias="Driver")
+    options: dict[str, str] | None = Field(alias="Options")
+
+
+def cache_options(options: dict[str, str]) -> dict[str, str]:
+    """The VFS cache options, with rclone's two spellings reduced to one."""
+    named = {key.replace("-", "_"): value for key, value in options.items()}
+    return {key: value for key, value in named.items() if key.startswith("vfs_cache")}
+
+
+def differences(docker: list[DockerVolume], plugin: list[PluginVolume]) -> list[str]:
+    """Every rclone volume whose cache options differ between Docker and the plugin."""
+    applied = {volume.name: cache_options(volume.options) for volume in plugin}
+    problems = []
+    for volume in docker:
+        if not volume.driver.startswith("rclone"):
+            continue
+        recorded = cache_options(volume.options or {})
+        if volume.name not in applied:
+            problems.append(f"{volume.name}: unknown to the plugin")
+        elif applied[volume.name] != recorded:
+            problems.append(f"{volume.name}: Docker records {recorded}, the plugin applies {applied[volume.name]}")
+    return problems
+
+
+def pending_uploads(meta_root: Path) -> list[Path]:
+    """Cached files under `meta_root` that rclone has not uploaded yet."""
+    if not meta_root.is_dir():
+        return []
+    files = (path for path in sorted(meta_root.rglob("*")) if path.is_file())
+    return [path for path in files if json.loads(path.read_text())["Dirty"]]
+
+
+def read_plugin(cache_dir: Path) -> list[PluginVolume]:
+    """The volumes in the plugin's state file."""
+    return TypeAdapter(list[PluginVolume]).validate_json((cache_dir / "docker-plugin.state").read_bytes())
+
+
+def docker(*args: str) -> str:
+    """Run one Docker command and return its output."""
+    return subprocess.run(["docker", *args], check=True, capture_output=True, text=True, timeout=60).stdout
+
+
+@app.command()
+def check(cache_dir: Path = CACHE_DIR) -> None:
+    """Fail when a volume's recorded cache options are not the ones the plugin applies."""
+    names = docker("volume", "ls", "--quiet").split()
+    volumes = TypeAdapter(list[DockerVolume]).validate_json(docker("volume", "inspect", *names)) if names else []
+    problems = differences(volumes, read_plugin(cache_dir))
+    for problem in problems:
+        console.print(problem, markup=False)
+    if problems:
+        raise typer.Exit(1)
+    console.print("Docker and the rclone plugin agree on the cache options of every rclone volume")
+
+
+@app.command()
+def release(name: Annotated[str, typer.Argument(help="Docker volume name")], cache_dir: Path = CACHE_DIR) -> None:
+    """Drop the leftover mount references of a volume that no container uses."""
+    users = docker("ps", "--all", "--filter", f"volume={name}", "--format", "{{.Names}} ({{.State}})").splitlines()
+    if users:
+        console.print(f"{name} is still used by: {', '.join(users)}", markup=False)
+        raise typer.Exit(1)
+    volume = next((item for item in read_plugin(cache_dir) if item.name == name), None)
+    if volume is None:
+        console.print(f"the plugin does not know {name}", markup=False)
+        raise typer.Exit(1)
+    remote = volume.fs or volume.options["remote"]
+    pending = pending_uploads(cache_dir / "vfsMeta" / remote.replace(":", "/", 1))
+    if pending:
+        console.print(f"{len(pending)} files still wait for upload, first: {pending[0]}", markup=False)
+        raise typer.Exit(1)
+    sockets = list(SOCKETS.glob("*/rclone.sock"))
+    if len(sockets) != 1:
+        console.print(f"expected one rclone plugin socket, found {len(sockets)}")
+        raise typer.Exit(1)
+    with httpx.Client(transport=httpx.HTTPTransport(uds=str(sockets[0])), base_url="http://plugin", timeout=60) as client:
+        for mount in volume.mounts or []:
+            answer = client.post("/VolumeDriver.Unmount", json={"Name": name, "ID": mount})
+            answer.raise_for_status()
+            if error := answer.json().get("Err"):
+                raise RuntimeError(f"the plugin refused to release {name}: {error}")
+    left = next(item for item in read_plugin(cache_dir) if item.name == name).mounts or []
+    if left:
+        console.print(f"{len(left)} mount references are left on {name}", markup=False)
+        raise typer.Exit(1)
+    console.print(f"released {len(volume.mounts or [])} mount references of {name}", markup=False)
+
+
+if __name__ == "__main__":
+    app()

@@ -16,6 +16,21 @@ Use [the recovery controller's textfile metrics](../adr/rclone_fixer_rust_rollou
 This is usually caused by a corrupted or inconsistent state file, often due to unclean shutdowns. The state file may contain stale or invalid mount entries, which block the plugin from enabling or operating correctly.
 
 
+## Volume options that never took effect
+
+`docker volume inspect` shows what Docker recorded, not what the plugin applies: the plugin ignores a create request for a volume it already knows. Compare the two on the node that holds the mounts (exit 1 means they differ):
+
+```sh
+sudo uv run --script scripts/rclone_volume_limits.py check
+```
+
+To apply new options, recreate the volume. The data stays in the bucket and the local cache files are reused.
+
+1. Stop every service that uses the volume (`docker service scale <service>=0`) and wait until its containers are gone. Remove task containers in state `created`; they never ran.
+2. `sudo uv run --script scripts/rclone_volume_limits.py release <volume>`. It refuses while a container uses the volume or a cached file waits for upload.
+3. `docker volume rm <volume>`, without `--force`: a forced removal can drop Docker's record while the plugin keeps the old volume.
+4. Deploy the service with `cluster-utils deploy service`, which creates the volume again, and run `check`.
+
 ## Solution: Clean Up and Reset the State File
 
 

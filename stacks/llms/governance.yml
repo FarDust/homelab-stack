@@ -780,8 +780,10 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/ollama/data"
       allow_other: "true"
       vfs_cache_mode: full
-      vfs_cache_max_size: 64G
       vfs_cache_max_age: 168h
+      vfs_cache_max_size: 2G
+      vfs_cache_min_free_space: 6G
+      vfs_cache_poll_interval: 15s
   anythingllm_storage:
     driver: local
   localai_data:
@@ -791,6 +793,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/localai/data"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 64M
+      vfs_cache_min_free_space: 6G
   open_webui_data:
     driver: rclone
     driver_opts:
@@ -798,6 +802,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/open_web_ui/data"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 128M
+      vfs_cache_min_free_space: 6G
   vllm_cache:
     driver: local
   # Weights live on the GPU node's own disk (bind to a host directory), never on a Windows drive.
@@ -820,6 +826,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/open_terminal/persistent"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 64M
+      vfs_cache_min_free_space: 6G
 configs:
   litellm_config:
     name: litellm_config-${CONFIG_VERSION:-0}
