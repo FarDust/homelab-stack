@@ -209,14 +209,15 @@ services:
     deploy:
       mode: replicated
       replicas: 1
+      # No max_attempts and no ephemeral node: three failed pulls there left alerts undelivered for 12 h on 2026-12-23;
+      # as decided in docs/adr/identity_login_alert_adr.md
       restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 3
-        window: 120s
+        condition: any
+        delay: 30s
       placement:
         constraints:
           - node.labels.swarm.leader != true
+          - node.labels.node.ephemeral != true
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.140.0@sha256:ffc818ee108d0b934fd14207fd87ff247c9b64f344ed349d0b66c166c18a2312

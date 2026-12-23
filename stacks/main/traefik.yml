@@ -804,7 +804,7 @@ configs:
     name: prometheus_config-${CONFIG_VERSION:-0}
     file: ./configs/prometheus/prometheus.yml
   prometheus_rules:
-    name: prometheus_rules_v2-${CONFIG_VERSION:-0}
+    name: prometheus_rules_v3-${CONFIG_VERSION:-0}
     file: ./configs/prometheus/alert.rules
   prometheus_mtu_blackbox_targets:
     name: prometheus_mtu_blackbox_targets-${CONFIG_VERSION:-0}
@@ -813,7 +813,7 @@ configs:
     name: prometheus_blackbox_targets-${CONFIG_VERSION:-0}
     file: ./configs/prometheus/blackbox_targets.yaml
   prometheus_ingress_blackbox_targets:
-    name: prometheus_ingress_blackbox_targets-${CONFIG_VERSION:-0}
+    name: prometheus_ingress_blackbox_targets_v2-${CONFIG_VERSION:-0}
     file: ${HOMELAB_PRIVATE_DIR:?HOMELAB_PRIVATE_DIR must point at the private deployment checkout (see the private deployment directory page in docs)}/stacks/main/configs/prometheus/ingress_blackbox_targets.yaml
   prometheus_volcano_target:
     name: prometheus_volcano_target-${CONFIG_VERSION:-0}
