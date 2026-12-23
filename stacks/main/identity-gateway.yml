@@ -57,7 +57,9 @@ services:
         - "traefik.swarm.network=traefik"
 
   oauth2-proxy:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.9.0
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.9.0-alpine@sha256:c68c6eef6dae5dd35b637fd6fecbc47f9e9a64284299e7c8757c069bf40e8226
+    # The alpine image defaults to root; the default image used this unprivileged user.
+    user: "65532:65532"
     command:
       - --config=/etc/oauth2-proxy/oauth2-proxy.cfg
     networks:
@@ -83,14 +85,20 @@ services:
       - OAUTH2_PROXY_SET_AUTHORIZATION_HEADER=true
       - OAUTH2_PROXY_SET_XAUTHREQUEST=true
       - OAUTH2_PROXY_PASS_ACCESS_TOKEN=true
+    # It only listens after it has read the login server's discovery document. Without this check a copy that is still
+    # waiting would receive half of the requests. The alpine image is the same release with a shell and wget.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "8", "-O", "/dev/null", "http://127.0.0.1:4180/ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 120s
     deploy:
       mode: replicated
-      replicas: 1
+      replicas: 2
       restart_policy:
-        condition: on-failure
-        delay: ${RESTART_DELAY_STANDARD}
-        max_attempts: ${RESTART_MAX_ATTEMPTS}
-        window: ${RESTART_WINDOW_STANDARD}
+        condition: any
+        delay: 10s
       update_config:
         order: stop-first
         failure_action: rollback
@@ -100,8 +108,11 @@ services:
         order: stop-first
         monitor: ${ROLLBACK_MONITOR_STANDARD}
       placement:
+        max_replicas_per_node: 1
         constraints:
-          - node.role == worker
+          # Its session lives in the browser cookie, so both copies are equal; see docs/adr/keycloak_two_instances_adr.md
+          - node.labels.storage.manager == true
+          - node.labels.node.ephemeral != true
       labels:
         - "traefik.enable=true"
         - "traefik.http.routers.oauth2-proxy.rule=Host(`oauth2.${LOCAL_DOMAIN?err}`)"

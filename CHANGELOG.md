@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keycloak and oauth2-proxy run two instances each, one per stable node. Keycloak clusters through its database, Traefik drops an instance that is not ready and keeps a browser on one instance by cookie, and the Docker health check no longer kills an instance that is only slow. Grafana warns when a copy has been missing for 10 minutes. Login still depends on the single `keycloak-db` and on the Swarm manager. See `docs/adr/keycloak_two_instances_adr.md`.
 - Add `vision-generation_comfy-idle-release`: ComfyUI unloads its models after 10 minutes without a job (`COMFY_IDLE_RELEASE_S`), because idle models hold host commit on the GPU node. ComfyUI's image and flags are unchanged. See `docs/adr/comfyui_idle_release_adr.md`.
 - Fix: `llms-speech-gpu_whisper` uses `restart_policy.condition: any`, so a clean exit during a node loss no longer leaves it at 0/1.
 - Check the applied rclone volume limits every hour on the GPU node: `scripts/rclone_volume_limits.py publish`, the systemd units in `deploy/rclone-volume-limits/` and the alerts `RcloneVolumeLimitsNotApplied`, `RcloneVolumeLimitsCheckStale` and `RcloneVolumeLimitsMetricsMissing`.

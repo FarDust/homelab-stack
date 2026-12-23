@@ -3608,7 +3608,6 @@ variables:
   - llms/governance
   - main/backup
   - main/bridges
-  - main/identity
   - main/identity-gateway
   - main/maintenance
   - main/storage
@@ -3631,7 +3630,6 @@ variables:
   - llms/governance
   - main/backup
   - main/bridges
-  - main/identity
   - main/identity-gateway
   - main/maintenance
   - main/storage
@@ -3675,7 +3673,6 @@ variables:
   - llms/governance
   - main/backup
   - main/bridges
-  - main/identity
   - main/identity-gateway
   - main/maintenance
   - main/storage

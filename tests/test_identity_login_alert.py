@@ -22,7 +22,7 @@ def _rules() -> dict[str, dict]:
 
 
 def test_grafana_group_covers_login_tasks_and_alert_delivery() -> None:
-    assert set(_rules()) == {"identity_login_unavailable", "identity_no_running_task", "alert_delivery_broken"}
+    assert set(_rules()) == {"identity_login_unavailable", "identity_no_running_task", "alert_delivery_broken", "identity_redundancy_lost"}
 
 
 def test_grafana_reads_the_states_that_promtool_tests() -> None:
@@ -37,7 +37,8 @@ def test_grafana_reads_the_states_that_promtool_tests() -> None:
         "identity_no_running_task": ("identity_login:tasks:state", "2m"),
         "alert_delivery_broken": ("alert_delivery:tasks:state", "5m"),
     }
-    for uid, rule in _rules().items():
+    for uid in expected:
+        rule = _rules()[uid]
         query, threshold = rule["data"]
         assert (query["model"]["expr"], rule["for"]) == expected[uid]
         assert query["model"]["expr"] in recorded
@@ -59,8 +60,9 @@ def test_watched_services_exist_in_their_stacks() -> None:
 
 def test_missing_data_raises_the_alert() -> None:
     for uid, rule in _rules().items():
-        assert rule["noDataState"] == "Alerting", uid
-        assert rule["execErrState"] == "Alerting", uid
+        # The spare-copy warning stays quiet without data: identity_no_running_task already reports that.
+        expected = "OK" if uid == "identity_redundancy_lost" else "Alerting"
+        assert (rule["noDataState"], rule["execErrState"]) == (expected, expected), uid
 
 
 def test_rules_are_routed_to_the_broadcast_contact_point() -> None:
