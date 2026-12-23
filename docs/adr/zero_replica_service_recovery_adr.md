@@ -134,3 +134,10 @@ bounded policy as the services above (`condition: any`, `delay: 5s`, `max_attemp
 placement (storage-manager, off leader, off ephemeral), read-only volume layout and health check stay as they are. The
 contract test `test_apps_dist_web_refills_its_slot_after_a_clean_exit` pins it. Rollback: revert the change and run
 `cluster-utils deploy stack apps-dist`. The WebDAV publish host is a router of the same service, so one policy covers both.
+
+## Addendum 2026-12-23: Pterodactyl panel
+
+`hobby-gaming_panel` had no running task from about 22:06Z to 22:56Z: its task exited 0 and `on-failure` does not
+replace a clean exit. A service-scoped forced update recovered it; the game server was not touched. Decision: the panel
+takes the same bounded policy (`condition: any`, `delay: 5s`, `max_attempts: 10`, `window: 300s`). Wings keeps its
+policy. Contract test: `test_gaming_panel_refills_its_slot_after_a_clean_exit`. Rollback: revert and redeploy the panel.

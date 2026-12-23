@@ -982,6 +982,8 @@ model_list:
     litellm_params:
       model: ollama_chat/qwen3.5:2b-q4_K_M
       api_base: os.environ/OLLAMA_LOWEND_API_BASE
+      max_tokens: 2048  # sent to Ollama as num_predict; see docs/adr/ollama_low_end_cpu_budget_adr.md
+      timeout: 300
     model_info:
       owned_by: alibaba
 
