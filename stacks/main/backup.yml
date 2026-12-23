@@ -111,7 +111,7 @@ services:
       # OpenBao uses file storage, which has no online snapshot API: copy twice and require a match.
       - VB_QUIESCE_SOURCES=main-identity_openbao_data
       - VB_SPOOL_TAG=database-dumps
-      - VB_VERIFY_TAGS=main-identity_openbao_data database-dumps productivity-automations_n8n_data devtools-ontology_neo4j_ontology_data
+      - VB_VERIFY_TAGS=main-identity_openbao_data database-dumps productivity-automations_n8n_data devtools-ontology_neo4j_ontology_data main-rustfs_rustfs_data
       - VB_METRICS_FILE=/metrics/node_volume_backup.prom
       - RESTIC_REPOSITORY=gs:${ARTIFACTS_GCS_BUCKET?err}:/backups/frost-fang/volumes
       - RESTIC_PASSWORD_FILE=/run/secrets/restic_password
