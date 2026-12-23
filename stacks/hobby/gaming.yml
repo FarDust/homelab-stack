@@ -120,7 +120,7 @@ services:
       # Refill the slot after a clean exit; see docs/adr/zero_replica_service_recovery_adr.md.
       restart_policy:
         condition: any
-        delay: 5s
+        delay: 35s  # ten quick exits take longer than the window, so a slow database does not use up the attempts
         max_attempts: 10
         window: 300s
   wings:

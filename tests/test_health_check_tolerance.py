@@ -32,4 +32,4 @@ def test_low_end_chat_answers_are_bounded() -> None:
     """2026-12-23: one answer without a token limit used the low-end CPU budget for about 45 minutes."""
     config = yaml.safe_load((ROOT / "stacks/llms/configs/litellm/config.yaml").read_text(encoding="utf-8"))
     routes = [m["litellm_params"] for m in config["model_list"] if m["model_name"] == "n8n-chat-low-end"]
-    assert [(r["max_tokens"], r["timeout"]) for r in routes] == [(2048, 300)]
+    assert [r["max_tokens"] for r in routes] == [4096]

@@ -30,6 +30,10 @@ Ten failed attempts take at least 5 min, longer than the 3 min stall measured.
 A hung container is replaced after about 5 to 7 min instead of 15 s to 3 min. Traefik's own health checks still take a
 dead backend out of rotation where a router defines them.
 
+A new version that never becomes healthy also takes longer to roll back: about 10 min for Firefly and the panel, which stop
+the old task first. Firefly sets no `test`, so an image without its own `HEALTHCHECK` would run unchecked; confirm after a
+version change that the task reports a health state.
+
 ## Verification
 
 `tests/test_health_check_tolerance.py`. After deploy, `docker service inspect` shows the new values.
