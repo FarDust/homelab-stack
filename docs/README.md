@@ -87,6 +87,7 @@
 
 ## Observability and identity
 
+- [Authenticated Marquez write route](adr/lineage_write_gate_adr.md): bearer-only oauth2-proxy gate for `POST /api/v1/lineage`, why its middleware lives on the `marquez` service, audience rule and rollback (tests in `tests/test_marquez_lineage_gate.py`).
 - [Login alert that does not depend on Alertmanager](adr/identity_login_alert_adr.md): login probes, the Grafana group that reaches the broadcast channel, alert-delivery watch and the remaining external dead-man gap
 - [Trust Agent operational flag mounts](adr/trust_operational_flag_mounts_adr.md): protected source-file variables, scoped Swarm mounts and rollback.
 - [Trust Agent dependency routing](adr/trust_agent_dependency_routing_adr.md): exact TLS aliases on the existing isolated Traefik overlay avoid local Tailscale hairpin failures without widening service networks.

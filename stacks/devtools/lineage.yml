@@ -67,11 +67,15 @@ services:
         - "traefik.http.routers.lineage-marquez-write.tls.certresolver=le-dns"
         - "traefik.http.routers.lineage-marquez-write.middlewares=lineage-gate@swarm"
         - "traefik.http.routers.lineage-marquez-write.service=lineage-marquez-api"
+        # Declared here, not on lineage-gate: Traefik drops every label of a Swarm service that has no port label.
+        # As decided in docs/adr/lineage_write_gate_adr.md
+        - "traefik.http.middlewares.lineage-gate.forwardauth.address=http://devtools-lineage_lineage-gate:4180/oauth2/auth"
         - "traefik.swarm.network=traefik"
         - "com.centurylinklabs.watchtower.enable=false"
 
   lineage-gate:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.9.0
+    # The -alpine variant carries wget for the healthcheck; the default image is distroless.
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.9.0-alpine@sha256:c68c6eef6dae5dd35b637fd6fecbc47f9e9a64284299e7c8757c069bf40e8226
     command:
       - --config=/etc/oauth2-proxy/oauth2-proxy.cfg
       - --client-secret-file=/run/secrets/lineage_gate_client_secret
@@ -87,8 +91,14 @@ services:
     environment:
       - OAUTH2_PROXY_OIDC_ISSUER_URL=https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services
       - OAUTH2_PROXY_CLIENT_ID=marquez-lineage-gate
-      # Required by oauth2-proxy even though a bearer-only gate issues no cookie; held in the git-ignored .env like the shared proxy.
+      # oauth2-proxy requires it although a bearer-only gate issues no cookie; it has no file option for this value.
       - OAUTH2_PROXY_COOKIE_SECRET=${LINEAGE_GATE_COOKIE_SECRET?err}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4180/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     deploy:
       mode: replicated
       replicas: 1
@@ -105,11 +115,12 @@ services:
         failure_action: rollback
         monitor: ${UPDATE_MONITOR_STANDARD}
         max_failure_ratio: 0.3
+      rollback_config:
+        order: stop-first
+        monitor: ${ROLLBACK_MONITOR_STANDARD}
       labels:
-        - "traefik.enable=true"
-        - "traefik.http.middlewares.lineage-gate.forwardauth.address=http://devtools-lineage_lineage-gate:4180/oauth2/auth"
-        - "traefik.http.middlewares.lineage-gate.forwardauth.trustForwardHeader=true"
-        - "traefik.swarm.network=traefik"
+        # Internal only: Traefik calls it through the forwardAuth middleware declared on the marquez service.
+        - "traefik.enable=false"
         - "com.centurylinklabs.watchtower.enable=false"
 
   marquez-web:

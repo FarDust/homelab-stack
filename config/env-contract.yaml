@@ -339,6 +339,7 @@ variables:
   - apps/dist
   - apps/inpainter-web
   - apps/supabase
+  - devtools/lineage
   - devtools/notebooks
   - devtools/pr-agent
   - hobby/iot
@@ -1735,6 +1736,14 @@ variables:
   default: '3'
   description: langfuse worker replicas setting for llms/monitoring.
   example: '3'
+- name: LINEAGE_GATE_COOKIE_SECRET
+  kind: secret-file
+  owner: devtools/lineage
+  used_by:
+  - devtools/lineage
+  required: true
+  description: 'Cookie secret oauth2-proxy requires for the bearer-only lineage gate. Generate: openssl rand -base64 32'
+  secret_file: marquez-lineage/gate_cookie_secret
 - name: LITELLM_COMMIT_GUARD_FLOOR_GIB
   kind: literal
   owner: llms/governance
@@ -4282,6 +4291,7 @@ variables:
   kind: literal
   owner: main/identity-gateway
   used_by:
+  - devtools/lineage
   - main/identity-gateway
   required: true
   description: Virtual IP of the Traefik load balancer (used in extra_hosts for service-to-Traefik resolution)
