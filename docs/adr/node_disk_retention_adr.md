@@ -821,3 +821,20 @@ Verification: `tools/node-retention/tests/test_shm_regenerable_and_lane_dirs.py`
 `LocalFileSystem.find_dirs` and `GitCustody` on a bare repository), `tests/prometheus/low-swap-alerts.test.yml` (promtool).
 On the node after deployment: `node-retention shm-gc --dry-run` lists the subtrees with reason "regenerable subtree of a
 tree kept for source custody"; SwapFree is recorded over 24 h before and after.
+
+## Repeated scans (0.16.2, 2026-12-23)
+
+Context: the CI gate refused jobs on I/O pressure. A process sampler caught `guard` reading `/tmp/frost-shm-relocated-*`,
+on the hard disk, at up to 9.8 MB/s while that volume was busy for the whole sample. Two causes were found. A cache owned
+by another user failed to prune on each run, and any failed entry cleared the back-off of 0.13.0, so the full plan ran
+about every 12 minutes. The custody check followed links in the tmpfs job root into trees that had been moved to disk.
+
+Decision: a failed entry does not clear the back-off; a failure large enough to move the floor is already counted as
+reclaimable. Files of another user are not proposed. A link in the job root is reported as skipped and never read.
+
+Alternatives: caching custody results (rejected: a stale result could cover a tree that changed); a longer timer
+(rejected: it hides the cause and delays tmpfs collection).
+
+Consequences: relocated trees need their own review, because no rule collects them. Not explained by this change: a burst
+at 20:43Z the same day came from a user session, not from these units. Verification: `test_repeated_scans.py`, and the
+guard journal and I/O pressure on the node after deployment.

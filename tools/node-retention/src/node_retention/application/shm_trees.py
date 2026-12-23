@@ -77,7 +77,12 @@ class ShmTreePolicy:
         # Fails closed: an unreadable ledger raises, so no tree is judged without knowing the active lanes.
         known, active = job_lanes(p.jobs.rows(), p.procs.is_alive)
         trees: list[tuple[str, TreeStats]] = []
+        jobs_root = p.fs.resolve(s.shm_jobs_root.as_posix())
         for path in p.fs.children(s.shm_jobs_root.as_posix()):
+            # A link holds no tmpfs bytes; judging it would read its target, a relocated tree on a slow disk.
+            if p.fs.resolve(path) != f"{jobs_root}/{PurePosixPath(path).name}":
+                self._skipped.append(Skipped(path=path, size_bytes=0, reason="a link out of the job root, not read"))
+                continue
             if p.fs.exists(path):
                 try:
                     trees.append((path, p.fs.stats(path)))
