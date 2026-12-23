@@ -136,6 +136,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/colab/shared/work"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 128M
+      vfs_cache_min_free_space: 6G
       vfs_links: "true"
       uid: "1000"
       gid: "100"
@@ -148,6 +150,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/colab/shared/venvs-v2"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 512M
+      vfs_cache_min_free_space: 6G
       vfs_links: "true"
       uid: "1000"
       gid: "100"
