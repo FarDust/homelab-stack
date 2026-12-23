@@ -1,0 +1,106 @@
+version: '3.9'
+# Image Review service (FarDust/minecraft-render-review service/, docs/adr/image_delivery_adr.md).
+# Copied to the compose repo as stacks/apps/image-review.yml (stack apps-image-review).
+# Tailnet only: private host review.${LOCAL_DOMAIN}; every endpoint validates Keycloak JWTs itself (audience image-review).
+#
+# Environment (.env): IMAGE_REVIEW_IMAGE (image with digest), LOCAL_DOMAIN.
+# Swarm secret: image_review_db_dsn_v<N> (secrets/image-review/postgres_dsn, cluster-utils db write-dsn).
+# S3 (service 0.8.0): needs secrets/image-review/s3_access_key and s3_secret_key on the deploying manager (bucket-scoped
+# RustFS user for bucket image-review, not the root key). IMAGE_REVIEW_BLOB_STORE_MODE (default postgres) is the cutover flag.
+services:
+  api:
+    image: ${IMAGE_REVIEW_IMAGE?err}
+    networks: [traefik, traefik-public]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 67108864
+    secrets:
+      - source: image_review_db_dsn
+        target: image_review_db_dsn
+        uid: '10001'
+        mode: 0400
+      - source: image_review_s3_access_key
+        target: image_review_s3_access_key
+        uid: '10001'
+        mode: 0400
+      - source: image_review_s3_secret_key
+        target: image_review_s3_secret_key
+        uid: '10001'
+        mode: 0400
+    environment:
+      IMAGE_REVIEW_DATABASE_DSN_FILE: /run/secrets/image_review_db_dsn
+      IMAGE_REVIEW_ISSUERS: >-
+        [{"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "audience": "image-review"},
+        {"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services", "audience": "image-review"}]
+      # Cutover flag (docs/adr/s3_object_store_adr.md): s3 since 2026-12-22 (RustFS volume in the verified restic backup,
+      # 749/749 objects migrated and sha256-verified). Rollback: IMAGE_REVIEW_BLOB_STORE_MODE=postgres and redeploy;
+      # read-through keeps objects that still live in PostgreSQL readable. No PostgreSQL blob is deleted.
+      IMAGE_REVIEW_BLOB_STORE: ${IMAGE_REVIEW_BLOB_STORE_MODE:-s3}
+      IMAGE_REVIEW_S3_READ_THROUGH_POSTGRES: 'true'
+      IMAGE_REVIEW_S3_ENDPOINT_URL: http://rustfs:9000
+      IMAGE_REVIEW_S3_BUCKET: image-review
+      IMAGE_REVIEW_S3_ACCESS_KEY_FILE: /run/secrets/image_review_s3_access_key
+      IMAGE_REVIEW_S3_SECRET_KEY_FILE: /run/secrets/image_review_s3_secret_key
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.load.tier == light
+          - node.labels.node.ephemeral != true
+      resources:
+        reservations:
+          memory: 96M
+        limits:
+          memory: 512M
+          cpus: '0.5'
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 10
+        window: 300s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.swarm.lbswarm=true
+        - traefik.http.services.image-review.loadbalancer.server.port=8000
+        - traefik.http.routers.image-review.rule=Host(`review.${LOCAL_DOMAIN?err}`)
+        - traefik.http.routers.image-review.entrypoints=websecure
+        - traefik.http.routers.image-review.tls=true
+        - traefik.http.routers.image-review.tls.certresolver=le-dns
+        - traefik.http.routers.image-review.service=image-review
+        - traefik.http.routers.image-review.middlewares=image-review-cors@swarm,image-review-rate@swarm
+        # CORS for the web client (stacks/apps/image-review-web.yml): exactly one origin; Traefik answers the preflight.
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolalloworiginlist=https://review-app.${LOCAL_DOMAIN?err}
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolallowmethods=GET,POST,PUT,DELETE,OPTIONS
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolallowheaders=authorization,content-type,x-sha256,if-none-match
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolexposeheaders=etag,x-request-id
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolmaxage=600
+        - traefik.http.middlewares.image-review-cors.headers.addvaryheader=true
+        - traefik.http.middlewares.image-review-rate.ratelimit.average=60
+        - traefik.http.middlewares.image-review-rate.ratelimit.burst=120
+networks:
+  traefik:
+    external: true
+  traefik-public:
+    external: true
+secrets:
+  image_review_db_dsn:
+    external: true
+    name: image_review_db_dsn_v${IMAGE_REVIEW_DB_SECRET_VERSION:-1}
+  # Bucket-scoped RustFS user created for this service (not the RustFS root key); files in secrets/image-review/.
+  image_review_s3_access_key:
+    name: image_review_s3_access_key-${IMAGE_REVIEW_S3_SECRET_VERSION:-1}
+    file: ../../secrets/image-review/s3_access_key
+  image_review_s3_secret_key:
+    name: image_review_s3_secret_key-${IMAGE_REVIEW_S3_SECRET_VERSION:-1}
+    file: ../../secrets/image-review/s3_secret_key

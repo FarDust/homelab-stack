@@ -1,0 +1,139 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 15s
+tests:
+  # Sustained 60 % block I/O wait on one node while two containers write (10 MiB/s and 5 MiB/s) and one reads (2 MiB/s): the
+  # alert fires after 3 minutes and its annotation names them. A series without a container name (the cgroup root) is ignored.
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="10.0.0.9:9100"}'
+        values: '0+9x400'
+      - series: 'node_uname_info{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+        values: '1x400'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="il-gate-heavy",device="/dev/dm-5"}'
+        values: '0+157286400x400'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="main-db_postgres.1.abc",device="/dev/dm-5"}'
+        values: '0+78643200x400'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="",device="/dev/dm-5"}'
+        values: '0+999999999999x400'
+      - series: 'container_fs_reads_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="main-db_postgres.1.abc",device="/dev/dm-5"}'
+        values: '0+31457280x400'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NodeBlockIoPressureHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: NodeBlockIoPressureHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              instance: 10.0.0.9:9100
+              nodename: build-node
+            exp_annotations:
+              summary: 'Block I/O pressure on build-node: 60 % of time some task waited on I/O (PSI some > 40 % for 3 min)'
+              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): il-gate-heavy 10MiB/s; main-db_postgres.1.abc 5MiB/s; top container readers: main-db_postgres.1.abc 2MiB/s; Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+              runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md
+
+  # The pressure alone fires even when cAdvisor has no series (its task was replaced in the event): the writer lists are empty.
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="10.0.0.9:9100"}'
+        values: '0+9x400'
+      - series: 'node_uname_info{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+        values: '1x400'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NodeBlockIoPressureHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              instance: 10.0.0.9:9100
+              nodename: build-node
+            exp_annotations:
+              summary: 'Block I/O pressure on build-node: 60 % of time some task waited on I/O (PSI some > 40 % for 3 min)'
+              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): top container readers: Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+              runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md
+
+  # 20 % of the time waiting on I/O is busy but below the 40 % threshold.
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="10.0.0.9:9100"}'
+        values: '0+3x400'
+      - series: 'node_uname_info{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+        values: '1x400'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: NodeBlockIoPressureHigh
+        exp_alerts: []
+
+  # The alert resolves when the pressure drops: 60 % for 8 minutes (32 samples), then 10 %.
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="10.0.0.9:9100"}'
+        values: '0+9x32 288+1.5x200'
+      - series: 'node_uname_info{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+        values: '1x400'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: NodeBlockIoPressureHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              instance: 10.0.0.9:9100
+              nodename: build-node
+            exp_annotations:
+              summary: 'Block I/O pressure on build-node: 60 % of time some task waited on I/O (PSI some > 40 % for 3 min)'
+              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): top container readers: Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+              runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md
+      - eval_time: 12m
+        alertname: NodeBlockIoPressureHigh
+        exp_alerts: []
+
+  # A node-exporter series without node_uname_info is dropped by the join, so no alert can fire for it; the recording rule
+  # makes that visible as an absent series (ADR, Consequences).
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="10.0.0.9:9100"}'
+        values: '0+9x400'
+    promql_expr_test:
+      - expr: node:io_psi_some_pct:rate1m
+        eval_time: 10m
+        exp_samples: []
+
+  # Recording rules: per-node PSI percentage, and the busiest device per container (dm-5 and sdc carry the same writes and reads).
+  - interval: 15s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{job="node-exporter",instance="10.0.0.9:9100"}'
+        values: '0+9x400'
+      - series: 'node_uname_info{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+        values: '1x400'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="il-gate-heavy",device="/dev/dm-5"}'
+        values: '0+157286400x400'
+      - series: 'container_fs_writes_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="il-gate-heavy",device="/dev/sdc"}'
+        values: '0+157286400x400'
+      - series: 'container_fs_reads_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="il-gate-heavy",device="/dev/dm-5"}'
+        values: '0+31457280x400'
+      - series: 'container_fs_reads_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="il-gate-heavy",device="/dev/sdc"}'
+        values: '0+31457280x400'
+    promql_expr_test:
+      - expr: node:io_psi_some_pct:rate1m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'node:io_psi_some_pct:rate1m{job="node-exporter",instance="10.0.0.9:9100",nodename="build-node"}'
+            value: 60
+      - expr: container:fs_writes_bytes:rate2m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'container:fs_writes_bytes:rate2m{name="il-gate-heavy"}'
+            value: 10485759.999999998
+      - expr: container:fs_reads_bytes:rate2m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'container:fs_reads_bytes:rate2m{name="il-gate-heavy"}'
+            value: 2097151.9999999998
