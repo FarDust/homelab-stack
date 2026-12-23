@@ -81,7 +81,7 @@ class ShmTreePolicy:
         for path in p.fs.children(s.shm_jobs_root.as_posix()):
             # A link holds no tmpfs bytes; judging it would read its target, a relocated tree on a slow disk.
             if p.fs.resolve(path) != f"{jobs_root}/{PurePosixPath(path).name}":
-                self._skipped.append(Skipped(path=path, size_bytes=0, reason="a link out of the job root, not read"))
+                self._skipped.append(Skipped(path=path, size_bytes=0, reason="a link; its target is not read"))
                 continue
             if p.fs.exists(path):
                 try:

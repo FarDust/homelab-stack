@@ -830,11 +830,13 @@ by another user failed to prune on each run, and any failed entry cleared the ba
 about every 12 minutes. The custody check followed links in the tmpfs job root into trees that had been moved to disk.
 
 Decision: a failed entry does not clear the back-off; a failure large enough to move the floor is already counted as
-reclaimable. Files of another user are not proposed. A link in the job root is reported as skipped and never read.
+reclaimable. Files of another user are not proposed unless this user owns their directory and can remove
+them. A link in the job root is reported as skipped and never read.
 
 Alternatives: caching custody results (rejected: a stale result could cover a tree that changed); a longer timer
 (rejected: it hides the cause and delays tmpfs collection).
 
-Consequences: relocated trees need their own review, because no rule collects them. Not explained by this change: a burst
+Consequences: relocated trees and the links to them need their own review, because no rule collects them. A failed entry
+of 64 MiB or more on the root filesystem still repeats the scan, because removing it could move the floor. Not explained by this change: a burst
 at 20:43Z the same day came from a user session, not from these units. Verification: `test_repeated_scans.py`, and the
 guard journal and I/O pressure on the node after deployment.

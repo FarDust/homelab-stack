@@ -190,12 +190,16 @@ class LocalFileSystem:
         return TreeStats(size_bytes=size, newest_mtime=newest_m, newest_atime=newest_a, has_socket=has_socket)
 
     def _stale_paths(self, path: str, cutoff_ts: float, open_paths: set[str]) -> Iterator[tuple[str, os.stat_result]]:
-        """Yield (file, stat) for this user's regular singly linked files not read or written since the cutoff."""
-        uid = os.getuid()  # another user's cache file is not this tool's to remove, and its unlink would fail
+        """Yield (file, stat) for regular singly linked files not read or written since the cutoff.
+
+        Another user's file inside another user's directory is left out: its unlink would fail on every run.
+        """
+        uid = os.getuid()
         stack = [path]
         while stack:
             current = stack.pop()
             try:
+                owns_directory = uid in (0, os.stat(current, follow_symlinks=False).st_uid)
                 with os.scandir(current) as it:
                     entries = list(it)
             except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
@@ -210,7 +214,7 @@ class LocalFileSystem:
                 elif (
                     stat.S_ISREG(st.st_mode)
                     and st.st_nlink == 1
-                    and st.st_uid == uid
+                    and (owns_directory or st.st_uid == uid)
                     and max(st.st_mtime, st.st_atime) < cutoff_ts
                     and entry.path not in open_paths
                 ):

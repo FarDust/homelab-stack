@@ -71,7 +71,7 @@ def test_a_link_in_the_job_root_is_skipped_without_reading_its_target(tmp_path: 
     plan = Planner(make_settings(tmp_path), _ports(fs)).build_shm()
     assert [c.path for c in plan.candidates] == ["/dev/shm/agent-jobs/idle"]
     assert link not in read
-    assert {s.path: s.reason for s in plan.skipped}[link] == "a link out of the job root, not read"
+    assert {s.path: s.reason for s in plan.skipped}[link] == "a link; its target is not read"
 
 
 def test_stale_files_of_another_user_are_not_counted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -88,3 +88,20 @@ def test_stale_files_of_another_user_are_not_counted(tmp_path: Path, monkeypatch
     assert fs.stale_files(cache.as_posix(), cutoff).count == 0
     assert fs.prune_stale_files(cache.as_posix(), cutoff, set) == 0
     assert cached.exists()
+
+
+def test_a_foreign_file_in_an_own_directory_is_still_counted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cached = tmp_path / "entry"
+    cached.write_bytes(b"x" * 8192)
+    os.utime(cached, (NOW - 60 * HOUR, NOW - 60 * HOUR))
+    real_stat = os.stat
+    other = os.getuid() + 1
+
+    def stat_directory_as_own(path, **kwargs):  # type: ignore[no-untyped-def]
+        fields = list(real_stat(path, **kwargs))
+        fields[4] = other
+        return os.stat_result(fields)
+
+    monkeypatch.setattr("node_retention.adapters.local.os.getuid", lambda: other)
+    monkeypatch.setattr("node_retention.adapters.local.os.stat", stat_directory_as_own)
+    assert LocalFileSystem().stale_files(tmp_path.as_posix(), NOW - 24 * HOUR).count == 1

@@ -5,7 +5,7 @@
 - Fix: a failed entry no longer clears the guard back-off. On 2026-12-23 one cache owned by another user failed to prune
   on every run, so the guard repeated its full scan about every 12 minutes instead of every 6 hours. The run still exits
   1 and reports the failure. A failed protected-image check still clears the back-off.
-- Fix: `prune_stale_files` leaves files of another user out of its count and its removals.
+- Fix: `prune_stale_files` leaves out files of another user in a directory of another user, whose removal always fails.
 - Fix: a link in the tmpfs job root is skipped without reading its target. Trees relocated to the hard disk were read
   again by the custody check of each `shm-gc` and guard run.
 
