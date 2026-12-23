@@ -68,6 +68,17 @@ def test_japan_trip_backend_refills_its_slot_after_a_clean_exit() -> None:
     constraints = backend["deploy"]["placement"]["constraints"]
     assert not any("node.hostname" in c for c in constraints)
 
+def test_apps_dist_web_refills_its_slot_after_a_clean_exit() -> None:
+    """2026-12-23: a clean exit under `on-failure` left apps-dist_web at 0/1 and the public route at 502."""
+    web = _service("stacks/apps/dist.yml", "web")
+    deploy = web["deploy"]
+    assert deploy["replicas"] == 1
+    assert deploy["restart_policy"] == {"condition": "any", "delay": "5s", "max_attempts": 10, "window": "300s"}
+    assert "@sha256:" in web["image"]
+    assert "node.labels.storage.manager == true" in deploy["placement"]["constraints"]
+    assert not any("node.hostname" in c for c in deploy["placement"]["constraints"])
+
+
 def test_interactive_app_daemons_refill_slots_after_clean_exit() -> None:
     for stack, name, image in (
         ("stacks/apps/decision-inbox.yml", "api", "${DECISION_INBOX_IMAGE?err}"),
