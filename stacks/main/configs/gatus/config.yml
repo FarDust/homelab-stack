@@ -75,6 +75,66 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+- name: health-tracker
+  group: apps/health-tracker
+  url: https://health.${LOCAL_DOMAIN}/
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] < 500'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
+- name: image-review
+  group: apps/image-review
+  url: https://review.${LOCAL_DOMAIN}/
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] < 500'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
+- name: image-review-web
+  group: apps/image-review-web
+  url: https://review-app.${LOCAL_DOMAIN}/
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] < 500'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
+- name: inpainter-data
+  group: apps/inpainter-data
+  url: https://inpainter-data.${LOCAL_DOMAIN}/
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] < 500'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
+- name: inpainter-web
+  group: apps/inpainter-web
+  url: https://inpainter-app.${LOCAL_DOMAIN}/
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] < 500'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
 - name: ntfy
   group: apps/ntfy
   url: https://ntfy.${LOCAL_DOMAIN}/
@@ -433,6 +493,17 @@ endpoints:
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
   - '[STATUS] != 404'
+- name: vllm-gemma4-models
+  group: llms/governance
+  url: https://vllm-gemma4.${LOCAL_DOMAIN}/v1/models
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] == any(200)'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
 - name: mcp-grafana
   group: llms/mcp
   url: https://mcp-grafana.${LOCAL_DOMAIN}/
