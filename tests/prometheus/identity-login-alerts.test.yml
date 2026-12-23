@@ -7,6 +7,8 @@ tests:
     input_series:
       - series: 'probe_success{job="blackbox",monitor_group="identity_login",probe="identity_discovery",instance="https://idp.example.com/"}'
         values: '1x8 0x20'
+      - series: 'probe_success{job="blackbox",monitor_group="identity_login",probe="identity_token_endpoint",instance="https://idp.example.com/token"}'
+        values: '1x40'
       - series: 'up{job="grafana",instance="grafana:3000"}'
         values: '1x40'
     alert_rule_test:
@@ -29,19 +31,69 @@ tests:
       - eval_time: 9m
         alertname: GrafanaAlertingDown
         exp_alerts: []
-  - name: missing probe and missing Grafana are reported
+  - name: one missing probe is blind while the other reports
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox",monitor_group="identity_login",probe="identity_discovery",instance="https://idp.example.com/"}'
+        values: '1x20'
+      - series: 'up{job="grafana",instance="grafana:3000"}'
+        values: '0x20'
+    promql_expr_test:
+      - expr: identity_login:probe:state
+        eval_time: 7m
+        exp_samples:
+          - labels: 'identity_login:probe:state{probe="identity_discovery"}'
+            value: 1
+          - labels: 'identity_login:probe:state{probe="identity_token_endpoint"}'
+            value: -1
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: IdentityLoginUnavailable
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: IdentityLoginProbeMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, tier: core, probe: identity_token_endpoint}
+            exp_annotations:
+              summary: "Login is not being probed: identity_token_endpoint"
+              description: "Prometheus has had no identity_token_endpoint result for 5 minutes. Check main-monitoring_blackbox-exporter and the private blackbox targets."
+      - eval_time: 7m
+        alertname: GrafanaAlertingDown
+        exp_alerts:
+          - exp_labels: {severity: critical, tier: core, job: grafana, instance: "grafana:3000"}
+            exp_annotations:
+              summary: "Grafana is down, so its alerts are not being sent"
+              description: "Prometheus has not scraped Grafana for 5 minutes. Grafana sends the login and disk alerts to the broadcast channel."
+  - name: everything missing is blind, not healthy
     interval: 1m
     input_series:
       - series: 'up{job="other"}'
         values: '1x20'
+    promql_expr_test:
+      - expr: identity_login:probe:state
+        eval_time: 7m
+        exp_samples:
+          - labels: 'identity_login:probe:state{probe="identity_discovery"}'
+            value: -1
+          - labels: 'identity_login:probe:state{probe="identity_token_endpoint"}'
+            value: -1
+      - expr: identity_login:tasks:state
+        eval_time: 7m
+        exp_samples:
+          - labels: 'identity_login:tasks:state{service_name="main-identity_keycloak"}'
+            value: -1
+          - labels: 'identity_login:tasks:state{service_name="main-identity_keycloak-db"}'
+            value: -1
+          - labels: 'identity_login:tasks:state{service_name="main-identity-gateway_oauth2-proxy"}'
+            value: -1
+      - expr: alert_delivery:tasks:state
+        eval_time: 7m
+        exp_samples:
+          - labels: 'alert_delivery:tasks:state{service_name="main-logging_alertmanager"}'
+            value: -1
+          - labels: 'alert_delivery:tasks:state{service_name="main-monitoring_blackbox-exporter"}'
+            value: -1
     alert_rule_test:
-      - eval_time: 7m
-        alertname: IdentityLoginProbeMissing
-        exp_alerts:
-          - exp_labels: {severity: warning, tier: core, job: blackbox, monitor_group: identity_login}
-            exp_annotations:
-              summary: "Login is not being probed"
-              description: "Prometheus has no identity_login probe result for 5 minutes. Check main-monitoring_blackbox-exporter and the private blackbox targets."
       - eval_time: 7m
         alertname: GrafanaAlertingDown
         exp_alerts:
@@ -49,3 +101,65 @@ tests:
             exp_annotations:
               summary: "Grafana is down, so its alerts are not being sent"
               description: "Prometheus has not scraped Grafana for 5 minutes. Grafana sends the login and disk alerts to the broadcast channel."
+  - name: task states ignore a stale producer, report zero, and mark an unreported service unknown
+    interval: 1m
+    input_series:
+      - series: 'swarm_replica_snapshot_timestamp_seconds{job="node-exporter",instance="m1"}'
+        values: '0+60x20'
+      - series: 'swarm_replica_snapshot_timestamp_seconds{job="node-exporter",instance="old"}'
+        values: '0x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-identity_keycloak",service_name="main-identity_keycloak"}'
+        values: '1x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="old",service_id="main-identity_keycloak",service_name="main-identity_keycloak"}'
+        values: '0x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-identity_keycloak-db",service_name="main-identity_keycloak-db"}'
+        values: '0x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-logging_alertmanager",service_name="main-logging_alertmanager"}'
+        values: '1x20'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-monitoring_blackbox-exporter",service_name="main-monitoring_blackbox-exporter"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: identity_login:tasks:state
+        eval_time: 10m
+        exp_samples:
+          - labels: 'identity_login:tasks:state{service_name="main-identity_keycloak"}'
+            value: 1
+          - labels: 'identity_login:tasks:state{service_name="main-identity_keycloak-db"}'
+            value: 0
+          - labels: 'identity_login:tasks:state{service_name="main-identity-gateway_oauth2-proxy"}'
+            value: -1
+      - expr: alert_delivery:tasks:state
+        eval_time: 10m
+        exp_samples:
+          - labels: 'alert_delivery:tasks:state{service_name="main-logging_alertmanager"}'
+            value: 1
+          - labels: 'alert_delivery:tasks:state{service_name="main-monitoring_blackbox-exporter"}'
+            value: 1
+  - name: a short burst of dropped notifications clears before the five minutes of the alert
+    interval: 15s
+    input_series:
+      - series: 'swarm_replica_snapshot_timestamp_seconds{job="node-exporter",instance="m1"}'
+        values: '0+15x60'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-logging_alertmanager",service_name="main-logging_alertmanager"}'
+        values: '1x60'
+      - series: 'swarm_replica_tasks_running{job="node-exporter",instance="m1",service_id="main-monitoring_blackbox-exporter",service_name="main-monitoring_blackbox-exporter"}'
+        values: '1x60'
+      - series: 'prometheus_notifications_dropped_total{job="prometheus",alertmanager="a"}'
+        values: '0x20 5x40'
+    promql_expr_test:
+      - expr: alert_delivery:tasks:state
+        eval_time: 6m
+        exp_samples:
+          - labels: 'alert_delivery:tasks:state{service_name="main-logging_alertmanager"}'
+            value: 1
+          - labels: 'alert_delivery:tasks:state{service_name="main-monitoring_blackbox-exporter"}'
+            value: 1
+          - labels: 'alert_delivery:tasks:state{service_name="prometheus-to-alertmanager"}'
+            value: 0
+      - expr: alert_delivery:tasks:state
+        eval_time: 9m
+        exp_samples:
+          - labels: 'alert_delivery:tasks:state{service_name="main-logging_alertmanager"}'
+            value: 1
+          - labels: 'alert_delivery:tasks:state{service_name="main-monitoring_blackbox-exporter"}'
+            value: 1

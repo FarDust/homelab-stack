@@ -25,6 +25,38 @@ def test_grafana_group_covers_login_tasks_and_alert_delivery() -> None:
     assert set(_rules()) == {"identity_login_unavailable", "identity_no_running_task", "alert_delivery_broken"}
 
 
+def test_grafana_reads_the_states_that_promtool_tests() -> None:
+    recorded = {
+        rule["record"]
+        for group in _yaml(MAIN / "configs" / "prometheus" / "alert.rules")["groups"]
+        for rule in group["rules"]
+        if "record" in rule
+    }
+    expected = {
+        "identity_login_unavailable": ("identity_login:probe:state", "1m"),
+        "identity_no_running_task": ("identity_login:tasks:state", "2m"),
+        "alert_delivery_broken": ("alert_delivery:tasks:state", "5m"),
+    }
+    for uid, rule in _rules().items():
+        query, threshold = rule["data"]
+        assert (query["model"]["expr"], rule["for"]) == expected[uid]
+        assert query["model"]["expr"] in recorded
+        assert threshold["model"]["conditions"][0]["evaluator"] == {"params": [1], "type": "lt"}
+
+
+def test_watched_services_exist_in_their_stacks() -> None:
+    rules = (MAIN / "configs" / "prometheus" / "alert.rules").read_text(encoding="utf-8")
+    for stack, service in (
+        ("identity", "keycloak"),
+        ("identity", "keycloak-db"),
+        ("identity-gateway", "oauth2-proxy"),
+        ("logging", "alertmanager"),
+        ("monitoring", "blackbox-exporter"),
+    ):
+        assert service in _yaml(MAIN / f"{stack}.yml")["services"]
+        assert f'"service_name", "main-{stack}_{service}"' in rules
+
+
 def test_missing_data_raises_the_alert() -> None:
     for uid, rule in _rules().items():
         assert rule["noDataState"] == "Alerting", uid
@@ -62,3 +94,4 @@ def test_paused_egress_exporter_does_not_block_the_stack() -> None:
     source = _yaml(MAIN / "monitoring.yml")["secrets"]["gcp_egress_exporter_credentials"]["file"]
     default = source.removeprefix("${GCP_EGRESS_CREDENTIALS_FILE:-").removesuffix("}")
     assert (MAIN / default).read_text(encoding="utf-8").strip() == "{}"
+    assert f"GCP_EGRESS_CREDENTIALS_FILE={default}" in (ROOT / ".env.example").read_text(encoding="utf-8")

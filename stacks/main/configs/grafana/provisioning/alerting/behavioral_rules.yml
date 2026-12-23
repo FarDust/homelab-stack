@@ -610,7 +610,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                min by (probe) (probe_success{job="blackbox",monitor_group="identity_login"})
+                identity_login:probe:state
               instant: true
               interval: ""
               intervalMs: 15000
@@ -649,8 +649,8 @@ groups:
         execErrState: Alerting
         for: 1m
         annotations:
-          summary: "Keycloak login is unavailable{{ if $labels.probe }} ({{ $labels.probe }}){{ end }}"
-          description: "The login probe through the public entry point has failed for more than 1 minute, or there is no probe result at all. Applications that sign in through Keycloak are affected. Check main-identity_keycloak, main-identity_keycloak-db and main-monitoring_blackbox-exporter."
+          summary: "{{ if not $labels.probe }}Login check is blind: Prometheus gave no answer{{ else if lt $values.A.Value 0.0 }}Login check is blind: no result from {{ $labels.probe }}{{ else }}Keycloak login is unavailable ({{ $labels.probe }}){{ end }}"
+          description: "Unavailable means that the login probe through the public entry point has failed for more than 1 minute and applications that sign in through Keycloak are affected. Blind means that nothing is checking login; Keycloak itself may be fine. Check main-identity_keycloak, main-identity_keycloak-db and main-monitoring_blackbox-exporter."
           runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/identity_login_alert_adr.md
         labels:
           tier: core
@@ -671,8 +671,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                min by (service_name) (swarm_replica_tasks_running{job="node-exporter",service_name=~"main-identity_keycloak|main-identity_keycloak-db|main-identity-gateway_oauth2-proxy"})
-                and on () (time() - max(swarm_replica_snapshot_timestamp_seconds{job="node-exporter"}) < 180)
+                identity_login:tasks:state
               instant: true
               interval: ""
               intervalMs: 15000
@@ -709,10 +708,10 @@ groups:
         # No data and query errors mean the check is blind, which must be reported, not read as healthy.
         noDataState: Alerting
         execErrState: Alerting
-        for: 1m
+        for: 2m
         annotations:
-          summary: "{{ if $labels.service_name }}{{ $labels.service_name }}{{ else }}A login service{{ end }} has no running task"
-          description: "Swarm reports zero running tasks for more than 1 minute, or the replica snapshot is older than 3 minutes. Read docker service ps --no-trunc for the task error."
+          summary: "{{ if not $labels.service_name }}Login service state is unknown: Prometheus gave no answer{{ else if lt $values.A.Value 0.0 }}State of {{ $labels.service_name }} is unknown{{ else }}{{ $labels.service_name }} has no running task{{ end }}"
+          description: "Swarm has reported zero running tasks for more than 2 minutes, or the replica snapshot is missing, older than 3 minutes, or cannot tell the state of the node that runs the task. Read docker service ps --no-trunc for the task error."
           runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/identity_login_alert_adr.md
         labels:
           tier: core
@@ -733,9 +732,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                min by (service_name) (swarm_replica_tasks_running{job="node-exporter",service_name=~"main-logging_alertmanager|main-monitoring_blackbox-exporter"})
-                and on () (time() - max(swarm_replica_snapshot_timestamp_seconds{job="node-exporter"}) < 180)
-                or label_replace(0 * (sum(increase(prometheus_notifications_dropped_total[10m])) > 0), "service_name", "prometheus-to-alertmanager", "", "")
+                alert_delivery:tasks:state
               instant: true
               interval: ""
               intervalMs: 15000

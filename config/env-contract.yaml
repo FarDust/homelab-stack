@@ -791,7 +791,7 @@ variables:
   required: false
   default: ./configs/monitoring/gcp_egress_credentials.paused.json
   description: Read-only monitoring credential file of the bucket egress exporter; the default is an empty document used while the exporter is paused.
-  example: ../../secrets/gcp_egress_exporter/credentials
+  example: ./configs/monitoring/gcp_egress_credentials.paused.json
 - name: GCP_EGRESS_PROJECT_ID
   kind: literal
   owner: main/monitoring

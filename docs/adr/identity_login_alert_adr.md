@@ -13,11 +13,11 @@ Grafana sends its own alerts through its built-in Alertmanager, so its broadcast
 1. The blackbox exporter probes login through the public entry point, as a client does: the OIDC discovery document (module `oidc_discovery`) and the token endpoint (module `oidc_token_endpoint`, a request without `grant_type`, which a working endpoint answers with 400 `invalid_request`). No credential is used. The targets hold the real domain, so they live in the private targets file with `monitor_group: identity_login`.
 2. Grafana group `Identity login alerts`, evaluated every 30 s, `tier: core`, so the existing policy sends it to the broadcast contact point and to the routine webhook:
    - `identity_login_unavailable`: a login probe fails for 1 minute;
-   - `identity_no_running_task`: Keycloak, its database or oauth2-proxy has no running task for 1 minute;
+   - `identity_no_running_task`: Keycloak, its database or oauth2-proxy has no running task for 2 minutes;
    - `alert_delivery_broken`: Alertmanager or the blackbox exporter has no running task, or Prometheus drops notifications, for 5 minutes.
-   Missing data and query errors raise these alerts, because a blind check is not a healthy one.
-3. Prometheus group `identity-login` repeats the login condition for the Alertmanager path and adds `GrafanaAlertingDown`, so each alert sender is watched by the other.
-4. Alertmanager stays off the ephemeral node and restarts without an attempt limit. The blackbox exporter is pinned by version and digest.
+   Each rule reads one Prometheus recording rule (`identity_login:probe:state`, `identity_login:tasks:state`, `alert_delivery:tasks:state`) that lists every expected probe and service: 1 or more is healthy, 0 is down, -1 is blind. One missing series therefore raises the alert even while its neighbours report, a stale second replica snapshot is ignored, and `promtool` tests the logic in CI. The message says "blind" or "unknown" when the check has no answer, so a Prometheus outage is not reported as a Keycloak outage.
+3. Prometheus group `identity-login` repeats the login condition for the Alertmanager path and adds `GrafanaAlertingDown`, so each alert sender is watched by the other. The two directions are not equal: Alertmanager has a single receiver, the routine webhook, so a Grafana outage does not reach the broadcast contact point directly.
+4. Alertmanager stays off the ephemeral node and restarts without an attempt limit. With the leader also excluded, one node is eligible today; if that node is lost, Alertmanager stays down and `alert_delivery_broken` reports it through Grafana, which runs on another node. The blackbox exporter is pinned by version and digest.
 5. The paused bucket egress exporter mounts a committed empty document by default (`GCP_EGRESS_CREDENTIALS_FILE`). Its missing credential file blocked every deploy of `main-monitoring`, including the repair of the blackbox exporter.
 
 ## Alternatives
@@ -28,8 +28,9 @@ Grafana sends its own alerts through its built-in Alertmanager, so its broadcast
 
 ## Consequences
 
-- Detection takes about 1.5 to 3 minutes: a 15 s scrape, 1 minute of persistence, 30 s evaluation and 30 s of notification grouping.
+- Detection takes about 1.5 to 3 minutes: a 15 s scrape, a 15 s rule evaluation, 1 minute of persistence, 30 s evaluation and 30 s of notification grouping.
 - The token probe reaches the realm and the endpoint. It does not prove that a password login succeeds, and Keycloak can serve cached realm data while its database is down; the zero-task rule covers the database service.
+- Grafana keeps its state in the shared PostgreSQL; an outage there can stop rule evaluation while Grafana still answers its scrape.
 - Grafana, Prometheus and the ingress run on the Swarm manager. If that node is down, no alert leaves the cluster. An external dead-man check is still missing.
 
 ## Verification
@@ -37,6 +38,16 @@ Grafana sends its own alerts through its built-in Alertmanager, so its broadcast
 - `promtool test rules tests/prometheus/identity-login-alerts.test.yml`, `blackbox_exporter --config.check` and `tests/test_identity_login_alert.py`.
 - Live: both probes return `probe_success` 1, a probe of a wrong realm returns 0, and a temporary rule titled as a test reaches the broadcast contact point.
 
+## Rollout order
+
+The Grafana rules treat missing data as an alert, so they go last:
+
+1. `blackbox-exporter`, which brings the two new modules.
+2. The private targets file, then `prometheus`. Check that both `probe_success{monitor_group="identity_login"}` series are 1 and that the three state series hold no value below 1.
+3. `alertmanager`, then `grafana`.
+
+`grafana_alerting_behavioral_rules` is named by `CONFIG_VERSION` alone (`scripts/tests/test-grafana-config-version.sh` enforces it), so deploy `grafana` with `--bump-config` when that version already exists in Swarm.
+
 ## Rollback
 
-Revert the change and redeploy `blackbox-exporter`, `prometheus`, `grafana` and `alertmanager` with `cluster-utils deploy service`. The previous Swarm configs stay available because the config names carry a new revision suffix.
+Grafana keeps provisioned rules in its database, so removing them from the file does not delete them. Revert the change, add the uids `identity_login_unavailable`, `identity_no_running_task` and `alert_delivery_broken` to `deleteRules` in `behavioral_rules.yml`, and redeploy `grafana` first. Then remove the private targets and redeploy `prometheus`, `blackbox-exporter` and `alertmanager` with `cluster-utils deploy service`.
