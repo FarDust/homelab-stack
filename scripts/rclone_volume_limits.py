@@ -111,10 +111,14 @@ def docker(*args: str) -> str:
 
 
 def compare(cache_dir: Path) -> dict[str, str]:
-    """The differences on this node now."""
+    """The differences on this node now; fails when Docker leaves out volumes the plugin still has."""
     names = docker("volume", "ls", "--quiet").split()
     volumes = TypeAdapter(list[DockerVolume]).validate_json(docker("volume", "inspect", *names)) if names else []
-    return differences(volumes, read_plugin(cache_dir))
+    plugin = read_plugin(cache_dir)
+    missing = {volume.name for volume in plugin} - {volume.name for volume in volumes}
+    if missing:
+        raise RuntimeError(f"Docker does not list {', '.join(sorted(missing))}; is the rclone plugin enabled?")
+    return differences(volumes, plugin)
 
 
 def metrics(problems: dict[str, str], checked_at: float) -> str:

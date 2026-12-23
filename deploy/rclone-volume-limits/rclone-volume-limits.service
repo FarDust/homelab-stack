@@ -19,3 +19,5 @@ ProtectSystem=strict
 ReadWritePaths=/var/lib/node_exporter/textfile_collector
 NoNewPrivileges=yes
 PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes

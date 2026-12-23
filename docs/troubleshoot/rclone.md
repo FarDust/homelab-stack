@@ -30,9 +30,12 @@ The same check runs every hour from `deploy/rclone-volume-limits/`. Install it o
 sudo install -D -m 0755 scripts/rclone_volume_limits.py /opt/rclone-volume-limits/rclone_volume_limits.py
 sudo install -m 0644 deploy/rclone-volume-limits/rclone-volume-limits.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now rclone-volume-limits.timer
+sudo systemctl start rclone-volume-limits.service && cat /var/lib/node_exporter/textfile_collector/rclone_volume_limits.prom
 ```
 
-Rollback: `sudo systemctl disable --now rclone-volume-limits.timer`, then remove `rclone_volume_limits.prom` from the textfile directory.
+Repeat the first command after a change to the script. Rollback: `sudo systemctl disable --now rclone-volume-limits.timer`, then remove `rclone_volume_limits.prom` from the textfile directory, the two unit files, `/opt/rclone-volume-limits` and `/var/cache/rclone-volume-limits`.
+
+`check` passes when a volume was not recreated after a compose change, because Docker and the plugin then hold the same old options. Compare with the compose file by using `docker volume inspect`.
 
 To apply new options, recreate the volume. The data stays in the bucket. Local cache files are reused when more than the free-space floor is available; below it, the new mount evicts them, so free space first.
 

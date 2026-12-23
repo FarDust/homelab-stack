@@ -2,7 +2,7 @@
 Description=Check the applied rclone volume limits every hour
 
 [Timer]
-OnBootSec=20min
+OnBootSec=5min
 OnUnitInactiveSec=1h
 AccuracySec=1min
 
