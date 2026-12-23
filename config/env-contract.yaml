@@ -324,6 +324,15 @@ variables:
   default: sqlite:////stable-diffusion/user/comfyui.db
   description: ComfyUI PostgreSQL URL
   example: postgresql://comfyui:your_comfyui_db_password@postgres:5432/comfyui
+- name: COMFY_IDLE_RELEASE_S
+  kind: literal
+  owner: vision/generation
+  used_by:
+  - vision/generation
+  required: false
+  default: '600'
+  description: Seconds without a ComfyUI job before its models are unloaded.
+  example: '600'
 - name: COMPOSE_VAULT_PATH
   kind: literal
   owner: main/maintenance
@@ -366,6 +375,7 @@ variables:
   - productivity/tools
   - retrieval/documents
   - security/network
+  - vision/generation
   required: false
   default: '0'
   description: config version setting shared across stacks.

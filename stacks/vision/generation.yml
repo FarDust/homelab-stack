@@ -82,6 +82,59 @@ services:
         - traefik.http.middlewares.comfy-gpu-cors.headers.addvaryheader=true
         - traefik.http.services.comfy-gpu.loadbalancer.server.port=8188
 
+  # Frees idle models, which cost host commit on the GPU node; as decided in docs/adr/comfyui_idle_release_adr.md
+  comfy-idle-release:
+    image: python:3.13-slim
+    command: ["python", "-u", "/app/idle_release.py"]
+    user: "65534:65534"
+    read_only: true
+    volumes:
+      # Long form: docker stack deploy drops the short tmpfs key without a warning
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 1048576
+    environment:
+      - COMFY_URL=http://comfy-gpu:8188
+      - COMFY_IDLE_RELEASE_S=${COMFY_IDLE_RELEASE_S:-600}
+      - COMFY_IDLE_POLL_S=30
+      - COMFY_IDLE_MIN_VRAM_MIB=1024
+      - COMFY_IDLE_HEARTBEAT=/tmp/heartbeat
+      - PYTHONDONTWRITEBYTECODE=1
+    configs:
+      - source: vision-generation_comfy_idle_release
+        target: /app/idle_release.py
+        mode: 0444
+    networks:
+      - traefik
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(time.time()-os.path.getmtime('/tmp/heartbeat')>180)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.node.ephemeral != true
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+        reservations:
+          memory: 32M
+      restart_policy:
+        condition: any
+        delay: 30s
+      labels:
+        - traefik.enable=false
+
+configs:
+  vision-generation_comfy_idle_release:
+    name: vision-generation_comfy_idle_release-${CONFIG_VERSION:-0}
+    file: ./configs/comfyui/idle_release.py
+
 networks:
   traefik:
     external: true
