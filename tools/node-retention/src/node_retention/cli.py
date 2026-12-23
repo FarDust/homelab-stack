@@ -208,8 +208,9 @@ def _apply(settings: Settings, *, as_json: bool) -> None:
                 reclaimable=result.root_reclaimable_bytes,
                 free_after=manifest.root_free_after,
                 now=ports.clock.now(),
-                failed=bool(manifest.protected_image_violations)
-                or any(e.outcome and e.outcome.value == "failed" for e in manifest.entries),
+                # A failed entry keeps its nonzero exit below but does not restart the scans: one that could move the
+                # floor is already in `reclaimable`. See docs/adr/node_disk_retention_adr.md, "Repeated scans (0.16.2)".
+                failed=bool(manifest.protected_image_violations),
             )
     except Exception:
         # A run that aborts (unreadable ledger, df or docker failure) is a failed run: the alert must see it.

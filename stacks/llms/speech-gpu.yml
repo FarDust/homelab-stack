@@ -60,7 +60,8 @@ services:
         reservations:
           memory: 1536M
       restart_policy:
-        condition: on-failure
+        # A clean exit during a node loss must be replaced too; docs/adr/comfyui_idle_release_adr.md
+        condition: any
         delay: 30s
         max_attempts: 5
         window: 10m
