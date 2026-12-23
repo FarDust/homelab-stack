@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -52,10 +53,14 @@ class ProcProcesses:
         return Path(f"/proc/{pid}").exists()
 
     def _process_paths(self, base: str) -> set[str]:
+        return self._settled(base, lambda: self._read_process(base))
+
+    def _settled(self, base: str, read: Callable[[], set[str]]) -> set[str]:
+        """Read a pid or one of its threads again while it changes underneath, up to the bound; then fail closed."""
         reason = ""
         for _ in range(self._attempts):
             try:
-                return self._read_process(base)
+                return read()
             except _Unsettled as exc:
                 reason = str(exc)
         raise IncompleteProcessScanError(f"{reason}: {base} (unsettled after {self._attempts} reads)")
@@ -109,7 +114,11 @@ class ProcProcesses:
         return paths
 
     def _thread_paths(self, base: str) -> set[str]:
-        """What the live threads of a zombie leader hold; a thread that changes under the read rereads the pid."""
+        """What the live threads of a zombie leader hold.
+
+        Each thread has its own retry bound, so threads exiting in a busy pool reread only that thread, not the pid;
+        as decided in docs/adr/node_disk_retention_adr.md ("Zombie thread-group leaders").
+        """
         try:
             tids = os.listdir(f"{base}/task")
         except PermissionError as exc:
@@ -121,7 +130,8 @@ class ProcProcesses:
         paths: set[str] = set()
         for tid in tids:
             if tid.isdigit():
-                paths |= self._read_process(f"{base}/task/{tid}", threads=False)
+                thread = f"{base}/task/{tid}"
+                paths |= self._settled(thread, lambda thread=thread: self._read_process(thread, threads=False))
         return paths
 
     def _same_process(self, base: str, before: ProcIdentity) -> ProcIdentity | None:

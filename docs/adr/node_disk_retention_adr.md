@@ -24,7 +24,7 @@ Two measurement pitfalls found while building the tool: following a symlink or l
 
 Retention is a typed tool, `tools/node-retention` (uv, Python 3.13, pydantic-settings, Typer, Rich), with `plan` (dry run), `apply` and `guard` commands.
 
-Candidate-tree size and idle observations must be complete: if a discovered entry disappears or cannot be inspected or listed, return a typed `IncompleteTreeError` instead of silently reporting a partial size or older access time. Planning fails without producing a plan; an apply-time failure marks that candidate failed and does not delete it. This is conservative under concurrent churn, and a later retry can succeed after the tree stabilizes. Stale-file pruning completes its scan before removing any entry, then refreshes process references and rechecks each candidate inode, link count and timestamps immediately before unlink; a later removal failure records a failed operation with the completed paths and their estimated allocated bytes, although earlier removals cannot be undone. A process crash before the manifest update can still lose that partial record. The per-file process scans add overhead. A complete traversal and each use check are still point-in-time observations, not an exclusive lease against changes between checking and unlinking. Version 0.8.0 implements this rule; it does not by itself establish source provenance or authorize restarting a held retention timer.
+Candidate-tree size and idle observations must be complete: if a discovered entry cannot be inspected or listed, return a typed `IncompleteTreeError` instead of silently reporting a partial size or older access time. Since 0.14.5 an entry that disappears between the listing and its stat (or a subdirectory that disappears before it is listed) is evidence of activity, not an incomplete observation: it raises `TreeChangedError` and the tree counts as in use. Either way that one tree is kept for the run and the plan goes on with the other candidates (before 0.14.5 planning failed without producing a plan); a tree that changes during the removal checks is skipped as used, and any other apply-time failure marks that candidate failed and does not delete it. See "Trees that change while they are read (0.14.5)". Stale-file pruning completes its scan before removing any entry, then refreshes process references and rechecks each candidate inode, link count and timestamps immediately before unlink; a later removal failure records a failed operation with the completed paths and their estimated allocated bytes, although earlier removals cannot be undone. A process crash before the manifest update can still lose that partial record. The per-file process scans add overhead. A complete traversal and each use check are still point-in-time observations, not an exclusive lease against changes between checking and unlinking. Version 0.8.0 implements this rule; it does not by itself establish source provenance or authorize restarting a held retention timer.
 
 Mapped paths preserve undecodable filesystem bytes using surrogate escapes. An inaccessible process cwd, executable, descriptor set or mapping is unknown, not an empty reference set; the process scanner raises a typed error and retention fails closed. This does not prove that the observer has visibility into every process namespace. A host-scoped authorized observation and namespace coverage remain necessary before production adoption. Short-lived process disappearance can be skipped. A missing cwd or executable on a verified kernel thread or zombie is expected; the scanner still inspects its remaining references and rechecks its identity. Unknown process state fails closed; later opens and namespace changes remain outside the point-in-time scan.
 
@@ -619,7 +619,7 @@ pass, pid reuse reading the new process and dropping the old one's paths, a pid 
 the bound, a live user task without links failing closed, stat parsing including a non-ASCII command name); on the
 node, the shm-gc and guard unit results after the deploy.
 
-## Zombie thread-group leaders (0.14.4)
+## Zombie thread-group leaders (0.14.4, thread retry bound and known limits 0.14.5)
 
 Context: when a process's main thread calls `pthread_exit` while other threads keep running, the leader's
 `/proc/<pid>/stat` reads `Z`. Its cwd and exe links are gone, its `fd` directory lists nothing and its `maps` is empty,
@@ -630,22 +630,78 @@ review found it.
 
 Decision: when a pid's last read in a pass shows a zombie (not a kernel thread), the scan lists `/proc/<pid>/task` and
 reads every thread's cwd, exe, descriptors and mappings with the same rules as a process: a thread that is gone or a
-zombie holds nothing, a thread that changes under the read rereads the whole pid within the same bound, and a live
-thread whose references cannot be read keeps the pid unsettled until the scan fails closed. An unreadable `task`
-directory fails closed at once. The check uses the last read, so a leader that exits while its own references are being
-read still has its threads read. A whole zombie process (every task `Z`) holds nothing, as before.
+zombie holds nothing, and a live thread whose references cannot be read is unsettled. An unreadable `task` directory
+fails closed at once. The check uses the last read, so a leader that exits while its own references are being read
+still has its threads read. A whole zombie process (every task `Z`) holds nothing, as before.
 
-Alternatives: read `/proc/<pid>/task/*` for every process (complete, but it multiplies the scan cost on a build worker
-with thousands of threads for no gain: live leaders share the file table and address space of their threads); treat a
-zombie leader as unknown and fail closed (correct but would fail every run while such a process exists, which some
-runtimes do on purpose).
+Since 0.14.5 each thread has its own retry bound (3 reads, like a pid): a thread caught between running and gone, which
+a busy thread pool produces all the time, is read again on its own instead of restarting the whole pid, so thread churn
+in one process cannot use up the pid's bound. A thread still unsettled after its bound fails the scan closed, naming the
+thread (`/proc/<pid>/task/<tid>`).
 
-Consequences: a process whose leader exited keeps its trees protected through its threads. Threads created with a
-private file table (`clone` without `CLONE_FILES`) are covered too, since each thread's own `fd` directory is read.
-Verification: `tools/node-retention/tests/test_proc_process_scan.py` (a zombie leader with a live thread holding a path,
-a leader that exits during its own read, a whole zombie process, an unreadable `task` directory, a live thread whose
-references cannot be read, a thread that exits during the read) and, on the node, a probe whose main thread calls
-`pthread_exit` while a second thread holds a file, scanned with the unit's capability set.
+Alternatives: read `/proc/<pid>/task/*` for every process (it would also cover the limitation below, but the process
+scan runs again before every single stale-file removal, and on a build worker with thousands of threads that multiplies
+its cost); treat a zombie leader as unknown and fail closed (correct but would fail every run while such a process
+exists, which some runtimes do on purpose); one bound for the pid and its threads together (0.14.4: thread churn in a
+large pool could fail the scan with nothing wrong).
+
+Known limitation: for a process whose leader is alive, only the leader's view is read. A thread that called
+`unshare(CLONE_FILES)` or `unshare(CLONE_FS)`, or was created by `clone` without `CLONE_FILES` or `CLONE_FS`, can hold a
+descriptor or a working directory that the leader's `fd` and `cwd` do not show. Ordinary thread libraries (pthreads,
+language runtimes) share both, so this needs a process that unshares on purpose; the running-job ledger check and the
+idle-time rule (a tree written or read recently is kept) still apply to such a tree, and `inspect-handles` (lsof) is
+available to check one by hand. A zombie leader's threads are read one by
+one, so the limitation does not apply there.
+
+Consequences: a process whose leader exited keeps its trees protected through its threads. Verification:
+`tools/node-retention/tests/test_proc_process_scan.py`: a zombie leader with a live thread holding a path, a leader that
+exits during its own read, a whole zombie process, an unreadable `task` directory, a live thread whose references cannot
+be read (fails closed naming the thread), a thread caught exiting and read again without rereading the process, a thread
+that exits during the read, and a real-kernel test (Linux) where a probe's main thread calls `pthread_exit` while a second
+thread holds a file open in a scratch tree: the zombie leader's threads must report the file, and the whole-process
+scan must either report the tree in use (with the unit's capabilities or as root) or fail closed (unprivileged: the
+zombie leader's own `fd` directory is unreadable), never report it unused.
+
+On-node probe, 2026-12-08, build worker, the same probe scanned with `systemd-run` under the unit's own security
+settings (`User=` the unit user, `AmbientCapabilities=` and `CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH`,
+`NoNewPrivileges=yes`), the 0.14.3 code taken from its release tag:
+
+```text
+probe: leader Z, tasks Z S
+leader fd entries visible with the unit's capabilities: 0
+live thread fd entries pointing into the tree: 1
+0.14.3 (tag source) (no thread read): tree in use = False
+0.14.4 (deployed) (reads threads): tree in use = True
+```
+
+## Trees that change while they are read (0.14.5)
+
+Context: the tree walk lists a directory and then stats each entry. A job that renames or removes a temporary file
+between the two (for example a peak-memory sampler rewriting its `.cpeak.n` file) made the stat answer ENOENT. The walk
+raised `IncompleteTreeError`, planning aborted, `shm-gc` failed, and the guard unit failed with it although the root
+filesystem was above its floor: six times on one build worker between 2026-12-04 and 2026-12-08, across versions. No
+tree was deleted, but no tmpfs was collected on those runs either.
+
+Decision: a vanished entry is evidence that something is working in the tree, not an unknown. Below the tree's root, an
+entry that answers ENOENT to its stat, or a subdirectory that answers ENOENT when it is listed, raises
+`TreeChangedError` (a subclass of `IncompleteTreeError`), and the tree is recorded as "changed while it was read, in
+use" and kept for the run. Every other error (EACCES, EIO, the tree's root itself missing) still leaves the tree
+unknown: it is recorded as "unreadable while judged, kept" and also kept. In both cases only that tree is affected: the
+tmpfs job trees, strays, pytest scratch runs and every path judged by the planner's gate go on with the other
+candidates, so one tree cannot fail `shm-gc` or the guard. At apply time a tree that changes during the removal checks
+is skipped as used (`skipped_recent`), not failed; a removal that fails for any other reason after it was planned is
+still a failed entry and fails the run, because an action that was decided did not happen.
+
+Alternatives: retry the walk (a busy job keeps changing its tree, and a retry only moves the race); ignore the vanished
+entry and finish the walk (the newest timestamps could then come from older files and make an active tree look idle);
+keep failing the run (the previous behaviour: correct but it stopped all collection whenever any job was busy).
+
+Consequences: a busy job keeps its tree, as it should, and the rest of tmpfs is collected on the same run. An
+unreadable tree no longer stops the run; it is visible in the skip list instead of as a failed unit. Verification:
+`tools/node-retention/tests/test_tree_changes_while_read.py`: an entry removed between listing and stat and a
+subdirectory removed before it is listed raise `TreeChangedError` on the real filesystem, a missing root stays an
+unknown, a changed or unreadable job tree is kept while another is collected, a tree that changes during the removal
+checks is skipped without failing, and the guard succeeds above the floor with one changing tree.
 
 ## Guard back-off (0.13.0)
 
