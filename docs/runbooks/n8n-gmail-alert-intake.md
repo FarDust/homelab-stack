@@ -4,7 +4,7 @@ Decision and design: `docs/adr/n8n_gmail_alert_intake_adr.md`. The workflow is c
 
 ## One-time Google setup (Gabriel, in a browser)
 
-1. Google Cloud console, project `personal-stack`: APIs and Services, Library, enable **Gmail API** (free).
+1. Google Cloud console, the operator's project: APIs and Services, Library, enable **Gmail API** (free).
 2. Google Auth Platform: audience **External**; add the operator Google account (`$OPERATOR_GOOGLE_EMAIL`) as test user; then **Publish app** so the status is In production (otherwise refresh tokens expire after 7 days). The scope screen lists only `https://www.googleapis.com/auth/gmail.readonly`.
 3. Clients, Create client, type **Web application**, authorized redirect URI exactly `https://n8n.${LOCAL_DOMAIN}/rest/oauth2-credential/callback`. Keep the client id and secret for the next step.
 4. In Gmail create the label `agent-relevant` (optional filter for other mail).
@@ -19,4 +19,5 @@ Decision and design: `docs/adr/n8n_gmail_alert_intake_adr.md`. The workflow is c
 ## Operating
 
 - Failure signals: `intake_failure` events in the feed, n8n execution list. Equal errors share one event an hour. Stored events are visible in n8n under Data tables, `gmail_alert_intake`. `invalid_grant` means reconnect the credential.
+- After an outage of more than two days: raise `newer_than:2d` in `List matching messages` to cover it, wait for one successful poll, and set it back. Stored messages are not repeated.
 - Rollback: see the ADR.

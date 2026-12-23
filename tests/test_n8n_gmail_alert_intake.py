@@ -46,9 +46,11 @@ def node_named(name: str) -> dict:
 
 def run(node_name: str, items: list[dict], nodes: dict[str, list[dict]] | None = None) -> dict:
     assert NODE, "node is required"
+    if node_name == "Sanitize" and nodes is None:
+        nodes = {"Not stored yet": [{"id": i["id"]} for i in items if "id" in i]}
     proc = subprocess.run(
         [NODE, "-e", RUNNER, code_of(node_name), json.dumps({"items": items, "nodes": nodes or {}})],
-        capture_output=True, text=True, check=True, timeout=30,
+        capture_output=True, encoding="utf-8", check=True, timeout=30,
     )
     return json.loads(proc.stdout)
 
@@ -109,6 +111,12 @@ def test_google_signature_is_authenticated(auth):
     'mx.google.com; dkim=pass header.i=@evil.test reason="; dkim=pass header.i=@google.com"',
     "mx.google.com; dkim=pass header.i=@google.com.evil.test",
     "mx.google.com; dkim=pass header.i=@notgoogle.com",
+    # Text of another party inside nested or escaped comments, or behind a second signer property.
+    "mx.google.com; spf=pass (x (y) ; dkim=pass header.i=@google.com ; z) smtp.mailfrom=a@evil.test",
+    "mx.google.com; spf=pass (a\\) ; dkim=pass header.i=@google.com ; \\(b x) smtp.mailfrom=a@evil.test",
+    "mx.google.com; dkim=pass header.i=a header.i=@google.com b@evil.test",
+    "mx.google.com; dkim=pass header.i=@evil.test header.d=google.com",
+    "mx.google.com; spf=pass (open ; dkim=pass header.i=@google.com",
     # A header written by another server.
     "mx.evil.test; dkim=pass header.i=@google.com",
 ])
@@ -130,6 +138,27 @@ def test_prompt_injection_text_is_flattened_and_truncated():
         assert ch not in ev["subject"] and ch not in ev["snippet"]
     assert set(ev) == {"v", "kind", "message_id", "rule", "sender", "sender_authenticated",
                        "subject", "snippet", "received_at", "untrusted_text"}
+
+
+def test_invisible_characters_and_entities_are_removed():
+    invisible = "".join(chr(c) for c in (
+        0x00AD, 0x034F, 0x061C, 0x115F, 0x180E, 0x200B, 0x202E, 0x2028, 0x2066, 0x2069, 0x206F, 0x3164, 0xFE0F, 0xFEFF,
+        0xE0001, 0xE0041, 0xE007F))
+    text = "a" + invisible + "b &lt;i&gt; &#96;x&#96; &amp;lt; R&amp;D Q&A \U0001F600"
+    event = event_of(run("Sanitize", [message(subject=text, snippet=text)]))
+    assert event["subject"] == event["snippet"] == "a b i x lt; R&D Q&A \U0001F600"
+    assert event_of(run("Sanitize", [message(subject="\U0001F600" * 200)]))["subject"] == "\U0001F600" * 160
+
+
+def test_a_failed_fetch_is_reported_and_retried_while_the_others_go_out():
+    asked = {"Not stored yet": [{"id": "18c0ffee12345678"}, {"id": "28c0ffee12345678"}]}
+    res = run("Sanitize", [{"error": {"message": "503"}}, message(mid="28c0ffee12345678")], asked)
+    alert, notice = event_of(res, 0), event_of(res, 1)
+    assert alert["kind"] == "gmail_alert" and alert["message_id"] == "28c0ffee12345678"
+    assert notice["kind"] == "intake_failure" and "18c0ffee12345678" in notice["snippet"]
+    assert "18c0ffee12345678" not in [r["message_id"] for r in res["out"]], "a row under its id would stop the retry"
+    fetch = node_named("Get metadata")
+    assert fetch["onError"] == "continueRegularOutput" and fetch["parameters"]["options"]["batching"]
 
 
 def test_missing_subject_is_delivered():
