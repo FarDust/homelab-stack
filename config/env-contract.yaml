@@ -1752,7 +1752,7 @@ variables:
   used_by:
   - devtools/lineage
   required: true
-  description: 'Cookie secret oauth2-proxy requires for the bearer-only lineage gate. Generate: openssl rand -base64 32'
+  description: 'Cookie secret oauth2-proxy requires for the bearer-only lineage gate. Generate a URL-safe value: openssl rand -base64 32 | tr -- ''+/'' ''-_'''
   secret_file: marquez-lineage/gate_cookie_secret
 - name: LITELLM_COMMIT_GUARD_FLOOR_GIB
   kind: literal
@@ -2751,7 +2751,7 @@ variables:
   used_by:
   - main/identity-gateway
   required: true
-  description: 'Generate: openssl rand -base64 32'
+  description: 'Generate a URL-safe value: openssl rand -base64 32 | tr -- ''+/'' ''-_'''
   secret_file: oauth2-proxy/cookie_secret
 - name: OBSIDIAN_LIVESYNC_COUCHDB_USER
   kind: literal
