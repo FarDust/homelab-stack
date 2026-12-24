@@ -36,3 +36,15 @@ Evidence:
 - `docker stats` shows the container near 200 % at most; `ps` shows the runner within that quota.
 - CPU pressure `some avg10` on the node over 15 minutes before and after, with the same alert volume.
 - `HostCpuPressureSustained` loads in Prometheus (`promtool check rules`).
+
+## Addendum 2026-12-23: bounded answers
+
+One answer of `qwen3.5:2b-q4_K_M` ran from about 22:05Z until its runner was ended at 22:50Z and used 57 CPU minutes.
+Other answers that day took 21 s to 1 min 54 s. The CPU cap limits the rate of an answer, not its length. The caller is
+likely the `n8n-chat-low-end` route; the ingress hides the client address, so this is not proven.
+
+Decision: that route sends `max_tokens: 4096`, which LiteLLM passes to Ollama as `num_predict`. It is a default: a client
+that sends its own `max_tokens` keeps it. A caller that uses Ollama directly is not covered. The model can think before it
+answers, and those tokens may count too, so an answer that reaches the limit can be cut or empty and does not fall back.
+No `timeout` was added: a stream that keeps sending does not reach a read timeout, and on a plain call it could repeat the
+work through retries and then move it to the paid routes.

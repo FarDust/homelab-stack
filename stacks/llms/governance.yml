@@ -122,7 +122,8 @@ services:
       test: ["CMD-SHELL", "ollama show gemma3:4b >/dev/null 2>&1"]
       interval: 30s
       timeout: 10s
-      retries: 3
+      # Ten failures, not three: the daemon can fail to start checks for minutes; see docs/adr/health_check_tolerance_adr.md.
+      retries: 10
       start_period: 600s
     volumes:
       - ollama_text_fallback_data:/root/.ollama
@@ -217,6 +218,14 @@ services:
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+    healthcheck:
+      # Intended to hold Sablier requests until vLLM serves; start_period stays below the 15m Sablier window.
+      # Unverified until a load test. ADR: docs/adr/vllm_gemma4_read_routes_adr.md
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 14m
     volumes:
       - vllm_cache:/root/.cache/huggingface
     networks:
@@ -267,6 +276,54 @@ services:
         - traefik.http.services.vllm-gemma4.loadbalancer.healthcheck.path=/health
         - traefik.http.services.vllm-gemma4.loadbalancer.healthcheck.interval=30s
         - traefik.http.services.vllm-gemma4.loadbalancer.healthcheck.timeout=5s
+        - traefik.swarm.network=traefik
+        - traefik.swarm.lbswarm=true
+  vllm-gemma4-models:
+    # Static model list so reads never need the scale-to-zero engine; see docs/adr/vllm_gemma4_read_routes_adr.md
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    networks:
+      - traefik
+    configs:
+      - source: vllm_gemma4_models_nginx
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.platform.os == linux
+          - node.labels.node.ephemeral != true
+      resources:
+        limits:
+          memory: 64M
+        reservations:
+          memory: 16M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 120s
+      update_config:
+        order: start-first
+        failure_action: rollback
+        monitor: ${UPDATE_MONITOR_STANDARD}
+        max_failure_ratio: 0.3
+      rollback_config:
+        order: stop-first
+        monitor: ${ROLLBACK_MONITOR_STANDARD}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.vllm-gemma4-models.entrypoints=websecure
+        - traefik.http.routers.vllm-gemma4-models.rule=Host(`vllm-gemma4.${LOCAL_DOMAIN}`) && (Method(`GET`) || Method(`HEAD`)) && (Path(`/v1/models`) || PathPrefix(`/v1/models/`))
+        - traefik.http.routers.vllm-gemma4-models.tls=true
+        - traefik.http.routers.vllm-gemma4-models.tls.certresolver=le-dns
+        - traefik.http.routers.vllm-gemma4-models.priority=200
+        - traefik.http.routers.vllm-gemma4-models.service=vllm-gemma4-models
+        - traefik.http.services.vllm-gemma4-models.loadbalancer.server.port=8080
         - traefik.swarm.network=traefik
         - traefik.swarm.lbswarm=true
   # Qwen4 35B-A3B (abliterated GGUF) on llama.cpp, scale-to-zero through Sablier.
@@ -844,6 +901,9 @@ configs:
   ollama_fallback_nginx:
     name: ollama_fallback_nginx-${CONFIG_VERSION:-0}
     file: ./configs/ollama/fallback-nginx.conf
+  vllm_gemma4_models_nginx:
+    name: vllm_gemma4_models_nginx-${CONFIG_VERSION:-0}
+    file: ./configs/vllm/models-nginx.conf
   anythingllm_mcp_config:
     name: anythingllm_mcp_config-${CONFIG_VERSION:-0}
     file: ./configs/anythingllm/plugins/anythingllm_mcp_servers.json

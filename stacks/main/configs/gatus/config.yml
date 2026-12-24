@@ -490,6 +490,17 @@ endpoints:
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
   - '[STATUS] != 404'
+- name: vllm-gemma4-models
+  group: llms/governance
+  url: https://vllm-gemma4.${LOCAL_DOMAIN}/v1/models
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] == any(200)'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
 - name: mcp-grafana
   group: llms/mcp
   url: https://mcp-grafana.${LOCAL_DOMAIN}/

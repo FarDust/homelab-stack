@@ -97,7 +97,8 @@ services:
       test: ["CMD-SHELL", "curl -sf http://localhost:80 || exit 1"]
       interval: 30s
       timeout: 10s
-      retries: 3
+      # Ten failures, not three: the daemon can fail to start checks for minutes; see docs/adr/health_check_tolerance_adr.md.
+      retries: 10
       start_period: 4m
     deploy:
       replicas: 1
@@ -116,10 +117,12 @@ services:
         constraints:
           - node.labels.load.tier == heavy
           - node.labels.node.ephemeral != true
+      # Refill the slot after a clean exit; see docs/adr/zero_replica_service_recovery_adr.md.
       restart_policy:
-        condition: on-failure
-        delay: 5m
-        window: 10m
+        condition: any
+        delay: 35s  # ten quick exits take longer than the window, so a slow database does not use up the attempts
+        max_attempts: 10
+        window: 300s
   wings:
     image: ghcr.io/pterodactyl/wings:v1.13.4@sha256:f3eb1fcca035ba94256d612e31315bf33db948693db1a9c4646ce398aefc2f1b
     hostname: "{{.Node.Hostname}}-{{.Node.ID}}"
