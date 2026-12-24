@@ -177,10 +177,10 @@ services:
     volumes:
       - "factorio-data:/factorio"
     deploy:
-      mode: global
+      replicas: 1
       labels:
         - "traefik.enable=true"
-        - "traefik.swarm.network=traefik"
+        - "traefik.swarm.network=traefik-public"
         - "traefik.udp.routers.factorio.entrypoints=gameserver-udp"
         - "traefik.udp.routers.factorio.service=factorio@swarm"
         - "traefik.udp.services.factorio.loadbalancer.server.port=34197/udp"
@@ -190,7 +190,9 @@ services:
         - "traefik.tcp.services.factorio.loadbalancer.server.port=27015"
       placement:
         constraints:
-          - node.role == manager
+          - node.role != manager
+          # The world is a node-local volume; docs/adr/roaming_node_placement_adr.md
+          - node.labels.node.ephemeral != true
       restart_policy:
         condition: on-failure
 networks:
