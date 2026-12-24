@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+- New command `remove-entries`: removes exactly the entries of one directory that a names file lists, with a manifest and
+  the same last-moment checks as every other removal. One doubtful name refuses the whole list and changes nothing. An
+  entry with unpreserved Git work needs `--accept-unpreserved NAME=why`, which the manifest records.
+
 ## 0.16.2
 
 - Fix: a failed entry no longer clears the guard back-off. On 2026-12-23 one cache owned by another user failed to prune

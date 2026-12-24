@@ -10,6 +10,7 @@ uv run --project tools/node-retention node-retention apply         # manifest fi
 uv run --project tools/node-retention node-retention guard         # metrics; tmpfs collection; applies only under the floor
 uv run --project tools/node-retention node-retention shm-gc --dry-run  # idle /dev/shm job trees (drop --dry-run to remove)
 uv run --project tools/node-retention node-retention verify-images # exit 1 when a protected image is missing or drifted
+uv run --project tools/node-retention node-retention remove-entries --root DIR --names-file FILE --reason WHY --dry-run  # exactly the named entries
 ```
 
 Configuration comes from `NODE_RETENTION_*` variables (see `deploy/node-retention.env.example`). Two system

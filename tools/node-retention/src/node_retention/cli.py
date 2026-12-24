@@ -31,10 +31,12 @@ from node_retention.application import guard_backoff, skip_summary
 from node_retention.application.applying import Applier
 from node_retention.application.handle_scan import HandleScanner, HandleStatus
 from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
+from node_retention.application.named_entries import plan_named_entries
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.safety import protected_image_violations
 from node_retention.config import Settings
-from node_retention.domain.models import Plan
+from node_retention.domain.errors import NamedEntriesRefusedError
+from node_retention.domain.models import Outcome, Plan
 from node_retention.domain.ports import JobLedger
 
 app = typer.Typer(help="Standing disk retention policy for CI/build worker nodes.", no_args_is_help=True)
@@ -173,6 +175,50 @@ def shm_gc(
 ) -> None:
     """Collect idle tmpfs job trees (/dev/shm/agent-jobs): idle time, lane activity, 24 h ceiling and size cap."""
     _shm_gc(_settings(), dry_run=dry_run, as_json=as_json)
+
+
+@app.command("remove-entries")
+def remove_entries(
+    root: Annotated[Path, typer.Option("--root", help="Directory that directly holds every named entry.")],
+    names_file: Annotated[Path, typer.Option("--names-file", exists=True, dir_okay=False, help="One name per line.")],
+    reason: Annotated[str, typer.Option("--reason", help="Who asked for it and why the entries can go.")],
+    accept: Annotated[
+        list[str] | None,
+        typer.Option("--accept-unpreserved", help="NAME=why: this entry may go although it holds unpreserved Git work."),
+    ] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Check the list and print it; remove nothing.")] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Remove exactly the named entries of one directory, with a manifest. Any doubt about the list changes nothing."""
+    settings = _settings()
+    ports = _ports(settings)
+    names = [line for line in names_file.read_text(encoding="utf-8").splitlines() if line]
+    accepted = dict((*item.split("=", 1), "")[:2] for item in accept or [])
+    try:
+        result = plan_named_entries(settings, ports, root.as_posix(), names, reason=reason, accepted=accepted)
+    except NamedEntriesRefusedError as exc:
+        for problem in exc.problems:
+            err.print(f"[bold red]refused: {escape(problem)}[/]", soft_wrap=True)
+        raise typer.Exit(code=2) from None
+    _render(result)
+    if dry_run:
+        err.print("[bold]dry run: nothing removed[/]")
+        return
+    run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{os.getpid()}"
+    publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
+    applier = Applier(settings, ports, JsonlLedger(settings.ledger_path), publisher)
+    manifest = applier.apply(result, run_id, os.getpid(), what="retention-named-entries")
+    kept = [e for e in manifest.entries if e.outcome is not Outcome.DELETED]
+    for entry in kept:
+        err.print(f"[bold red]kept {escape(entry.candidate.path)}: {entry.outcome}: {escape(entry.detail)}[/]", soft_wrap=True)
+    err.print(
+        f"removed {len(manifest.entries) - len(kept)} of {len(manifest.entries)}, freed {_gib(manifest.freed_bytes)}; root free "
+        f"{_gib(manifest.root_free_before)} -> {_gib(manifest.root_free_after or 0)}; manifest {applier.manifest_path(run_id)}"
+    )
+    if as_json:
+        sys.stdout.write(manifest.model_dump_json(indent=2) + "\n")
+    if kept:
+        raise typer.Exit(code=1)
 
 
 @app.command()

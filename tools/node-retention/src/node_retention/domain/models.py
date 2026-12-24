@@ -19,6 +19,7 @@ class Category(StrEnum):
     PYTEST_SCRATCH = "pytest-scratch"
     CI_JOB = "ci-job-ended"
     BUILD_OUTPUT = "build-output"
+    NAMED = "named-by-owner"
     DOCKER_IMAGES = "docker-dangling-images"
     DOCKER_BUILD_CACHE = "docker-build-cache"
 
