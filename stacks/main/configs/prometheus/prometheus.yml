@@ -154,6 +154,15 @@ scrape_configs:
         type: "A"
         port: 4242
 
+  # Image Review service: verdicts that no relay has confirmed (minecraft-render-review docs/adr/undelivered_verdict_alert_adr.md).
+  - job_name: "image-review"
+    scrape_interval: 30s
+    dns_sd_configs:
+      - names:
+          - "tasks.apps-image-review_api"
+        type: "A"
+        port: 9464
+
   - job_name: "finance-compass-sync"
     scrape_interval: 60s
     dns_sd_configs:
