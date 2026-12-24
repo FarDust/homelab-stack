@@ -55,9 +55,6 @@ tests:
       - series: 'image_review_undelivered_verdicts{job="image-review",instance="10.0.1.11:9464",state="failed"}'
         values: '_x41 1x18 2x60'
     alert_rule_test:
-      - eval_time: 62m  # one failed pass that the next one repairs stays silent
-        alertname: ImageReviewVerdictDeliveryFailing
-        exp_alerts: []
       - eval_time: 50m
         alertname: ImageReviewVerdictDeliveryFailing
         exp_alerts: []
@@ -71,6 +68,23 @@ tests:
               summary: "Image Review: another verdict could not be delivered to its agent"
               description: "2 verdicts have failed and are not delivered; the number grew in the last 30 minutes. Read the error in the relay's relay.log on the agent's host."
       - eval_time: 100m
+        alertname: ImageReviewVerdictDeliveryFailing
+        exp_alerts: []
+
+  # A failed pass that the next one repairs stays silent.
+  - interval: 1m
+    input_series:
+      - series: 'image_review_undelivered_verdicts{job="image-review",instance="10.0.1.10:9464",state="failed"}'
+        values: '0x39 1x1 0x30'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ImageReviewVerdictDeliveryFailing"})
+        eval_time: 41m
+        exp_samples: [{labels: '{}', value: 1}]  # pending, not firing
+    alert_rule_test:
+      - eval_time: 41m
+        alertname: ImageReviewVerdictDeliveryFailing
+        exp_alerts: []
+      - eval_time: 47m
         alertname: ImageReviewVerdictDeliveryFailing
         exp_alerts: []
 
