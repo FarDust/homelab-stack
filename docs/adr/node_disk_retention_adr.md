@@ -840,3 +840,28 @@ Consequences: relocated trees and the links to them need their own review, becau
 of 64 MiB or more on the root filesystem still repeats the scan, because removing it could move the floor. Not explained by this change: a burst
 at 20:43Z the same day came from a user session, not from these units. Verification: `test_repeated_scans.py`, and the
 guard journal and I/O pressure on the node after deployment.
+
+## Named entries (0.17.0)
+
+**Context.** The policy finds what it may remove by rule. Sometimes an owner decides that specific directories can go
+before any rule covers them, for example old release trees in a job root while `/` is under its floor. The only way was a
+raw recursive delete, with no manifest and no check for processes, mounts or running jobs.
+
+**Decision.** `node-retention remove-entries --root DIR --names-file FILE --reason WHY` plans one candidate per name and
+hands the plan to the same applier as every other removal: the manifest is written first, then each path is checked again
+for a running job, symlinked ancestors, mount points, sockets, open files, container mounts and activity since the plan.
+
+- Names are exact. A pattern, a path separator, `..`, a repeated, missing or surrounding-space name, or a path outside the
+  configured retention roots refuses the whole list with exit 2, and nothing changes. A list that is wrong in one place is
+  not trusted in the others.
+- Age is not a condition: the owner decided. Use is: an entry that is in use stays, the others go, and the exit code is 1.
+- Git work that exists nowhere else, or whose state is unknown, refuses the list unless `--accept-unpreserved NAME=why`
+  names that entry. The finding and the reason are part of the manifest.
+
+**Alternatives.** Lowering the age gates for one run would also take entries nobody named. Extending
+`agent-lifecycle` was not possible here: its allowed roots on the build nodes are tmpfs and `/tmp`.
+
+**Consequences.** The command removes only what the retention roots already allow, so it does not widen what the tool may
+touch. The reason text is free-form and goes to the manifest on the node.
+
+**Verification.** `tests/test_named_entries.py`.

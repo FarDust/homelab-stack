@@ -70,3 +70,11 @@ class MountScanError(RetentionError):
 
 class UnsafeRootError(RetentionError, ValueError):
     """A configured root lies outside what the policy may ever prune (system trees, Docker data, `/`)."""
+
+
+class NamedEntriesRefusedError(RetentionError):
+    """The list of named entries cannot be removed as given; nothing was changed."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = problems
