@@ -347,6 +347,13 @@ custody check at all; only tmpfs trees did ("Tmpfs collection apart from the roo
 5. Verify over 24 hours: root free stays at or above the floor after CI bursts, `node_retention_last_run_success` is 1,
    and `node_retention_owner_notice_paths` equals the number of trees reported to their owners.
 
+**Hold lifted on frost-fang (2026-12-24, decided by the owner, lira; review 2026-12-31).** The node had gone back to
+`FLOOR_STEP_DAYS='[]'` on 2026-12-12 with no recorded reason, the review of 2026-12-15 passed, and `/` reached 96 % with
+3.3 GB free. The node now has `[3,1]` and also lists `~/ci-fallback/inpainter-launcher` as a job root, because its 8.3 GB
+counted as one directory. The plan made with both settings before the change still found nothing to take: those trees have no
+ledger row that names them exactly, or no Git tree or lock file of their own. They appear as owner notices, and their owners
+remove them with `remove-entries`. The saved file is `node-retention.env.bak-20261224T0433Z-pre-hold-lift`.
+
 **Rollback.** `systemctl --user stop node-retention-guard.timer node-retention-apply.timer` (back to the hold),
 restore the saved environment file (`FLOOR_STEP_DAYS='[]'`, old roots) and reinstall 0.10.0. Removed checkouts are
 re-cloned by the next job; their Git work was preserved or their lock file proved a rebuild.
