@@ -10,7 +10,7 @@ version: '3.9'
 services:
   api:
     image: ${IMAGE_REVIEW_IMAGE?err}
-    networks: [traefik, traefik-public]
+    networks: [traefik, traefik-public, prometheus]
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -49,6 +49,9 @@ services:
       # Agents may read and take over each other's reviews; needs service 0.10.0 and the realm role image-review-team.
       # Decision: docs/adr/team_access_adr.md of the application repository. Rollback: false and redeploy.
       IMAGE_REVIEW_TEAM_ACCESS_ENABLED: ${IMAGE_REVIEW_TEAM_ACCESS_ENABLED:-false}
+      # Undelivered-verdict metrics (service 0.11.0), internal port only; alerts ImageReviewVerdict* are in
+      # stacks/main/configs/prometheus/alert.rules.
+      IMAGE_REVIEW_METRICS_PORT: '9464'
       IMAGE_REVIEW_TEAM_ACCESS_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services
     deploy:
       replicas: 1
@@ -93,6 +96,8 @@ services:
         - traefik.http.middlewares.image-review-rate.ratelimit.average=60
         - traefik.http.middlewares.image-review-rate.ratelimit.burst=120
 networks:
+  prometheus:
+    external: true
   traefik:
     external: true
   traefik-public:

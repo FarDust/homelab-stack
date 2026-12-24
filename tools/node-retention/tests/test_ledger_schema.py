@@ -316,6 +316,11 @@ def test_a_recent_malformed_row_still_fails_even_when_its_job_ended(tmp_path: Pa
         (f'{{"ts":"{OLD_TS}","event":"end","id":"x",{{"ts":"{OLD_TS}","event":"start","id":"long",', False),
         (f'{{"ts":"{OLD_TS}","event":"end","id":"x",{{"ts":"{OLD_TS}","event":"sta', False),
         (f'{{"ts":"{OLD_TS}","event":"start","id":"done",{{"ts":"{OLD_TS}","event":"start","id":"done",', True),
+        # the second row is torn before its own ts
+        (f'{{"ts":"{OLD_TS}","event":"end","id":"x",{{"id":"long","event":"st', False),
+        (f'{{"ts":"{OLD_TS}","event":"end","id":"x",{{"id":"done","event":"st', False),
+        (f'{{"ts":"{OLD_TS}","event":"end","id":"done",{{"id":"done","event":"st', True),
+        (f'{{"ts":"{OLD_TS}","event":"end","id":"x",{{', False),
     ],
 )
 def test_an_old_line_that_is_not_json_needs_a_proof_for_every_row_in_it(
