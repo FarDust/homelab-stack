@@ -28,7 +28,7 @@ def _root() -> None:
 
 @app.command()
 def run(
-    keep: int = typer.Option(2, help="Complete GCS backups left in the Panel (a new backup adds one until the next hourly run)"),
+    keep: int = typer.Option(2, help="Complete GCS backups left in the Panel (plus one until the next run)"),
     max_age_hours: int = typer.Option(30, help="Fail when the newest GCS backup is older than this"),
     execute: bool = typer.Option(False, "--execute", help="Archive and delete; the default is a dry run"),
 ) -> None:
