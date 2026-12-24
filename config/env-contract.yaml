@@ -348,6 +348,7 @@ variables:
   - apps/dist
   - apps/inpainter-web
   - apps/supabase
+  - devtools/lineage
   - devtools/notebooks
   - devtools/pr-agent
   - hobby/iot
@@ -359,6 +360,7 @@ variables:
   - main/bridges
   - main/identity
   - main/identity-gateway
+  - main/identity-replica
   - main/logging
   - main/maintenance
   - main/messaging
@@ -1110,6 +1112,15 @@ variables:
   default: '1'
   description: Version suffix of the Swarm secrets image_review_s3_access_key and image_review_s3_secret_key (files in secrets/image-review).
   example: '1'
+- name: IMAGE_REVIEW_TEAM_ACCESS_ENABLED
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: 'false'
+  description: Lets agents with the realm role image-review-team read and take over each other's reviews; false closes it.
+  example: 'false'
 - name: IMAGE_REVIEW_WEB_IMAGE
   kind: literal
   owner: apps/image-review-web
@@ -1745,6 +1756,14 @@ variables:
   default: '3'
   description: langfuse worker replicas setting for llms/monitoring.
   example: '3'
+- name: LINEAGE_GATE_COOKIE_SECRET
+  kind: secret-file
+  owner: devtools/lineage
+  used_by:
+  - devtools/lineage
+  required: true
+  description: 'Cookie secret oauth2-proxy requires for the bearer-only lineage gate. Generate a URL-safe value: openssl rand -base64 32 | tr -- ''+/'' ''-_'''
+  secret_file: marquez-lineage/gate_cookie_secret
 - name: LITELLM_COMMIT_GUARD_FLOOR_GIB
   kind: literal
   owner: llms/governance
@@ -2742,7 +2761,7 @@ variables:
   used_by:
   - main/identity-gateway
   required: true
-  description: 'Generate: openssl rand -base64 32'
+  description: 'Generate a URL-safe value: openssl rand -base64 32 | tr -- ''+/'' ''-_'''
   secret_file: oauth2-proxy/cookie_secret
 - name: OBSIDIAN_LIVESYNC_COUCHDB_USER
   kind: literal
@@ -4289,6 +4308,7 @@ variables:
   kind: literal
   owner: main/identity-gateway
   used_by:
+  - devtools/lineage
   - main/identity-gateway
   required: true
   description: Virtual IP of the Traefik load balancer (used in extra_hosts for service-to-Traefik resolution)
@@ -4390,6 +4410,7 @@ variables:
   - main/bridges
   - main/identity
   - main/identity-gateway
+  - main/identity-replica
   - main/maintenance
   - main/storage
   - main/traefik

@@ -11,7 +11,7 @@
 - [Vault-sync backend refusal](adr/vault_sync_backend_refusal_adr.md): vault-sync ends its cycle on HTTP 401/402/403/429 from the model backend instead of retrying every file (8,000 429s a day while OpenAI credits were exhausted); tests in tests/test_vault_sync_backend_refusal.py.
 - [LiteLLM commit-headroom guard](adr/litellm_commit_headroom_guard_adr.md): pre-call hook that answers 503 + Retry-After instead of a cold Ollama load on gabriel-pc when Windows free virtual memory is below the floor (default 11 GiB), signal from memory-guard via the node-exporter textfile collector, per-key flag `LITELLM_COMMIT_GUARD_KEY_ALIASES`, [runbook](runbooks/litellm-commit-headroom-guard.md) (tests in `tests/test_litellm_commit_headroom_guard.py`).
 - [Low-end Ollama CPU budget](adr/ollama_low_end_cpu_budget_adr.md): the 2026-11-13 CPU saturation of the GPU worker, the alert-formatter caller, the CPU limit and the `HostCpuPressureSustained` alert (config in `stacks/llms/governance.yml`, rule in `stacks/main/configs/prometheus/alert.rules`).
-- [vLLM Gemma read routes](adr/vllm_gemma4_read_routes_adr.md): `GET`/`HEAD` reach the scale-to-zero engine without waking it; every other method, inference included, can start a Sablier session (tests in `tests/test_vllm_gemma4_read_routes.py`).
+- [vLLM Gemma on demand](adr/vllm_gemma4_read_routes_adr.md): a static `/v1/models` list, reads that never wake the scale-to-zero engine, and a readiness healthcheck that fits the Sablier window; every other method, inference included, can start a Sablier session (tests in `tests/test_vllm_gemma4_read_routes.py`).
 - [STT runtime and credential decision](adr/cluster_stt_adr.md): official serving runtime, LiteLLM alias, exact-path custody, acceptance gates and rollback.
 
 ## App distribution
@@ -90,7 +90,9 @@
 
 ## Observability and identity
 
+- [Authenticated Marquez write route](adr/lineage_write_gate_adr.md): bearer-only oauth2-proxy gate for `POST /api/v1/lineage`, why its middleware lives on the `marquez` service, audience rule and rollback (tests in `tests/test_marquez_lineage_gate.py`).
 - [Keycloak runs two instances](adr/keycloak_two_instances_adr.md): clustering, placement, health checks, what still stops login (database node, Swarm manager) and the database options
+- [Keycloak database standby](adr/keycloak_db_standby_adr.md): streaming replication, cost, why promotion is manual, promotion and rebuild runbooks; rehearsal in `scripts/rehearse_postgres_standby.py`
 - [Login alert that does not depend on Alertmanager](adr/identity_login_alert_adr.md): login probes, the Grafana group that reaches the broadcast channel, alert-delivery watch and the remaining external dead-man gap
 - [Trust Agent operational flag mounts](adr/trust_operational_flag_mounts_adr.md): protected source-file variables, scoped Swarm mounts and rollback.
 - [Trust Agent dependency routing](adr/trust_agent_dependency_routing_adr.md): exact TLS aliases on the existing isolated Traefik overlay avoid local Tailscale hairpin failures without widening service networks.

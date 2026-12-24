@@ -875,3 +875,37 @@ groups:
     annotations:
       summary: "The bucket egress exporter has been unreachable for 30 minutes"
       description: "Without it the egress alerts cannot fire. Read the main-monitoring_gcp-egress-exporter logs (credential or Cloud Monitoring API errors)."
+# The standby of the Keycloak database; as decided in docs/adr/keycloak_db_standby_adr.md
+- name: keycloak-db-standby
+  rules:
+  - alert: KeycloakDbStandbyNotStreaming
+    expr: max by (slot_name) (pg_replication_slot_slot_is_active{job="keycloak-db-exporter",slot_name="keycloak_standby"}) == 0
+    for: 10m
+    labels:
+      severity: warning
+      tier: core
+    annotations:
+      summary: "The Keycloak database standby has not been replicating for 10 minutes"
+      description: "Login still works, but if the primary is lost now the standby is out of date. Read the main-identity-replica_keycloak-db-standby logs. If the slot was lost (more than 1 GB of WAL behind), clone again with the runbook in docs/adr/keycloak_db_standby_adr.md."
+  - alert: KeycloakDbReplicationLagHigh
+    # Bytes, not seconds: the database is often idle, and then the age of the last change says nothing about lag.
+    expr: max by (slot_name) (pg_replication_slots_pg_wal_lsn_diff{job="keycloak-db-exporter",slot_name="keycloak_standby"}) > 67108864
+    for: 10m
+    labels:
+      severity: warning
+      tier: core
+    annotations:
+      summary: "The Keycloak database standby is {{ $value | humanize1024 }}B behind the primary"
+      description: "The primary normally writes less than 1 MB per hour, so 64 MB behind means the standby cannot follow. Check CPU, disk and network of the standby's node. The primary drops the slot's WAL at 1 GB, and then the standby has to be cloned again."
+  - alert: KeycloakDbReplicationUnknown
+    # Both metrics, so that an exporter upgrade that drops one of them does not silence its alert.
+    expr: |
+      absent(pg_replication_slot_slot_is_active{job="keycloak-db-exporter",slot_name="keycloak_standby"})
+      or absent(pg_replication_slots_pg_wal_lsn_diff{job="keycloak-db-exporter",slot_name="keycloak_standby"})
+    for: 10m
+    labels:
+      severity: warning
+      tier: core
+    annotations:
+      summary: "Nothing reports the state of the Keycloak database replication"
+      description: "The exporter is down, the primary does not answer it, or the replication slot does not exist. If the login alerts fire too, the primary may be lost: follow the promotion runbook in docs/adr/keycloak_db_standby_adr.md."
