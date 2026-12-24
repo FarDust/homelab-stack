@@ -47,3 +47,5 @@ Decision.
 Alternatives. Keeping a copy of the Panel key on the host would survive a custody outage, but it breaks the custody rule and does not help when the Panel is down. Raising the Panel limit hides the problem. Making custody itself more available is a separate decision.
 
 Consequences. Up to three backups exist both in the live and in the archive prefix until the Panel deletes them. The archive has no limit and no lifecycle rule, by the owner's decision. One gap remains: a backup is unprotected from its upload to the next hourly run, so creating four or more backups by hand within that hour can still remove one whose deleted version then has to be rescued by the next run.
+
+Alerts. Both rules use `bool` comparisons, so a healthy result is 0 and not an empty answer. Missing data still alerts. The first version returned nothing when healthy, and with `noDataState: Alerting` both alerts fired all the time.
