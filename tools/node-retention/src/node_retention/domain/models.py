@@ -69,6 +69,8 @@ class Candidate(BaseModel):
     # Newest read or write observed after the plan's own reads (the custody check reads `.git`, which can refresh
     # atimes). When set, apply skips the path only on activity newer than this, not on the idle window.
     activity_baseline_ts: float | None = None
+    # `named-by-owner` only: the custody finding the owner accepted; a different one at removal keeps the path.
+    accepted_unpreserved: str | None = None
     # `prune_build_output` only: the exact paths to remove below `path`, and the artifacts that stay.
     removals: list[str] = Field(default_factory=list)
     kept: list[str] = Field(default_factory=list)

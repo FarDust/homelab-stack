@@ -192,7 +192,12 @@ def remove_entries(
     """Remove exactly the named entries of one directory, with a manifest. Any doubt about the list changes nothing."""
     settings = _settings()
     ports = _ports(settings)
-    names = [line for line in names_file.read_text(encoding="utf-8").splitlines() if line]
+    try:
+        text = names_file.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        err.print(f"[bold red]refused: {escape(str(names_file))} is not UTF-8: {exc}[/]", soft_wrap=True)
+        raise typer.Exit(code=2) from None
+    names = [line for line in text.split("\n") if line]  # read_text already turned CRLF into LF
     accepted = dict((*item.split("=", 1), "")[:2] for item in accept or [])
     try:
         result = plan_named_entries(settings, ports, root.as_posix(), names, reason=reason, accepted=accepted)
@@ -201,9 +206,11 @@ def remove_entries(
             err.print(f"[bold red]refused: {escape(problem)}[/]", soft_wrap=True)
         raise typer.Exit(code=2) from None
     _render(result)
+    for busy in result.skipped:
+        err.print(f"[bold red]kept {escape(busy.path)}: {escape(busy.reason)}[/]", soft_wrap=True)
     if dry_run:
         err.print("[bold]dry run: nothing removed[/]")
-        return
+        raise typer.Exit(code=1 if result.skipped else 0)
     run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{os.getpid()}"
     publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
     applier = Applier(settings, ports, JsonlLedger(settings.ledger_path), publisher)
@@ -212,12 +219,12 @@ def remove_entries(
     for entry in kept:
         err.print(f"[bold red]kept {escape(entry.candidate.path)}: {entry.outcome}: {escape(entry.detail)}[/]", soft_wrap=True)
     err.print(
-        f"removed {len(manifest.entries) - len(kept)} of {len(manifest.entries)}, freed {_gib(manifest.freed_bytes)}; root free "
+        f"removed {len(manifest.entries) - len(kept)} of {len(names)}, freed {_gib(manifest.freed_bytes)}; root free "
         f"{_gib(manifest.root_free_before)} -> {_gib(manifest.root_free_after or 0)}; manifest {applier.manifest_path(run_id)}"
     )
     if as_json:
         sys.stdout.write(manifest.model_dump_json(indent=2) + "\n")
-    if kept:
+    if kept or result.skipped:
         raise typer.Exit(code=1)
 
 

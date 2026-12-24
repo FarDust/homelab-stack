@@ -191,7 +191,7 @@ class Applier:
         if recent:
             entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "used since the plan was made"
             return
-        if c.category in (Category.SHM, Category.CI_JOB):
+        if c.category in (Category.SHM, Category.CI_JOB, Category.NAMED):
             if self._unpreserved(entry, c):
                 return
             if c.category is Category.CI_JOB and self._unreproducible(entry, c):
@@ -239,12 +239,13 @@ class Applier:
         return True
 
     def _unpreserved(self, entry: ManifestEntry, c: Candidate) -> bool:
-        """Re-check source custody just before removing a tmpfs tree; unknown custody keeps it."""
+        """Re-check source custody just before removing a tree; unknown custody keeps it, and so does a finding other than
+        the one an owner accepted."""
         try:
             reason = self._p.custody.unpreserved_work(c.path)
         except SourceCustodyUnknownError as exc:
             reason = f"source custody unknown: {exc}"
-        if reason is None:
+        if reason is None or reason == c.accepted_unpreserved:
             return False
         entry.outcome, entry.detail = Outcome.SKIPPED_UNPRESERVED_SOURCE, reason
         return True

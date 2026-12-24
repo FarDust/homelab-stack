@@ -854,7 +854,12 @@ for a running job, symlinked ancestors, mount points, sockets, open files, conta
 - Names are exact. A pattern, a path separator, `..`, a repeated, missing or surrounding-space name, or a path outside the
   configured retention roots refuses the whole list with exit 2, and nothing changes. A list that is wrong in one place is
   not trusted in the others.
+- What the policy protects stays, whoever names it: `protected_globs`, tooling names under a job root, anything that is or
+  holds a retention root, a cache unit, the state directory or the job ledger, and entries reached through the home directory.
 - Age is not a condition: the owner decided. Use is: an entry that is in use stays, the others go, and the exit code is 1.
+  The dry run makes the same checks. It needs to read every process, so both run with the capabilities of the apply unit.
+- Git custody is read again just before each removal. A write during either reading, or a finding other than the accepted
+  one, keeps the entry.
 - Git work that exists nowhere else, or whose state is unknown, refuses the list unless `--accept-unpreserved NAME=why`
   names that entry. The finding and the reason are part of the manifest.
 

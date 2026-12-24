@@ -13,6 +13,16 @@ uv run --project tools/node-retention node-retention verify-images # exit 1 when
 uv run --project tools/node-retention node-retention remove-entries --root DIR --names-file FILE --reason WHY --dry-run  # exactly the named entries
 ```
 
+`remove-entries` reads every process, so on a node run it with the capabilities of the apply unit:
+
+```bash
+sudo systemd-run --wait --pipe --collect -p User=atelo -p EnvironmentFile=/home/atelo/.config/node-retention.env \
+  -p "AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" -p "CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" \
+  -p NoNewPrivileges=yes /home/atelo/node-retention/.venv/bin/node-retention remove-entries --root DIR --names-file FILE --reason WHY --dry-run
+```
+
+It does not look for symlinks or units that point at a named directory: check those first.
+
 Configuration comes from `NODE_RETENTION_*` variables (see `deploy/node-retention.env.example`). Two system
 timers run it (with the read capabilities the process scan needs): `node-retention-guard@<user>` every 10 minutes and `node-retention-apply@<user>` every 6 hours. The system timer
 `node-retention-shm-gc@<user>` runs `shm-gc` on its own, 10 minutes after its previous run ends, from `~<user>/node-retention-shm`, so a hold
