@@ -801,6 +801,31 @@ groups:
       summary: "Finance Compass sync metrics are missing or no source is bound"
       description: "Prometheus has no finance_compass_bound_sources series (service down or not scraped) or no Firefly source is bound."
 
+# Image Review verdicts that no relay has confirmed.
+# Decision: FarDust/minecraft-render-review docs/adr/undelivered_verdict_alert_adr.md.
+- name: image-review-delivery
+  rules:
+  - alert: ImageReviewVerdictUndelivered
+    expr: max(image_review_undelivered_verdict_oldest_age_seconds) > 900
+    for: 1m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "Image Review: a verdict has not reached its agent for more than 15 minutes"
+      description: "The oldest waiting verdict is {{ $value | humanizeDuration }} old. Check that the relay runs on the agent's host: on the desktop, scheduled task 'Image Review verdict relay' and its relay.log; run 'image-review relay' once to see the error."
+  - alert: ImageReviewDeliveryMetricsMissing
+    expr: >-
+      absent(image_review_undelivered_refresh_timestamp_seconds)
+      or time() - max(image_review_undelivered_refresh_timestamp_seconds) > 300
+    for: 10m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "Image Review: undelivered verdicts are not being measured"
+      description: "Prometheus has no fresh image_review_undelivered metrics, so ImageReviewVerdictUndelivered cannot fire. Check the apps-image-review_api service and its logs."
+
 # Bucket egress guard, as decided in docs/adr/gcp_egress_guard_adr.md.
 # Series come from main-monitoring_gcp-egress-exporter (Cloud Monitoring network/sent_bytes_count of one bucket).
 - name: gcp-egress-guard

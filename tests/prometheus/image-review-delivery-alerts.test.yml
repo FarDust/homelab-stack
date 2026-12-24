@@ -1,0 +1,60 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 1m
+tests:
+  # A verdict that waits: silent at 15 minutes, firing after it, resolved once delivered.
+  - interval: 1m
+    input_series:
+      - series: 'image_review_undelivered_verdict_oldest_age_seconds{job="image-review",instance="10.0.1.10:9464"}'
+        values: '0+60x25 0x10'
+      - series: 'image_review_undelivered_refresh_timestamp_seconds{job="image-review",instance="10.0.1.10:9464"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ImageReviewVerdictUndelivered
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ImageReviewVerdictUndelivered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: apps
+            exp_annotations:
+              summary: "Image Review: a verdict has not reached its agent for more than 15 minutes"
+              description: "The oldest waiting verdict is 20m 0s old. Check that the relay runs on the agent's host: on the desktop, scheduled task 'Image Review verdict relay' and its relay.log; run 'image-review relay' once to see the error."
+      - eval_time: 30m
+        alertname: ImageReviewVerdictUndelivered
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ImageReviewDeliveryMetricsMissing
+        exp_alerts: []
+
+  # The service answers but its refresh stopped at minute 5.
+  - interval: 1m
+    input_series:
+      - series: 'image_review_undelivered_refresh_timestamp_seconds{job="image-review",instance="10.0.1.10:9464"}'
+        values: '0+60x5 300x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ImageReviewDeliveryMetricsMissing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ImageReviewDeliveryMetricsMissing
+        exp_alerts: &missing
+          - exp_labels:
+              severity: warning
+              tier: apps
+            exp_annotations:
+              summary: "Image Review: undelivered verdicts are not being measured"
+              description: "Prometheus has no fresh image_review_undelivered metrics, so ImageReviewVerdictUndelivered cannot fire. Check the apps-image-review_api service and its logs."
+
+  # The service is gone or not scraped.
+  - interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ImageReviewDeliveryMetricsMissing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ImageReviewDeliveryMetricsMissing
+        exp_alerts: *missing
