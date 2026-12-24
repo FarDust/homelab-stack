@@ -1,8 +1,9 @@
 [Unit]
-Description=Daily Pterodactyl backup retention at 04:00 America/Santiago
+Description=Hourly Pterodactyl backup archive and retention
 
 [Timer]
-OnCalendar=*-*-* 04:00:00 America/Santiago
+# Off the 04:30 America/Santiago backup, and soon after it.
+OnCalendar=*-*-* *:00:00
 Persistent=true
 AccuracySec=30s
 
