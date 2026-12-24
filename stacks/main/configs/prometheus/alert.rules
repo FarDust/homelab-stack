@@ -820,6 +820,7 @@ groups:
     expr: >-
       max(image_review_undelivered_verdicts{state="failed"})
       > max(image_review_undelivered_verdicts{state="failed"} offset 30m)
+    for: 5m
     labels:
       severity: warning
       tier: apps
