@@ -806,14 +806,15 @@ groups:
 - name: image-review-delivery
   rules:
   - alert: ImageReviewVerdictUndelivered
-    expr: max(image_review_undelivered_verdict_oldest_age_seconds) > 900
+    # One alert per state, so a verdict that can never be delivered (failed) does not hide a later one (pending).
+    expr: max by (state) (image_review_undelivered_verdict_oldest_age_seconds) > 900
     for: 1m
     labels:
       severity: warning
       tier: apps
     annotations:
-      summary: "Image Review: a verdict has not reached its agent for more than 15 minutes"
-      description: "The oldest waiting verdict is {{ $value | humanizeDuration }} old. Check that the relay runs on the agent's host: on the desktop, scheduled task 'Image Review verdict relay' and its relay.log; run 'image-review relay' once to see the error."
+      summary: "Image Review: a {{ $labels.state }} verdict has not reached its agent for more than 15 minutes"
+      description: "The oldest has waited {{ $value | humanizeDuration }}; image_review_undelivered_verdicts has the count. Check that the relay runs on the agent's host: on the desktop, scheduled task 'Image Review verdict relay' and its relay.log; run 'image-review relay' once to see the error."
   - alert: ImageReviewDeliveryMetricsMissing
     expr: >-
       absent(image_review_undelivered_refresh_timestamp_seconds)
