@@ -232,6 +232,18 @@ def test_a_pr_without_a_covered_repository_is_matched_by_number_alone(tmp_path: 
     }
 
 
+def test_an_uncovered_repository_beside_a_covered_one_keeps_the_dir(tmp_path: Path) -> None:
+    prs = FakePrs(by_repo={("o/alpha", 12)}, repos=REPOS)
+    keep = [
+        ("beta-api-pr12", {"what": "gate for o/uncovered#12"}),
+        ("beta-api-pr12-aaaaaaa", {"repo": "elsewhere/beta-api"}),  # the same name under another owner
+        ("beta-api-pr12-bbbbbbb", {"repo": "o/alpha"}),  # the row names another covered repository, where 12 is open
+    ]
+    assert _released(tmp_path, prs, keep) == set()
+    closed = [("beta-api-pr13", {"what": "gate for o/uncovered#13"})]  # no PR 13 is open anywhere
+    assert _released(tmp_path, prs, closed) == {"beta-api-pr13"}
+
+
 def test_rows_that_disagree_on_the_repository_keep_the_dir(tmp_path: Path) -> None:
     prs = FakePrs(by_repo={("o/alpha", 12)}, repos=REPOS)
     name = "gate-pr12"

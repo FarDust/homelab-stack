@@ -93,7 +93,10 @@ _QUALIFIED_PR = re.compile(r"(?<![\w./-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d{1
 
 @dataclass(frozen=True)
 class PrRef:
-    """A PR that a directory name or a ledger text refers to; `repo` is lower-case `owner/name`, None when unknown."""
+    """A PR that a directory name or a ledger text refers to; `repo` is lower-case `owner/name`, None when unknown.
+
+    `repo` may be a repository that the feed does not cover. `OpenPrs.is_open` then goes by the number alone.
+    """
 
     number: int
     repo: str | None = None
@@ -127,16 +130,19 @@ def pr_refs(text: str, repos: frozenset[str], repo: str | None = None) -> set[Pr
     """PRs that a name or a ledger text refers to.
 
     The repository is `repo` (the ledger row's own field), `owner/name#12`, or everything before the first number when
-    that is exactly a repository name: `<repo>-pr12-<sha>`, `<repo> PR #12`. Only a repository in `repos` counts. Any
-    other prefix (`review-of-<repo>-pr12`) leaves the repository unknown, because a word of free text proves nothing.
+    that is exactly a repository name in `repos`: `<repo>-pr12-<sha>`, `<repo> PR #12`. Any other prefix
+    (`review-of-<repo>-pr12`) leaves the repository unknown, because a word of free text proves nothing. A repository that
+    the row or `owner/name#12` names and `repos` lacks is kept as named: it is another PR than the same number elsewhere.
     """
-    row_repo = _covered_repo(repo, repos) if repo else None
+    row_repo = (_covered_repo(repo, repos) or repo.lower()) if repo else None
     refs: set[PrRef] = set()
     for match in _QUALIFIED_PR.finditer(text):
-        refs.add(PrRef(int(match.group(2)), _covered_repo(match.group(1), repos)))
+        refs.add(PrRef(int(match.group(2)), _covered_repo(match.group(1), repos) or match.group(1).lower()))
     for match in PR_NUMBER.finditer(text):
         named = _covered_repo(text[: match.start()].strip(" -_"), repos)
         refs.add(PrRef(int(match.group(1)), named or row_repo))
+        if row_repo is not None:
+            refs.add(PrRef(int(match.group(1)), row_repo))  # the name and the row may disagree: an open PR of either counts
     return refs
 
 

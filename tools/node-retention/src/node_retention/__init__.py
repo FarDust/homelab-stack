@@ -1,3 +1,3 @@
 """Standing disk retention policy for CI/build worker nodes."""
 
-__version__ = "0.17.0"
+__version__ = "0.17.1"
