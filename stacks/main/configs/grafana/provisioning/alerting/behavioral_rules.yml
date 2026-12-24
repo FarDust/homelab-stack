@@ -38,15 +38,15 @@ groups:
                   clamp_min(
                     avg_over_time(
                       (
-                        sum(rate(container_network_receive_bytes_total[1m]))
-                      + sum(rate(container_network_transmit_bytes_total[1m]))
+                        sum(rate(container_network_receive_bytes_total[2m]))
+                      + sum(rate(container_network_transmit_bytes_total[2m]))
                       )[6m:1m]
                     )
                     -
                     avg_over_time(
                       (
-                        sum(rate(container_network_receive_bytes_total[1m]))
-                      + sum(rate(container_network_transmit_bytes_total[1m]))
+                        sum(rate(container_network_receive_bytes_total[2m]))
+                      + sum(rate(container_network_transmit_bytes_total[2m]))
                       )[6m:1m] offset 1h
                     )
                   , 0)
@@ -59,8 +59,8 @@ groups:
                       (
                         avg_over_time(
                           (
-                            sum(rate(container_network_receive_bytes_total[1m]))
-                          + sum(rate(container_network_transmit_bytes_total[1m]))
+                            sum(rate(container_network_receive_bytes_total[2m]))
+                          + sum(rate(container_network_transmit_bytes_total[2m]))
                           )[6m:1m]
                         )
                       )[6h:1m] offset 1h
@@ -71,8 +71,8 @@ groups:
                       (
                         avg_over_time(
                           (
-                            sum(rate(container_network_receive_bytes_total[1m]))
-                          + sum(rate(container_network_transmit_bytes_total[1m]))
+                            sum(rate(container_network_receive_bytes_total[2m]))
+                          + sum(rate(container_network_transmit_bytes_total[2m]))
                           )[6m:1m]
                         )
                       )[6h:1m] offset 2h

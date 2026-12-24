@@ -48,7 +48,7 @@ services:
     command:
       - "--logtostderr"
       - "--docker_only=true"
-      - "--housekeeping_interval=15s"
+      - "--housekeeping_interval=30s"
       - "--store_container_labels=true"
       - "--storage_driver=redis"
       - "--storage_driver_host=${REDIS_HOST:?err}:${REDIS_PORT:?err}"
