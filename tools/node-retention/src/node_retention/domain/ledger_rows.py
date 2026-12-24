@@ -80,14 +80,15 @@ def malformed_row_hides_no_job(line: str, ended_later: set[str]) -> bool:
     - the row itself is an `end` or `refused` row: without it the job only looks as if it still ran;
     - a later valid `end` or `refused` row names every job id of the row (`ended_later`).
 
-    A line that is not JSON may hold more than one torn row, so each `ts` in it needs its own proof. Everything else
+    A line that is not JSON may hold more than one torn row, so each row in it needs its own proof. A row can be torn
+    before any of its keys, so rows are counted by `{`; a brace inside a value only asks for more proof. Everything else
     (a start row without an end, an id or event that cannot be read) is not proven.
     """
     row = parsed_object(line)
     if row is not None:
         job_id = row.get("id")
         return row.get("event") in tuple(FINISHED_EVENTS) or (isinstance(job_id, str) and job_id in ended_later)
-    records = max(line.count('"ts"'), 1)
+    records = max(line.count("{"), line.count('"ts"'), 1)
     events, ids = _RAW_EVENT.findall(line), _RAW_ID.findall(line)
     if len(events) >= records and all(event in FINISHED_EVENTS for event in events):
         return True
