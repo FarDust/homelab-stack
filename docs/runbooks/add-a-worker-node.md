@@ -6,7 +6,7 @@ Run the steps in order and stop at the first one that fails. A join does not mov
 
 ## 1. Prepare the host
 
-- On a machine that already has Docker, run `docker info` first. An old Swarm membership has to be left before the join.
+- On a machine that already has Docker, run `docker info` first. If it still belongs to a Swarm, ask the operator to take it out before the join.
 - Install Docker CE and Tailscale from their official repositories. Hold the Docker packages so that an automatic update does not restart the daemon.
 - On a personal machine, tell its owner that global services also act on the host: `inotify-sysctl-reconciler` writes in `/etc/sysctl.d`, and `disk-cleanup` prunes containers and build cache.
 - Join the tailnet with the cluster tag. The tag needs an owner in the tailnet policy. Use the login link that `sudo tailscale up --advertise-tags=tag:<cluster-tag>` prints; do not put an auth key in a command.
@@ -89,23 +89,29 @@ Do this before the join, so that a service with an rclone volume can start there
   ```python
   import http.client, json, socket, sys
 
+  token = sys.stdin.read().strip()
+  if not token:
+      sys.exit("no token on standard input")
   node, manager = sys.argv[1:3]
   body = {"ListenAddr": f"{node}:2377", "AdvertiseAddr": node, "DataPathAddr": node,
-          "RemoteAddrs": [f"{manager}:2377"], "JoinToken": sys.stdin.read().strip()}
+          "RemoteAddrs": [f"{manager}:2377"], "JoinToken": token}
   conn = http.client.HTTPConnection("docker")
   conn.sock = socket.socket(socket.AF_UNIX)
   conn.sock.connect("/var/run/docker.sock")
   conn.request("POST", "/swarm/join", json.dumps(body), {"Content-Type": "application/json"})
-  print("HTTP", conn.getresponse().status)
+  answer = conn.getresponse()
+  print("HTTP", answer.status)
+  if answer.status != 200:
+      sys.exit(answer.read().decode().replace(token, "<token>"))
   ```
 
-  Then send the token from the manager straight into it. `HTTP 200` means joined:
+  Then send the token from the manager straight into it. `HTTP 200` means joined. After any other answer, check `docker info`, fix the cause and try again:
 
   ```sh
   ssh <manager> 'docker swarm join-token -q worker' | ssh <new-node> 'sudo python3 join.py <node-tailnet-ip> <manager-tailnet-ip>'
   ```
 
-- Add the labels at once, only from [Node labels](../node-labels.md). A laptop or a WSL node gets `node.ephemeral=true`. On the manager:
+- Add the labels at once, because services can be placed on the node as soon as it has joined. Use labels only from [Node labels](../node-labels.md). A laptop or a WSL node gets `node.ephemeral=true`. On the manager:
 
   ```sh
   docker node update --label-add node.ephemeral=true --label-add load.tier=light <node>
