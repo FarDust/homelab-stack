@@ -129,6 +129,7 @@ def plan_named_entries(
     if problems:
         raise NamedEntriesRefusedError(problems)
     free = ports.fs.free_bytes(settings.root_mount.as_posix())
+    device = ports.fs.device(settings.root_mount.as_posix())
     return Plan(
         host=settings.host,
         generated_at=now,
@@ -137,6 +138,7 @@ def plan_named_entries(
         budget_bytes=settings.budget_bytes,
         budget_used_bytes=0,
         floor_violated=free < settings.floor_bytes,
+        root_reclaimable_bytes=sum(c.size_bytes for c in candidates if ports.fs.device(c.path) == device),
         candidates=candidates,
         skipped=skipped,
     )

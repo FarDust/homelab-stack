@@ -52,7 +52,9 @@ class Node:
 
 def test_only_the_named_entries_go_and_the_manifest_says_why(tmp_path: Path) -> None:
     node = Node(tmp_path)
-    manifest = node.apply(node.plan("rel-1", "rel-2"))
+    plan = node.plan("rel-1", "rel-2")
+    assert plan.root_reclaimable_bytes == 1400
+    manifest = node.apply(plan)
     assert [e.outcome for e in manifest.entries] == [Outcome.DELETED, Outcome.DELETED]
     assert not node.fs.exists(f"{ROOT}/rel-1") and node.fs.exists(f"{ROOT}/rel-10")
     saved = json.loads((node.settings.state_dir / "manifest-run-1.json").read_text(encoding="utf-8"))
