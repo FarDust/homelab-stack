@@ -76,8 +76,8 @@ def contains_mount(path: str, mount_points: set[str]) -> bool:
     return any(is_within(m, path) for m in mount_points)
 
 
-# Job-ledger events after which a job no longer runs. Every other last event (start, deferred, note) means
-# the job may still be running or about to create its scratch.
+# Job-ledger events after which a job no longer runs. Every other last event (start, deferred) means the job may
+# still be running or about to create its scratch. A `note` is a comment on a job and never changes its state.
 FINISHED_EVENTS = frozenset({"end", "refused"})
 _PATH_FIELDS = ("where_fs", "where", "workdir")
 # `LANES_WHO` defaults that name no lane: every job without a lane id shared them, so one waiting job kept every
@@ -164,14 +164,18 @@ def parse_job_record(text: str) -> tuple[str | None, int | None]:
 def running_job_paths(rows: list[dict[str, object]], is_alive: Callable[[int], bool]) -> set[str]:
     """Absolute paths named by ledger jobs that may still run.
 
-    A job runs when its last row (by `id`) is not an end or refused row and its pid is alive or unknown. A
-    reused pid keeps a finished job protected, which errs on the safe side.
+    A job runs when its last state row (by `id`) is not an end or refused row and its pid is alive or unknown. A
+    reused pid keeps a finished job protected, which errs on the safe side. A `note` row with the id of a job says
+    nothing about its paths or pid, so it never replaces a state row; an id that has only notes keeps its last note.
     """
     last: dict[str, dict[str, object]] = {}
     for row in rows:
-        job_id = row.get("id")  # notes and host rows carry no id: they name no job
-        if isinstance(job_id, str) and job_id:
-            last[job_id] = row
+        job_id = row.get("id")  # host rows carry no id: they name no job
+        if not isinstance(job_id, str) or not job_id:
+            continue
+        if row.get("event") == "note" and last.get(job_id, row).get("event") != "note":
+            continue
+        last[job_id] = row
     held: set[str] = set()
     for row in last.values():
         if row.get("event") in FINISHED_EVENTS:

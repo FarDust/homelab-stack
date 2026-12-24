@@ -5,8 +5,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from node_retention.adapters.open_prs import OpenPrsFile
 from node_retention.application.planning import Planner, Ports
+from node_retention.domain.errors import TreeChangedError
 from node_retention.domain.models import Category
 from node_retention.domain.rules import OpenPrs
 from tests.fakes import (
@@ -124,6 +127,42 @@ def test_step_down_takes_ledger_ended_job_dirs_oldest_first_and_stops_at_the_sho
     plan = _plan(tmp_path, fs, rows)
     assert _paths(plan, Category.CI_JOB) == [f"{JRA}/w186-old"]
     assert plan.floor_step_days == 3.0 and plan.floor_unmet_reason == ""
+
+
+@pytest.mark.parametrize("vanishes_at_read", [1, 3])
+def test_step_down_keeps_a_dir_that_changes_while_it_is_read_and_takes_the_next(
+    tmp_path: Path, vanishes_at_read: int
+) -> None:
+    # Read 1 measures the dir for the step-down, read 2 is the planner's gate, read 3 follows the custody check.
+    fs = FakeFs(root_free=int(7.5 * GIB))
+    fs.add(f"{JRA}/busy", 1 * GIB, 6 * DAY)
+    fs.add(f"{JRA}/idle", 1 * GIB, 5 * DAY)
+    reads: list[str] = []
+
+    def on_stats(path: str) -> None:
+        if path == f"{JRA}/busy":
+            reads.append(path)
+            if len(reads) == vanishes_at_read:
+                raise TreeChangedError("entry vanished while the tree was read")
+
+    fs.on_stats = on_stats
+    rows = [*_job("a", f"{JRA}/busy", 6 * DAY), *_job("b", f"{JRA}/idle", 5 * DAY)]
+    plan = _plan(tmp_path, fs, rows, ci_scratch_roots=[])
+    assert len(reads) >= vanishes_at_read
+    assert _paths(plan, Category.CI_JOB) == [f"{JRA}/idle"]
+    assert "changed while it was read" in {s.path: s.reason for s in plan.skipped}[f"{JRA}/busy"]
+
+
+def test_an_owner_notice_survives_a_dir_that_changes_while_it_is_measured(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=int(7.5 * GIB))
+    fs.add(f"{JRA}/loose", 1 * GIB, 6 * DAY)
+
+    def on_stats(path: str) -> None:
+        raise TreeChangedError("entry vanished while the tree was read")
+
+    fs.on_stats = on_stats
+    plan = _plan(tmp_path, fs, _job("a", f"{JRA}/loose/gone", 6 * DAY), ci_scratch_roots=[], cache_units=[])
+    assert [(n.path, n.size_bytes) for n in plan.owner_notices] == [(f"{JRA}/loose", 0)]
 
 
 def test_step_down_goes_to_one_day_only_when_three_days_is_not_enough(tmp_path: Path) -> None:

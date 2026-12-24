@@ -136,6 +136,37 @@ tests:
               summary: Last retention prune on worker had failed entries
               description: At least one entry of the last retention manifest on worker has outcome failed. Read the manifest for the path and error.
 
+  # A successful tmpfs collection does not hide a failed prune, and a failed collection fires on its own.
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_last_run_success{job="node-exporter",host="worker"}'
+        values: '0x20'
+      - series: 'node_retention_last_run_success{job="node-exporter",host="worker",scope="shm"}'
+        values: '1x20'
+      - series: 'node_retention_last_run_success{job="node-exporter",host="other",scope="shm"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NodeRetentionRunFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              host: worker
+            exp_annotations:
+              summary: Last retention prune on worker had failed entries
+              description: At least one entry of the last retention manifest on worker has outcome failed. Read the manifest for the path and error.
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              host: other
+              scope: shm
+            exp_annotations:
+              summary: Last retention prune on other had failed entries
+              description: At least one entry of the last retention manifest on other has outcome failed. Read the manifest for the path and error.
+
   # Game server: 14 GiB resident is quiet, 15.5 GiB for five minutes fires.
   - interval: 1m
     input_series:

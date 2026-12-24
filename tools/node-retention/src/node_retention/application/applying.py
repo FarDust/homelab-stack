@@ -7,7 +7,14 @@ from functools import partial
 from pathlib import Path
 
 from node_retention.application.build_outputs import prune_build_output
-from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
+from node_retention.application.metrics import (
+    CHECK_FILE,
+    RUN_FILE,
+    SHM_RUN_FILE,
+    SHM_SCOPE,
+    render_metrics,
+    render_run_metrics,
+)
 from node_retention.application.planning import Ports
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.config import Settings
@@ -44,7 +51,10 @@ class Applier:
     def manifest_path(self, run_id: str) -> Path:
         return self._s.state_dir / f"manifest-{run_id}.json"
 
-    def apply(self, plan: Plan, run_id: str, pid: int, what: str = "retention-apply") -> Manifest:
+    def apply(
+        self, plan: Plan, run_id: str, pid: int, what: str = "retention-apply", *, shm_only: bool = False
+    ) -> Manifest:
+        """`shm_only` publishes the result as the tmpfs collection's, never as the last prune of the node."""
         s, p = self._s, self._p
         self._what = what
         manifest = Manifest(
@@ -87,15 +97,16 @@ class Applier:
             ),
         )
         self._pub.publish(
-            RUN_FILE,
+            SHM_RUN_FILE if shm_only else RUN_FILE,
             render_run_metrics(
                 s,
                 now=manifest.finished_at,
                 freed_bytes=manifest.freed_bytes,
                 success=not failed,
                 planned_bytes=plan.total_bytes,
-                owner_notice_bytes=sum(n.size_bytes for n in plan.owner_notices),
-                owner_notice_paths=len(plan.owner_notices),
+                owner_notice_bytes=None if shm_only else sum(n.size_bytes for n in plan.owner_notices),
+                owner_notice_paths=None if shm_only else len(plan.owner_notices),
+                scope=SHM_SCOPE if shm_only else None,
             ),
         )
         return manifest

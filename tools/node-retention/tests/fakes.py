@@ -158,7 +158,8 @@ class FakeDocker:
     def dangling_images_reclaimable(self) -> int:
         return self.dangling
 
-    def build_cache_reclaimable(self) -> int:
+    def build_cache_reclaimable(self, older_than_hours: int) -> int:
+        self.cache_age_asked = older_than_hours
         return self.cache
 
     def remove_path_as_root(self, path: str) -> None:
@@ -258,6 +259,9 @@ class FakePublisher:
 
     def publish(self, name: str, text: str) -> None:
         self.files[name] = text
+
+    def published(self, name: str) -> str | None:
+        return self.files.get(name)
 
 
 class FakeClock:

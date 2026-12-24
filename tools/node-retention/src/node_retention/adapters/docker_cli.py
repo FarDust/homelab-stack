@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 
@@ -19,6 +18,12 @@ _MOUNT_SCAN_ROUNDS = 5
 _NO_SUCH_CONTAINER = re.compile(
     r"^(?:error|error response from daemon): no such (?:object|container): (?P<id>\S+)$", re.IGNORECASE
 )
+
+# How `docker buildx du` writes the age of a record: go-units rounds down to the printed unit, so the age is a minimum.
+_AGE_UNIT_HOURS = {"second": 0, "minute": 0, "hour": 1, "day": 24, "week": 24 * 7, "month": 24 * 30, "year": 24 * 365}
+_AGE = re.compile(r"^(?:(?P<num>\d+)|About an?|Less than a) (?P<unit>second|minute|hour|day|week|month|year)s? ago$")
+# A prune without `--all` leaves these record types and every shared record in place.
+_KEPT_CACHE_TYPES = frozenset({"internal", "frontend"})
 
 _FORBIDDEN_LONG_FLAGS = frozenset({"--all", "--volumes"})
 _SHORT_FLAGS = re.compile(r"^-[A-Za-z]+(?:=.*)?$")
@@ -60,6 +65,33 @@ def parse_size(text: str) -> int:
     if match is None:
         raise ValueError(f"no size in {text!r}")
     return int(float(match.group("num")) * _UNITS[match.group("unit").upper()])
+
+
+def _age_hours(text: str) -> int:
+    match = _AGE.match(text)
+    if match is None:
+        raise ValueError(f"unknown build cache age {text!r}")
+    return int(match.group("num") or 1) * _AGE_UNIT_HOURS[match.group("unit")]
+
+
+def prunable_cache_bytes(listing: str, older_than_hours: int) -> int:
+    """Bytes of `docker buildx du --verbose` records that `docker builder prune --filter until=<n>h` can remove.
+
+    `du` ignores the `until` filter, so the age is judged here. A record that was never used has no `Last used` line
+    and no idle window, so it counts. A listing without the expected fields raises: an unknown size is not zero.
+    """
+    total = 0
+    for block in re.split(r"\n\s*\n", listing.strip()):
+        fields = dict(line.split(":", 1) for line in block.splitlines() if re.match(r"[A-Z][A-Za-z ]*:", line))
+        if "ID" not in fields:  # the closing summary (Shared, Private, Reclaimable, Total)
+            continue
+        record = {name: value.strip() for name, value in fields.items()}
+        if record["Reclaimable"] != "true" or record["Shared"] != "false" or record["Type"] in _KEPT_CACHE_TYPES:
+            continue
+        if "Last used" in record and _age_hours(record["Last used"]) < older_than_hours:
+            continue
+        total += parse_size(record["Size"])
+    return total
 
 
 class DockerCli:
@@ -147,12 +179,8 @@ class DockerCli:
         out = self._run("image", "inspect", "--format", "{{.Size}}", *ids)
         return sum(int(line) for line in out.split())
 
-    def build_cache_reclaimable(self) -> int:
-        for line in self._run("system", "df", "--format", "{{json .}}").splitlines():
-            row = json.loads(line)
-            if row["Type"] == "Build Cache":
-                return parse_size(row["Reclaimable"])
-        raise RuntimeError("docker system df reported no Build Cache row")
+    def build_cache_reclaimable(self, older_than_hours: int) -> int:
+        return prunable_cache_bytes(self._run("buildx", "du", "--verbose"), older_than_hours)
 
     def image_id(self, ref: str) -> str | None:
         try:

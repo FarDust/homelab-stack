@@ -208,7 +208,7 @@ def test_stale_prune_records_partial_result_when_later_process_scan_fails(tmp_pa
         return set()
 
     with pytest.raises(PartialPruneError) as failure:
-        LocalFileSystem().prune_stale_files(str(tmp_path), 2, current_references)
+        LocalFileSystem(open_files_max_age_s=0).prune_stale_files(str(tmp_path), 2, current_references)
     assert len(failure.value.removed_path_bytes_hex) == 1
     assert failure.value.freed_bytes > 0
     assert len(list(tmp_path.iterdir())) == 1
