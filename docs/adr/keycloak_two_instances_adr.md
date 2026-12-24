@@ -23,7 +23,7 @@ On 2026-12-23 the only Keycloak task was killed several times while the build no
 | One Keycloak or oauth2-proxy instance | keeps working after a pause of seconds (measured below) |
 | The ephemeral node | keeps working |
 | A node so busy that `keycloak-db` needs more than about 5 to 15 s to answer | **stops** until it answers again: both instances use that database |
-| `keycloak-db`, or the node it runs on (load tier heavy) | **stops**: there is one database with a local volume |
+| `keycloak-db`, or the node it runs on (load tier heavy) | **stops** until the standby is promoted by hand, see [keycloak_db_standby_adr.md](keycloak_db_standby_adr.md) |
 | The Swarm manager | **stops**: Traefik, the only entry point, runs there |
 
 A second Keycloak does not remove either of the last two. The database options:
