@@ -458,8 +458,8 @@ applier).
 1. *Old malformed rows (issue 169).* The tolerance skipped every malformed row older than 48 h. A job may run for longer,
    so skipping its `start` row removed the only protection of its directory. An old row is now skipped only with a proof
    that it hides no job: the row itself is an `end` or `refused` row, or a later valid `end` or `refused` row names its id.
-   A line that is not JSON may hold several torn rows, and each needs its own proof. Without proof the read fails closed as
-   for a recent row. Recovery: append an `end` row with the id of the malformed row once the job is known to have ended;
+   A line that is not JSON may hold several torn rows, and each needs its own proof (since 0.17.1 they are counted by `{`,
+   because a row can be torn before its `ts`). Without proof the read fails closed as for a recent row. Recovery: append an `end` row with the id of the malformed row once the job is known to have ended;
    for a row whose id is lost, move the line to a side file after checking the node's processes. Replayed on the build
    node's ledger (70,600 lines) the rule skips the same three rows as before, all torn `end` rows. Alternatives: a longer
    tolerance (moves the limit, keeps the bug); treating the row's path as running for ever (a torn row may have no path).
@@ -468,8 +468,8 @@ applier).
    its repository is known: the ledger row's new optional `repo` field (`owner/name`), `owner/name#12` in the text, or a
    name whose part before the number is exactly a covered repository (`<repo>-pr12-<sha>`). Anything else, a repository
    the feed does not cover, rows that disagree, or a missing, stale or malformed detail file falls back to the number
-   alone, the keeping side. Free text in front of a number is not read as a repository, because a wrong guess would
-   release a directory whose PR is open. Gate runners get the benefit by writing `repo` in their start rows.
+   alone, the keeping side. Since 0.17.1 this also holds when the directory name matches a covered repository. Free text
+   in front of a number is not read as a repository, because a wrong guess would release a directory whose PR is open. Gate runners get the benefit by writing `repo` in their start rows.
 3. *Image answer (issue 123).* `guard` publishes the `verify-images` result as `node_retention_protected_images_ok` (0 on
    a violation or a failed lookup) every 10 minutes. The maintenance stack's `image-retention.sh` reads it before it
    releases or prunes images and stops when the value is not 1, the gauge is missing or the check is older than an hour.
