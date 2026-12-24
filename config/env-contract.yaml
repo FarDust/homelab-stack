@@ -360,6 +360,7 @@ variables:
   - main/bridges
   - main/identity
   - main/identity-gateway
+  - main/identity-replica
   - main/logging
   - main/maintenance
   - main/messaging
@@ -4409,6 +4410,7 @@ variables:
   - main/bridges
   - main/identity
   - main/identity-gateway
+  - main/identity-replica
   - main/maintenance
   - main/storage
   - main/traefik

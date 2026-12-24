@@ -28,8 +28,8 @@ On 2026-12-23 the only Keycloak task was killed several times while the build no
 
 A second Keycloak does not remove either of the last two. The database options:
 
-- **Move the database to the manager.** Login already needs that node because of Traefik, so afterwards the loss of the build node would no longer stop login. It needs a short stop and a copy of about 44 MB; the old volume stays as rollback. This is the recommended next step, and it needs the owner's decision because it moves live identity data.
-- Add a streaming standby on the other node: protects the data, but promotion is manual and Swarm has no fencing.
+- **A streaming standby on the other node, promoted by hand.** Chosen, see [keycloak_db_standby_adr.md](keycloak_db_standby_adr.md).
+- Move the database to the manager. This was the recommendation here at first; the owner rejected it because that node has very little CPU.
 - Patroni or a similar cluster: automatic failover needs a third stable voter, which this cluster does not have.
 - A shared or network volume: moves the single point to the storage and risks corruption if two servers start.
 

@@ -31,7 +31,9 @@ services:
       - KC_BOOTSTRAP_ADMIN_USERNAME=admin
       - KC_BOOTSTRAP_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD?err}
       - KC_DB=postgres
-      - KC_DB_URL=jdbc:postgresql://keycloak-db:5432/keycloak
+      # The driver uses whichever server is writable. The standby comes first on purpose: once promoted it wins even if the old
+      # primary returns; as decided in docs/adr/keycloak_db_standby_adr.md
+      - KC_DB_URL=jdbc:postgresql://keycloak-db-standby:5432,keycloak-db:5432/keycloak?targetServerType=primary&connectTimeout=3&socketTimeout=60&tcpKeepAlive=true
       - KC_DB_USERNAME=keycloak
       - KC_DB_PASSWORD=${KEYCLOAK_DB_PASSWORD?err}
       # Half of the memory limit; the default of 70 % leaves too little for everything outside the heap.
