@@ -32,7 +32,7 @@ class _Object(BaseModel):
 
 
 _OBJECTS = TypeAdapter(list[_Object])
-COMMAND_TIMEOUT_S = 15 * 60  # well under the unit's TimeoutStartSec, so a hung copy still reports a failure
+COMMAND_TIMEOUT_S = 5 * 60  # well under the unit's TimeoutStartSec, so a hung copy still reports a failure
 Run = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 
 

@@ -40,7 +40,7 @@ Context. A retention run needed the Panel client key before it did anything else
 
 Decision.
 - Archive first and without credentials for the Panel. Each run copies every GCS backup that lacks an archive copy, and compares size and CRC32C, before it asks trust-agent for the key. A Panel or custody outage can delay the trimming but not the archive copy. This supersedes the 2026-12-15 rule that only backups beyond the newest two are archived.
-- Also copy versions the Panel already deleted, while the bucket still keeps the noncurrent version.
+- Also copy versions the Panel already deleted, while the bucket still keeps the noncurrent version. This relies on `gcloud storage objects list` returning noncurrent versions, verified with SDK 413 on 2026-12-24; check it again when the SDK changes. The normal copy does not depend on it.
 - Run every hour instead of at 04:00. A new backup is archived within the hour, and a failed run is repeated without a separate mechanism. Outages of about a minute are retried in the run with `tenacity` (8,852 GitHub stars against the 1,000 threshold, Apache-2.0; `httpx` transport retries were rejected because they do not cover HTTP status codes).
 - Publish a failed run also when the key cannot be read. Before, only the 26-hour age of the last run showed it.
 
