@@ -90,6 +90,7 @@
 ## Observability and identity
 
 - [Keycloak runs two instances](adr/keycloak_two_instances_adr.md): clustering, placement, health checks, what still stops login (database node, Swarm manager) and the database options
+- [Keycloak database standby](adr/keycloak_db_standby_adr.md): streaming replication, cost, why promotion is manual, promotion and rebuild runbooks; rehearsal in `scripts/rehearse_postgres_standby.py`
 - [Login alert that does not depend on Alertmanager](adr/identity_login_alert_adr.md): login probes, the Grafana group that reaches the broadcast channel, alert-delivery watch and the remaining external dead-man gap
 - [Trust Agent operational flag mounts](adr/trust_operational_flag_mounts_adr.md): protected source-file variables, scoped Swarm mounts and rollback.
 - [Trust Agent dependency routing](adr/trust_agent_dependency_routing_adr.md): exact TLS aliases on the existing isolated Traefik overlay avoid local Tailscale hairpin failures without widening service networks.

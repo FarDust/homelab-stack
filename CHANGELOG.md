@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add the stack `main-identity-replica`: a streaming standby of the Keycloak database on the other stable node, its exporter and three alerts (not replicating, more than 64 MB behind, unknown). Keycloak lists both servers and uses the writable one. Promotion is manual; the primary and the backup do not change and nothing restarts the primary. Needs the new secret file `secrets/keycloak/postgres_replication_password`. See `docs/adr/keycloak_db_standby_adr.md`.
 - Keycloak and oauth2-proxy run two instances each, one per stable node. Keycloak clusters through its database, Traefik drops an instance that is not ready and keeps a browser on one instance by cookie, and the Docker health check no longer kills an instance that is only slow. Grafana warns when a copy has been missing for 10 minutes. Login still depends on the single `keycloak-db` and on the Swarm manager. See `docs/adr/keycloak_two_instances_adr.md`.
 - Add `vision-generation_comfy-idle-release`: ComfyUI unloads its models after 10 minutes without a job (`COMFY_IDLE_RELEASE_S`), because idle models hold host commit on the GPU node. ComfyUI's image and flags are unchanged. See `docs/adr/comfyui_idle_release_adr.md`.
 - Fix: `llms-speech-gpu_whisper` uses `restart_policy.condition: any`, so a clean exit during a node loss no longer leaves it at 0/1.
