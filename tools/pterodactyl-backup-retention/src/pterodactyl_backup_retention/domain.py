@@ -44,8 +44,14 @@ def live_objects(stored: list[StoredObject]) -> dict[str, StoredObject]:
     return {o.uuid: o for o in stored if o.live}
 
 
-def pending_archive(source: list[StoredObject], archive: dict[str, StoredObject]) -> tuple[StoredObject, ...]:
-    """Backups without an archive copy, oldest first.
+@dataclass(frozen=True, slots=True)
+class ArchiveGap:
+    missing: tuple[StoredObject, ...]
+    conflicting: tuple[StoredObject, ...]
+
+
+def archive_gap(source: list[StoredObject], archive: dict[str, StoredObject]) -> ArchiveGap:
+    """Backups without an archive copy, and those whose copy has other content; oldest first.
 
     Versions the Panel already deleted count too: they expire, so this is the last chance to keep them.
     The live version of a backup wins over a deleted one, then the most recent.
@@ -53,7 +59,11 @@ def pending_archive(source: list[StoredObject], archive: dict[str, StoredObject]
     best: dict[str, StoredObject] = {}
     for item in sorted(source, key=lambda o: (o.live, o.created_at)):
         best[item.uuid] = item
-    return tuple(sorted((o for o in best.values() if o.uuid not in archive), key=lambda o: o.created_at))
+    items = sorted(best.values(), key=lambda o: o.created_at)
+    return ArchiveGap(
+        missing=tuple(o for o in items if o.uuid not in archive),
+        conflicting=tuple(o for o in items if o.uuid in archive and not archive[o.uuid].same_content(o)),
+    )
 
 
 @dataclass(frozen=True, slots=True)

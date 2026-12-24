@@ -12,12 +12,13 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from pterodactyl_backup_retention.domain import (
+    ArchiveGap,
     Backup,
     Plan,
     RetentionError,
     StoredObject,
+    archive_gap,
     live_objects,
-    pending_archive,
     plan,
 )
 from pterodactyl_backup_retention.ports import MetricsPort, ObjectStorePort, PanelPort
@@ -62,19 +63,21 @@ class RetentionService:
         try:
             result = self._run(progress, keep=keep, max_age=max_age, execute=execute)
         except Exception:
-            self._publish(False, progress)
+            if execute:
+                self._publish(False, progress)
             raise
-        self._publish(True, progress)
+        if execute:  # a dry run must not look like a healthy timer
+            self._publish(True, progress)
         return result
 
     def _run(self, progress: _Progress, *, keep: int, max_age: timedelta, execute: bool) -> Result:
         source = self._store.list_source()
         progress.live = live_objects(source)
         archive = {o.uuid: o for o in self._store.list_archive()}
-        pending = pending_archive(source, archive)
-        progress.unarchived = len(pending)
+        gap = archive_gap(source, archive)
+        progress.unarchived = len(gap.missing) + len(gap.conflicting)
         if execute:
-            self._archive(pending, archive, progress)
+            self._archive(gap, archive, progress)
 
         panel = self._connect_panel()
         backups = [self._classify(b, progress.live) for b in panel.list_backups()]
@@ -88,18 +91,16 @@ class RetentionService:
                 progress.deleted.append(victim.uuid)
         return Result(
             current,
-            tuple(o.uuid for o in pending),
+            tuple(o.uuid for o in gap.missing),
             tuple(progress.archived),
             tuple(progress.deleted),
             self._remote(progress),
         )
 
-    def _archive(
-        self, pending: tuple[StoredObject, ...], archive: dict[str, StoredObject], progress: _Progress
-    ) -> None:
+    def _archive(self, gap: ArchiveGap, archive: dict[str, StoredObject], progress: _Progress) -> None:
         """Copy everything that is missing; one bad object does not stop the others."""
-        failures: list[str] = []
-        for item in pending:
+        failures = [f"archive copy of {o.uuid} has other content; not overwritten" for o in gap.conflicting]
+        for item in gap.missing:
             try:
                 copy = self._store.archive(item)
                 if not copy.same_content(item):
@@ -109,7 +110,7 @@ class RetentionService:
                 continue
             archive[item.uuid] = copy
             progress.archived.append(item.uuid)
-            progress.unarchived = len(pending) - len(progress.archived)
+            progress.unarchived = len(gap.missing) + len(gap.conflicting) - len(progress.archived)
         if failures:
             raise RetentionError("; ".join(failures))
 

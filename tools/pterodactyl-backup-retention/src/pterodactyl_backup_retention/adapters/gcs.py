@@ -30,11 +30,12 @@ class _Object(BaseModel):
 
 
 _OBJECTS = TypeAdapter(list[_Object])
+COMMAND_TIMEOUT_S = 15 * 60  # well under the unit's TimeoutStartSec, so a hung copy still reports a failure
 Run = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 
 
 def _subprocess_run(command: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, capture_output=True, text=True, check=False)
+    return subprocess.run(command, capture_output=True, text=True, check=False, timeout=COMMAND_TIMEOUT_S)
 
 
 class GcloudStore:
@@ -47,7 +48,10 @@ class GcloudStore:
         self._run = run
 
     def _storage(self, action: str, *args: str) -> str:
-        result = self._run([self._gcloud, "storage", *args])
+        try:
+            result = self._run([self._gcloud, "storage", *args])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RetentionError(f"{action} failed: {type(exc).__name__}") from exc
         if result.returncode != 0:
             raise RetentionError(f"{action} failed: {result.stderr.strip()[-200:]}")
         return result.stdout

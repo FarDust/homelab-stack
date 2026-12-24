@@ -40,10 +40,10 @@ Context. A retention run needed the Panel client key before it did anything else
 
 Decision.
 - Archive first and without credentials for the Panel. Each run copies every GCS backup that lacks an archive copy, and compares size and CRC32C, before it asks trust-agent for the key. A Panel or custody outage can delay the trimming but not the archive copy. This supersedes the 2026-12-15 rule that only backups beyond the newest two are archived.
-- Also copy versions the Panel already deleted, while the noncurrent version exists (one day).
+- Also copy versions the Panel already deleted, while the bucket still keeps the noncurrent version.
 - Run every hour instead of at 04:00. A new backup is archived within the hour, and a failed run is repeated without a separate mechanism. Outages of about a minute are retried in the run with `tenacity` (8,852 GitHub stars against the 1,000 threshold, Apache-2.0; `httpx` transport retries were rejected because they do not cover HTTP status codes).
 - Publish a failed run also when the key cannot be read. Before, only the 26-hour age of the last run showed it.
 
 Alternatives. Keeping a copy of the Panel key on the host would survive a custody outage, but it breaks the custody rule and does not help when the Panel is down. Raising the Panel limit hides the problem. Making custody itself more available is a separate decision.
 
-Consequences. Up to three backups exist both in the live and in the archive prefix until the Panel deletes them. The archive has no limit and no lifecycle rule, by the owner's decision.
+Consequences. Up to three backups exist both in the live and in the archive prefix until the Panel deletes them. The archive has no limit and no lifecycle rule, by the owner's decision. One gap remains: a backup is unprotected from its upload to the next hourly run, so creating four or more backups by hand within that hour can still remove one whose deleted version then has to be rescued by the next run.

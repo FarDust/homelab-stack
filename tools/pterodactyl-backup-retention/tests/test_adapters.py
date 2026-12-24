@@ -7,9 +7,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from pterodactyl_backup_retention.adapters.gcs import GcloudStore
 from pterodactyl_backup_retention.adapters.metrics import TextfileMetrics
+from pterodactyl_backup_retention.adapters.panel import PanelClient
 from pterodactyl_backup_retention.adapters.trust_agent import ATTEMPTS, fetch_client_key
 from pterodactyl_backup_retention.domain import RetentionError
 
@@ -76,6 +78,34 @@ def test_malformed_listing_is_a_failure(output: object) -> None:
 def test_gcloud_error_is_a_failure() -> None:
     with pytest.raises(RetentionError, match="boom"):
         store(Gcloud("", code=1)).list_archive()
+
+
+def test_hung_gcloud_is_a_failure() -> None:
+    def hang(command: list[str]) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(command, 1)
+
+    with pytest.raises(RetentionError, match="TimeoutExpired"):
+        GcloudStore("bucket", "server", "archive", run=hang).list_source()
+
+
+def panel(answer: httpx.Response | Exception) -> PanelClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return PanelClient("https://panel", "id", SecretStr("k"), transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize("code", [204, 404])
+def test_deleted_or_already_gone_record_is_accepted(code: int) -> None:
+    panel(httpx.Response(code)).delete_backup("x")
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(500), httpx.ConnectError("down")])
+def test_panel_failure_is_reported(answer: httpx.Response | Exception) -> None:
+    with pytest.raises(RetentionError, match="panel"):
+        panel(answer).delete_backup("x")
 
 
 def fetch(tmp_path: Path, answers: list[httpx.Response], waits: list[float]) -> str:

@@ -74,7 +74,7 @@ def test_dry_run_changes_nothing_but_reports_the_work() -> None:
     assert result.pending == ("d", "c", "b", "a")
     assert [v.uuid for v in result.plan.delete] == ["c", "d"]
     assert world.events == ["connect"]
-    assert world.published[-1]["success"] is True
+    assert world.published == []
 
 
 def test_every_backup_is_archived_before_the_panel_is_contacted() -> None:
@@ -130,12 +130,14 @@ def test_bad_copy_stops_the_deletes_but_not_the_other_copies() -> None:
     assert world.published[-1]["unarchived"] == 1
 
 
-def test_existing_archive_copy_with_other_content_keeps_the_panel_record() -> None:
-    world = World(archive="abcd")
-    world.archive_objects["c"] = stored("c", crc="other")
-    with pytest.raises(RetentionError, match="no matching archive copy of c"):
+@pytest.mark.parametrize("uuid", ["a", "c"])
+def test_archive_copy_with_other_content_fails_the_run_before_any_delete(uuid: str) -> None:
+    world = World(archive="acd")
+    world.archive_objects[uuid] = stored(uuid, crc="other")
+    with pytest.raises(RetentionError, match=f"archive copy of {uuid} has other content"):
         world.run()
-    assert world.deleted == []
+    assert world.events == ["archive b"]
+    assert world.published[-1]["unarchived"] == 1
 
 
 def test_backup_without_gcs_object_counts_as_local_and_is_never_deleted() -> None:

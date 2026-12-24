@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from pterodactyl_backup_retention.adapters.gcs import GcloudStore
 from pterodactyl_backup_retention.adapters.metrics import TextfileMetrics
@@ -50,7 +51,7 @@ def run(
     try:
         result = service.run(keep=keep, max_age=timedelta(hours=max_age_hours), execute=execute)
     except RetentionError as exc:
-        console.print(f"[red]FAILED[/red] {exc}")
+        console.print(f"[red]FAILED[/red] {escape(str(exc))}")
         raise typer.Exit(1) from exc
     plan = result.plan
     console.print(
