@@ -815,6 +815,17 @@ groups:
     annotations:
       summary: "Image Review: a {{ $labels.state }} verdict has not reached its agent for more than 15 minutes"
       description: "The oldest has waited {{ $value | humanizeDuration }}; image_review_undelivered_verdicts has the count. Check that the relay runs on the agent's host: on the desktop, scheduled task 'Image Review verdict relay' and its relay.log; run 'image-review relay' once to see the error."
+  - alert: ImageReviewVerdictDeliveryFailing
+    # A verdict that failed for good keeps the alert above firing, so new failures need their own.
+    expr: >-
+      max(image_review_undelivered_verdicts{state="failed"})
+      > max(image_review_undelivered_verdicts{state="failed"} offset 30m)
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "Image Review: another verdict could not be delivered to its agent"
+      description: "{{ $value }} verdicts have failed and are not delivered; the number grew in the last 30 minutes. Read the error in the relay's relay.log on the agent's host."
   - alert: ImageReviewDeliveryMetricsMissing
     expr: >-
       absent(image_review_undelivered_refresh_timestamp_seconds)
