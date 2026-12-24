@@ -20,7 +20,8 @@ routers:
   vllm-gemma4-models:
     path: /v1/models
     status: [200]
-exclude: {}
+exclude:
+  lineage-marquez-write: accepts only POST /api/v1/lineage with a token; the gate has its own healthcheck and lineage-marquez-api probes Marquez
 # Apps whose own root path answers 404 by design; every other default probe fails on a 404, which Traefik also returns
 # when no route or backend matches the host.
 root_404:
