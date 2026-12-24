@@ -1,7 +1,7 @@
 [project]
 name = "pterodactyl-backup-retention"
 version = "0.2.0"
-description = "Keep the Panel at three backups by archiving every GCS backup before the Panel can delete it, and publish backup freshness metrics"
+description = "Archive every GCS backup before the Panel can delete it, keep the newest two in the Panel, and publish backup freshness metrics"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.27",
