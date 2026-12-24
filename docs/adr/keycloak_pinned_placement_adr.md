@@ -1,5 +1,7 @@
 # Keycloak is pinned to the storage-manager node
 
+Status: replaced on 2026-12-23 by [keycloak_two_instances_adr.md](keycloak_two_instances_adr.md). The pin by `storage.manager` stays.
+
 ## Context
 
 On 2026-10-12 and again on 2026-10-13 ~06:55 UTC, ephemeral-rebalance force-updated `main-identity_keycloak` after the ephemeral node (gabriel-pc-wsl) changed state. Keycloak runs `start` without `--optimized`, so every restart takes about two minutes and SSO (oauth2-proxy and every OIDC client) is down meanwhile. The service only carried `node.role == worker`, so the controller considered it movable, while its database (`keycloak-db`) and OpenBao were already pinned with `node.labels.storage.manager == true`.

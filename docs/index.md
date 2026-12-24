@@ -4,6 +4,7 @@
 
 - [Blackbox Exporter placement and zero-replica escalation](adr/blackbox_exporter_placement_adr.md): why the exporter stayed 0/1 for 13 h (ephemeral node, empty image cache, exhausted restart policy), the placement and restart fix, and the `SwarmServiceNoRunningReplicas` alert
 - [Recovery of services left at 0/1](adr/zero_replica_service_recovery_adr.md): why MinIO, MLflow, Firecrawl Playwright and the Firefly upload backup stayed at 0/1, the Chainguard MinIO image, `condition: any` restart policies and the recovery runbook (tests in `tests/test_zero_replica_service_recovery.py`).
+- [Health check tolerance](adr/health_check_tolerance_adr.md): why Firefly, the Olympus bridge, the Ollama text fallback and the Pterodactyl panel need ten failed checks before Swarm replaces them (tests in `tests/test_health_check_tolerance.py`).
 - [Cluster feature-flag service](adr/feature_flags_service_adr.md): Unleash OSS as stack `main-feature-flags` (two replicas, Keycloak through oauth2-proxy on the panel, token route for SDKs and break-glass, same-origin frontend route), what "never fails" means, live failure tests, the `tools/flags-breakglass` CLI, Prometheus alerts and the Grafana "Errors by feature flag" dashboard (tests in `tests/test_feature_flags_service.py`, `tests/prometheus/feature-flags-alerts.test.yml`, `tools/flags-breakglass/tests`).
 - [LiteLLM local text-only fallback](adr/litellm_local_text_fallback_adr.md): local Gemma 3 4B as the last hop of text-only aliases, the no-tools rule, node-local weights (no GCS egress), placement, rollback (tests in `tests/test_litellm_local_text_fallback.py`).
 - [LiteLLM commit-headroom guard](adr/litellm_commit_headroom_guard_adr.md): pre-call hook that answers 503 + Retry-After instead of a cold Ollama load on gabriel-pc when Windows free virtual memory is below the floor (default 6 GiB), signal from memory-guard via the node-exporter textfile collector, per-key flag `LITELLM_COMMIT_GUARD_KEY_ALIASES`, [runbook](runbooks/litellm-commit-headroom-guard.md) (tests in `tests/test_litellm_commit_headroom_guard.py`).
@@ -89,6 +90,7 @@
 
 ## Observability and identity
 
+- [Keycloak runs two instances](adr/keycloak_two_instances_adr.md): clustering, placement, health checks, what still stops login (database node, Swarm manager) and the database options
 - [Login alert that does not depend on Alertmanager](adr/identity_login_alert_adr.md): login probes, the Grafana group that reaches the broadcast channel, alert-delivery watch and the remaining external dead-man gap
 - [Trust Agent operational flag mounts](adr/trust_operational_flag_mounts_adr.md): protected source-file variables, scoped Swarm mounts and rollback.
 - [Trust Agent dependency routing](adr/trust_agent_dependency_routing_adr.md): exact TLS aliases on the existing isolated Traefik overlay avoid local Tailscale hairpin failures without widening service networks.

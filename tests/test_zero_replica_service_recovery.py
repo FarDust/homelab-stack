@@ -100,3 +100,12 @@ def test_interactive_app_daemons_refill_slots_after_clean_exit() -> None:
             "max_attempts": 10,
             "window": "300s",
         }
+
+
+def test_gaming_panel_refills_its_slot_after_a_clean_exit() -> None:
+    """2026-12-23: a clean exit under `on-failure` left hobby-gaming_panel at 0/1. The old policy had no attempt limit."""
+    deploy = _service("stacks/hobby/gaming.yml", "panel")["deploy"]
+    policy = deploy["restart_policy"]
+    assert deploy["replicas"] == 1
+    assert policy["condition"] == "any"
+    assert int(policy["delay"].rstrip("s")) * policy["max_attempts"] > int(policy["window"].rstrip("s"))

@@ -122,7 +122,8 @@ services:
       test: ["CMD-SHELL", "ollama show gemma3:4b >/dev/null 2>&1"]
       interval: 30s
       timeout: 10s
-      retries: 3
+      # Ten failures, not three: the daemon can fail to start checks for minutes; see docs/adr/health_check_tolerance_adr.md.
+      retries: 10
       start_period: 600s
     volumes:
       - ollama_text_fallback_data:/root/.ollama
