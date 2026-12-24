@@ -11,6 +11,7 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,15 @@ elif a[:2] == ["system", "prune"] and "system prune" in fail:
 '''
 
 
+def _verify_file(tmp_path: Path, ok: int | None = 1, age_s: int = 600) -> None:
+    """The file node-retention's guard writes on the node; `ok=None` is a release without the gauge."""
+    lines = ['node_retention_root_free_bytes{host="n"} 9']
+    if ok is not None:
+        lines.append(f'node_retention_protected_images_ok{{host="n"}} {ok}')
+    lines.append(f'node_retention_last_check_timestamp_seconds{{host="n"}} {int(time.time()) - age_s}')
+    (tmp_path / "node_retention.prom").write_text("\n".join(lines) + "\n")
+
+
 def _run(tmp_path: Path, state: dict, mode: str = "full") -> tuple[subprocess.CompletedProcess, list[list[str]]]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -69,7 +79,8 @@ def _run(tmp_path: Path, state: dict, mode: str = "full") -> tuple[subprocess.Co
     log = tmp_path / "log"
     log.write_text("")
     env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_STATE=str(tmp_path / "state.json"),
-               FAKE_LOG=str(log), RETAIN_PER_REPO="2")
+               FAKE_LOG=str(log), RETAIN_PER_REPO="2",
+               VERIFY_FILE=str(tmp_path / "node_retention.prom"))
     proc = subprocess.run(["sh", str(SCRIPT), mode], env=env, capture_output=True, text=True, check=False)
     return proc, [json.loads(line) for line in log.read_text().splitlines()]
 
@@ -213,3 +224,38 @@ def test_runs_under_busybox_like_the_docker_cli_image(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "retained tags: 1" in proc.stdout
     assert "released reg.example:5000/tool:retained-feedfeedfeed" in proc.stdout  # date -d age path under busybox
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"ok": 0}, {"ok": None}, {"ok": 1, "age_s": 7200}],
+    ids=["violated", "gauge missing", "stale"],
+)
+def test_nothing_is_released_or_pruned_while_protected_images_are_not_verified(tmp_path: Path, answer: dict) -> None:
+    """Issue 123: this job prunes on the same node as node-retention, so it needs the same protected-image check."""
+    _verify_file(tmp_path, **answer)
+    proc, calls = _run(tmp_path, _state())
+    assert proc.returncode == 1
+    assert "protected images not verified" in proc.stdout
+    assert _tags(calls)  # images to keep are still tagged
+    assert not _rms(calls) and not any("prune" in c for c in calls)
+
+
+def test_prunes_run_after_a_fresh_verification_and_never_with_all_images(tmp_path: Path) -> None:
+    _verify_file(tmp_path)
+    proc, calls = _run(tmp_path, _state())
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    system = [c for c in calls if c[:2] == ["system", "prune"]]
+    assert system == [["system", "prune", "-f", "--filter", "until=72h"]]  # no -a/--all: tagged images stay
+
+
+def test_retain_mode_does_not_need_the_verification(tmp_path: Path) -> None:
+    _verify_file(tmp_path, ok=0)
+    proc, calls = _run(tmp_path, _state(), mode="retain")
+    assert proc.returncode == 0 and _tags(calls)
+
+
+def test_disk_cleanup_mounts_the_verification_read_only() -> None:
+    text = (ROOT / "stacks/main/maintenance.yml").read_text()
+    service = text[text.index("  disk-cleanup:"):text.index("  vault-sync:")]
+    assert "- /var/lib/node_exporter/textfile_collector:/metrics:ro" in service

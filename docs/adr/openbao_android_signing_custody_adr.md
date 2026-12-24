@@ -22,6 +22,6 @@ own-path access. Record the previous policy before applying the reviewed change
 so the operator can restore it.
 
 The policy regression lives in
-[`tests/test_openbao_policy.py`](../../tests/test_openbao_policy.py). Exercise
+[`tests/test_openbao_policy.py`](https://github.com/FarDust/homelab-stack/blob/main/tests/test_openbao_policy.py). Exercise
 create and read, denied update and delete, and exact-path builder readback
 against a disposable OpenBao instance.

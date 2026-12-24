@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from fnmatch import fnmatch
 
 IMAGE_ID = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -77,7 +78,7 @@ def contains_mount(path: str, mount_points: set[str]) -> bool:
 
 # Job-ledger events after which a job no longer runs. Every other last event (start, deferred, note) means
 # the job may still be running or about to create its scratch.
-_FINISHED_EVENTS = frozenset({"end", "refused"})
+FINISHED_EVENTS = frozenset({"end", "refused"})
 _PATH_FIELDS = ("where_fs", "where", "workdir")
 # `LANES_WHO` defaults that name no lane: every job without a lane id shared them, so one waiting job kept every
 # other job's trees. They are not owners.
@@ -86,9 +87,57 @@ PLACEHOLDER_LANES = frozenset({"unspecified", ""})
 PR_NUMBER = re.compile(r"(?i)(?<![a-z0-9])pr[-_ #]{0,2}(\d{1,6})(?!\d)")
 
 
-def pr_numbers(text: str) -> set[int]:
-    """PR numbers that a name or a ledger text refers to."""
-    return {int(m.group(1)) for m in PR_NUMBER.finditer(text)}
+# `owner/name#12`, the way GitHub writes a PR of a named repository.
+_QUALIFIED_PR = re.compile(r"(?<![\w./-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d{1,6})(?!\d)")
+
+
+@dataclass(frozen=True)
+class PrRef:
+    """A PR that a directory name or a ledger text refers to; `repo` is lower-case `owner/name`, None when unknown."""
+
+    number: int
+    repo: str | None = None
+
+
+@dataclass(frozen=True)
+class OpenPrs:
+    """Open PRs of the feed. `repos` are the repositories it covers, so a PR of one of them that is absent is closed."""
+
+    numbers: frozenset[int]
+    by_repo: frozenset[tuple[str, int]] = frozenset()
+    repos: frozenset[str] = frozenset()
+
+    def is_open(self, ref: PrRef) -> bool:
+        """Whether `ref` may be open: exact for a covered repository, by number alone otherwise."""
+        if ref.repo is not None and ref.repo in self.repos:
+            return (ref.repo, ref.number) in self.by_repo
+        return ref.number in self.numbers
+
+
+def _covered_repo(token: str, repos: frozenset[str]) -> str | None:
+    """The covered repository a token names: `owner/name`, or a bare name that exactly one covered repository has."""
+    token = token.lower()
+    if token in repos:
+        return token
+    matches = [repo for repo in repos if repo.split("/", 1)[1] == token]
+    return matches[0] if len(matches) == 1 else None
+
+
+def pr_refs(text: str, repos: frozenset[str], repo: str | None = None) -> set[PrRef]:
+    """PRs that a name or a ledger text refers to.
+
+    The repository is `repo` (the ledger row's own field), `owner/name#12`, or everything before the first number when
+    that is exactly a repository name: `<repo>-pr12-<sha>`, `<repo> PR #12`. Only a repository in `repos` counts. Any
+    other prefix (`review-of-<repo>-pr12`) leaves the repository unknown, because a word of free text proves nothing.
+    """
+    row_repo = _covered_repo(repo, repos) if repo else None
+    refs: set[PrRef] = set()
+    for match in _QUALIFIED_PR.finditer(text):
+        refs.add(PrRef(int(match.group(2)), _covered_repo(match.group(1), repos)))
+    for match in PR_NUMBER.finditer(text):
+        named = _covered_repo(text[: match.start()].strip(" -_"), repos)
+        refs.add(PrRef(int(match.group(1)), named or row_repo))
+    return refs
 
 
 def parse_job_record(text: str) -> tuple[str | None, int | None]:
@@ -119,7 +168,7 @@ def running_job_paths(rows: list[dict[str, object]], is_alive: Callable[[int], b
             last[job_id] = row
     held: set[str] = set()
     for row in last.values():
-        if row.get("event") in _FINISHED_EVENTS:
+        if row.get("event") in FINISHED_EVENTS:
             continue
         pid = row.get("pid")
         if isinstance(pid, int) and not is_alive(pid):
@@ -152,7 +201,7 @@ def job_lanes(rows: list[dict[str, object]], is_alive: Callable[[int], bool]) ->
             last[job_id] = row
     active: set[str] = set()
     for row in last.values():
-        if row.get("event") in _FINISHED_EVENTS or row.get("event") == "deferred":
+        if row.get("event") in FINISHED_EVENTS or row.get("event") == "deferred":
             continue
         pid = row.get("pid")
         if isinstance(pid, int) and not is_alive(pid):

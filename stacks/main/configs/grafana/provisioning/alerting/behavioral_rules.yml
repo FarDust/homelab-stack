@@ -398,6 +398,132 @@ groups:
           severity: critical
           tier: core
           service: host-resources
+      - uid: docker_data_fs_low_free_bytes
+        title: Docker Data Disk Low Free Space
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (
+                  (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/lib/docker"} < 25e9)
+                  and
+                  (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/lib/docker"} >= 10e9)
+                )
+                * on(instance) group_left(nodename) (max by (instance, nodename) (node_uname_info{job="node-exporter",nodename="frost-fang"}) * 0 + 1)
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ nodename }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        annotations:
+          summary: "Docker data disk of {{ $labels.nodename }} has under 25 GB free"
+          description: "{{ $labels.nodename }} has {{ humanize1024 $values.A.Value }}B free on /var/lib/docker for more than 30 minutes. Images, build cache, databases and the app repository share this disk. Compare node_volume_backup_source_bytes and docker system df to name the consumer before deleting; see docs/adr/node_root_filesystem_alerts_adr.md."
+        labels:
+          severity: warning
+          tier: core
+          service: host-resources
+      - uid: docker_data_fs_critical_free_bytes
+        title: Docker Data Disk Critically Low Free Space
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (
+                  node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/lib/docker"} < 10e9
+                )
+                * on(instance) group_left(nodename) (max by (instance, nodename) (node_uname_info{job="node-exporter",nodename="frost-fang"}) * 0 + 1)
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ nodename }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "Docker data disk of {{ $labels.nodename }} has under 10 GB free"
+          description: "{{ $labels.nodename }} has {{ humanize1024 $values.A.Value }}B free on /var/lib/docker for more than 10 minutes. Databases and app uploads on it will start failing: stop the consumer and free space through the documented image and cache retention; see docs/adr/node_root_filesystem_alerts_adr.md."
+        labels:
+          severity: critical
+          tier: core
+          service: host-resources
       - uid: windows_volume_critical_free_bytes
         title: Windows Host Volume Critically Low Free Space
         condition: C

@@ -12,8 +12,12 @@ CHECK_FILE = "node_retention.prom"
 RUN_FILE = "node_retention_run.prom"
 
 
-def render_metrics(settings: Settings, *, free_bytes: int, now: float) -> str:
-    """Free space, floor and the time of the last check (guard or apply)."""
+def render_metrics(settings: Settings, *, free_bytes: int, now: float, images_ok: bool) -> str:
+    """Free space, floor, the protected image check and the time of the last check (guard or apply).
+
+    `images_ok` is the `verify-images` result. The maintenance stack reads it from this file before its own prunes
+    (stacks/main/configs/maintenance/image-retention.sh), so it is written on every node that runs the guard.
+    """
     host = settings.host
     lines = [
         "# HELP node_retention_root_free_bytes Free bytes on the monitored root filesystem.",
@@ -22,6 +26,9 @@ def render_metrics(settings: Settings, *, free_bytes: int, now: float) -> str:
         "# HELP node_retention_root_floor_bytes Policy floor for free bytes on the root filesystem.",
         "# TYPE node_retention_root_floor_bytes gauge",
         f'node_retention_root_floor_bytes{{host="{host}"}} {settings.floor_bytes}',
+        "# HELP node_retention_protected_images_ok 1 when every protected image is present with its expected id.",
+        "# TYPE node_retention_protected_images_ok gauge",
+        f'node_retention_protected_images_ok{{host="{host}"}} {int(images_ok)}',
         "# HELP node_retention_last_check_timestamp_seconds Unix time of the last guard or apply check.",
         "# TYPE node_retention_last_check_timestamp_seconds gauge",
         f'node_retention_last_check_timestamp_seconds{{host="{host}"}} {int(now)}',

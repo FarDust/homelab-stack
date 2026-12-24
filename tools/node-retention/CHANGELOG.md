@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.0
+
+- Fix (safety): an old malformed job-ledger row is skipped only when it cannot hide a running job: it is an `end` or
+  `refused` row, or a later row ends its job. Before, a malformed `start` row of a job running for more than 48 h was
+  skipped and its directory lost its protection.
+- Add: PR-tied directories are matched by repository when the ledger row (`repo`), the text (`owner/name#12`) or the name
+  (`<repo>-pr12`) says which one and the feed covers it. Setting `NODE_RETENTION_OPEN_PRS_DETAIL_FILE` (default: the
+  detail file beside the numbers file). Without that information a number protects in every repository, as before.
+- Add: `guard` and `apply` publish `node_retention_protected_images_ok`; the maintenance stack gates its prunes on it.
+
 ## 0.16.2
 
 - Fix: a failed entry no longer clears the guard back-off. On 2026-12-23 one cache owned by another user failed to prune

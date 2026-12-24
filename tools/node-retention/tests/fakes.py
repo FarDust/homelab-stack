@@ -9,6 +9,7 @@ from pathlib import Path
 from node_retention.config import GIB, Settings
 from node_retention.domain.errors import LedgerUnreadableError
 from node_retention.domain.models import StaleFiles, TreeProvenance, TreeStats
+from node_retention.domain.rules import OpenPrs
 
 NOW = 2_000_000_000.0
 DAY = 86400.0
@@ -205,11 +206,17 @@ class FakeJobs:
 
 
 class FakePrs:
-    def __init__(self, numbers: set[int] | None = None) -> None:
-        self.value = numbers
+    """Numbers alone, or `(repo, number)` pairs with the repositories the feed covers."""
 
-    def numbers(self) -> set[int] | None:
-        return None if self.value is None else set(self.value)
+    def __init__(
+        self, numbers: set[int] | None = None, by_repo: set[tuple[str, int]] | None = None, repos: set[str] | None = None
+    ) -> None:
+        self.value = None if numbers is None and by_repo is None else set(numbers or ()) | {n for _, n in by_repo or ()}
+        self.by_repo = frozenset(by_repo or ())
+        self.repos = frozenset(repos or ())
+
+    def open_prs(self) -> OpenPrs | None:
+        return None if self.value is None else OpenPrs(frozenset(self.value), self.by_repo, self.repos)
 
 
 class FakeCustody:

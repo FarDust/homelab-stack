@@ -37,8 +37,11 @@ class CollectSnapshot:
     def __call__(self) -> Snapshot:
         """Every repository and owner must answer; the first failure propagates and no snapshot exists."""
         found: dict[tuple[str, int], OpenPr] = {}
+        covered = set(self._repos)
         for owner in self._owners:
-            for pr in self._source.open_prs_of_owner(owner):
+            answer = self._source.open_prs_of_owner(owner)
+            covered.update(answer.repos)
+            for pr in answer.prs:
                 found[(pr.repo, pr.number)] = pr
         for repo in self._repos:
             for pr in self._source.open_prs(repo):
@@ -49,7 +52,13 @@ class CollectSnapshot:
                 "an empty list (set OPEN_PRS_FEED_ALLOW_EMPTY=true when that is the real state)"
             )
         prs = sorted(found.values(), key=lambda p: (p.repo, p.number))
-        return Snapshot(generated_at=self._clock.now(), owners=self._owners, repos=self._repos, prs=tuple(prs))
+        return Snapshot(
+            generated_at=self._clock.now(),
+            owners=self._owners,
+            repos=self._repos,
+            covered_repos=tuple(sorted(covered)),
+            prs=tuple(prs),
+        )
 
 
 class PublishOpenPrs:

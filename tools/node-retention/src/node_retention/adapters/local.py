@@ -16,15 +16,14 @@ from pathlib import Path
 from node_retention.domain.errors import (
     IncompleteProcessScanError,
     IncompleteTreeError,
-    LedgerRowInvalidError,
     LedgerUnreadableError,
     LedgerWriteError,
     PartialPruneError,
     TreeChangedError,
 )
-from node_retention.domain.ledger_rows import check_row
+from node_retention.domain.ledger_rows import check_row, malformed_row_hides_no_job, parsed_object
 from node_retention.domain.models import StaleFiles, TreeStats
-from node_retention.domain.rules import in_use
+from node_retention.domain.rules import FINISHED_EVENTS, in_use
 
 _OCTAL = re.compile(r"\\([0-7]{3})")
 # The row's own timestamp, readable even when the rest of the line is not JSON.
@@ -273,9 +272,10 @@ class JsonlLedger:
     """The node's append-only job ledger: written by every agent, read here to find running jobs."""
 
     def __init__(self, path: Path, malformed_tolerance_s: float | None = None) -> None:
-        """`malformed_tolerance_s`: a malformed row whose own `ts` is older than this is skipped, not fatal.
+        """`malformed_tolerance_s`: a malformed row whose own `ts` is older than this may be skipped, not fatal.
 
-        An old row cannot describe a job that still runs. A recent row, or one whose `ts` cannot be read, still
+        Age alone proves nothing: a job can run for longer than the tolerance. An old row is skipped only when it
+        cannot hide a running job (`malformed_row_hides_no_job`). A recent row, or one whose `ts` cannot be read, still
         fails closed. None keeps the strict behaviour.
         """
         self._path = path
@@ -284,7 +284,7 @@ class JsonlLedger:
         self._cache: list[dict[str, object]] = []
         self.skipped_lines: list[int] = []  # 1-based line numbers of malformed rows skipped by the last read
 
-    def _tolerated(self, line: str, ts: object = None) -> bool:
+    def _is_old(self, line: str, ts: object = None) -> bool:
         """True for a malformed row whose own `ts` (parsed, or read from the raw line) is older than the tolerance."""
         if self._tolerance_s is None:
             return False
@@ -298,13 +298,24 @@ class JsonlLedger:
             return False
         return time.time() - stamp.timestamp() > self._tolerance_s
 
+    def _parse(self, line: str, number: int) -> dict[str, object]:
+        where = f"job ledger {self._path} line {number}"
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise LedgerUnreadableError(f"{where} is not JSON: {exc}") from exc
+        if not isinstance(row, dict):
+            raise LedgerUnreadableError(f"{where} is not an object")
+        check_row(row, where)
+        return row
+
     def rows(self) -> list[dict[str, object]]:
         """Parse the ledger, re-reading only when its size or mtime changed.
 
         Fails closed: a missing or unreadable file, or a malformed row, raises `LedgerUnreadableError`. A row that
         parses but has a field of the wrong type raises `LedgerRowInvalidError` (docs/adr/node_disk_retention_adr.md,
-        amendment 0.11.4). The one exception is a final line without its newline that is not yet valid JSON, which is
-        a row another agent is still appending.
+        amendments 0.11.4 and 0.17.0). The one exception is a final line without its newline that is not yet valid
+        JSON, which is a row another agent is still appending.
         """
         try:
             st = self._path.stat()
@@ -317,30 +328,26 @@ class JsonlLedger:
         lines = text.split("\n")
         complete, tail = lines[:-1], lines[-1]
         rows: list[dict[str, object]] = []
-        self.skipped_lines = []
+        malformed: list[tuple[int, str, LedgerUnreadableError]] = []
+        finished_on: dict[str, int] = {}  # job id -> line of its last valid end or refused row
         for number, line in enumerate(complete, start=1):
             if not line.strip():
                 continue
             try:
-                row = json.loads(line)
-            except json.JSONDecodeError as exc:
-                if self._tolerated(line):
-                    self.skipped_lines.append(number)
-                    continue
-                raise LedgerUnreadableError(f"job ledger {self._path} line {number} is not JSON: {exc}") from exc
-            if not isinstance(row, dict):
-                if self._tolerated(line):
-                    self.skipped_lines.append(number)
-                    continue
-                raise LedgerUnreadableError(f"job ledger {self._path} line {number} is not an object")
-            try:
-                check_row(row, f"job ledger {self._path} line {number}")
-            except LedgerRowInvalidError:
-                if self._tolerated(line, row.get("ts")):
-                    self.skipped_lines.append(number)
-                    continue
-                raise
+                row = self._parse(line, number)
+            except LedgerUnreadableError as exc:
+                malformed.append((number, line, exc))
+                continue
             rows.append(row)
+            if row.get("event") in FINISHED_EVENTS and isinstance(row.get("id"), str):
+                finished_on[str(row["id"])] = number
+        self.skipped_lines = []
+        for number, line, exc in malformed:
+            ended_later = {job_id for job_id, end in finished_on.items() if end > number}
+            row = parsed_object(line)
+            if not self._is_old(line, row.get("ts") if row else None) or not malformed_row_hides_no_job(line, ended_later):
+                raise exc
+            self.skipped_lines.append(number)
         if tail.strip():
             try:
                 row = json.loads(tail)

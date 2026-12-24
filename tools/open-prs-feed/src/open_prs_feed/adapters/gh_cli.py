@@ -19,7 +19,7 @@ from pydantic import (
 
 from open_prs_feed.adapters.process import CommandRunner, tail
 from open_prs_feed.domain.errors import MalformedSourceError, SourceUnavailableError, TruncatedSourceError
-from open_prs_feed.domain.models import OpenPr
+from open_prs_feed.domain.models import OpenPr, OwnerPrs
 
 FIELDS = "number,headRefOid,headRefName,updatedAt"
 OWNER_PRS_PER_REPO = 100
@@ -167,8 +167,8 @@ class GhCliSource:
         _unique(repo, rows)
         return [_to_open_pr(repo, r) for r in rows]
 
-    def open_prs_of_owner(self, owner: str) -> list[OpenPr]:
-        """Every open PR of every repository `owner` owns, from one paginated GraphQL query.
+    def open_prs_of_owner(self, owner: str) -> OwnerPrs:
+        """Every repository `owner` owns with its open PRs, from one paginated GraphQL query.
 
         Fewer visible repositories than `min_owner_repos` (a login that lost private scope, SSO or a token
         restriction) fails closed: those repositories' PRs would otherwise look closed.
@@ -203,4 +203,4 @@ class GhCliSource:
                 )
             _unique(repo.nameWithOwner, conn.nodes)
             out.extend(_to_open_pr(repo.nameWithOwner, r) for r in conn.nodes)
-        return out
+        return OwnerPrs(repos=tuple(repo.nameWithOwner for repo in repos), prs=tuple(out))

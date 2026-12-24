@@ -77,7 +77,15 @@ class Applier:
         failed = bool(manifest.protected_image_violations) or any(e.outcome is Outcome.FAILED for e in manifest.entries)
         self._ledger.append(self._row("end", run_id, pid, manifest, failed=failed))
         self._note_tree_gc(run_id, pid, manifest)
-        self._pub.publish(CHECK_FILE, render_metrics(s, free_bytes=manifest.root_free_after, now=manifest.finished_at))
+        self._pub.publish(
+            CHECK_FILE,
+            render_metrics(
+                s,
+                free_bytes=manifest.root_free_after,
+                now=manifest.finished_at,
+                images_ok=not manifest.protected_image_violations,
+            ),
+        )
         self._pub.publish(
             RUN_FILE,
             render_run_metrics(

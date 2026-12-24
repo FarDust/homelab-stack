@@ -42,7 +42,7 @@ Thresholds (all `NODE_RETENTION_*` settings):
 - Fail closed: a missing or unreadable ledger, or a malformed row (other than a final row still being appended or an old row, see "Tmpfs job trees"), stops the plan before any candidate exists; during `apply` it fails each remaining entry. The run is reported as failed in the metrics.
 - Path safety: a candidate lies strictly below a configured root (or is a configured cache unit), contains no `..`, and no ancestor is a symlink (`realpath` of the parent equals the parent); a file-by-file cache unit must not be a symlink itself. A tree that holds a mount point (`/proc/self/mountinfo`) or a Unix socket (tmux, ssh-agent, .NET diagnostics: their holders are invisible in `/proc/<pid>/fd`) is never removed. Roots under `/bin`, `/boot`, `/etc`, `/lib`, `/proc`, `/run`, `/sbin`, `/sys`, `/usr`, `/var/lib`, `/dev` (other than `/dev/shm`) or `/` itself are rejected at configuration time.
 - Protected images: `protected_image_refs` maps an image reference to its expected id (generic and empty by default; the node's private settings supply the real mapping, for example a CI cleanup helper that the recorder end-to-end runner starts with `--pull=never`, where a pruned image makes every cleanup fail and leaks root-owned scratch). `plan` and `apply` verify every reference before any image prune, and `apply` verifies again just before the prune. A reference that is missing or resolves to another id refuses the image prune, prints the reference, expected id and observed id, ends `plan` and `apply` with exit 1, and records the run as failed (manifest `protected_image_violations`, ledger `exit=1`, run metric). A lookup that fails for any other reason (daemon error, empty or malformed answer) raises `ImageLookupError` and aborts the run in `plan`, at the start of `apply` and in the per-entry recheck alike: the run ends failed (ledger `exit=1`, run metric) and the error reaches the caller, since an unknown image state is never read as intact. A docker timeout or a missing binary counts as a lookup failure too. The `start` ledger row is written before the first check, so an abort always leaves a `start` and a failed `end` row. An expected id must match `sha256:<64 hex>` (validated when the settings load), and an empty observed id is an error, so an empty answer can never equal an expected id. `verify-images` is the same check as a command so that any other image-pruning script on the node can gate on it. The Docker adapter refuses every argument list that contains `prune` (image, builder, system, container, volume or network) together with `--all` or `--volumes` (with or without `=value`) or any short-flag cluster containing `a` (`-a`, `-af`, `-fa`, `-a=true`); only dangling images and aged build cache are pruned. The legacy node script `docker-safe-prune.sh` (`image prune --filter until=24h`, no `-a`) is not part of this repository: it must call `verify-images` before pruning and must never gain `-a`. Tests: `tools/node-retention/tests/test_protected_images.py`.
-- Checked exception, `stacks/main/maintenance.yml`: its scheduled job runs `docker system prune -f --filter until=72h` and `docker builder prune -af`. Neither can remove a tagged protected image: `system prune` without `-a` removes only dangling images, and `builder prune -a` removes build cache, not images. The stack does not call `verify-images`, so a drifted protected image is not reported there; wiring that call is tracked in a follow-up issue. Adding `-a` to the system prune, or `docker image prune -a`, would break the protection and needs the guard first.
+- Checked exception, `stacks/main/maintenance.yml`: its scheduled job runs `docker system prune -f --filter until=72h` and `docker builder prune -af`. Neither can remove a tagged protected image: `system prune` without `-a` removes only dangling images, and `builder prune -a` removes build cache, not images. Since 2026-12-23 the job also reads the `verify-images` answer (issue 123, amendment 0.17.0) before it releases or prunes anything, so a drifted protected image stops both prune paths. Adding `-a` to the system prune, or `docker image prune -a`, would break the protection; tests in both places reject it.
 - Protected without exception: `journey-rollback`, `jt-dumps`, the job ledger, Pterodactyl data, Olympus staging, the CI queue's `queue-archives`, everything the policy does not name. Unidentified paths are never candidates.
 
 Mechanics:
@@ -104,7 +104,7 @@ Two changes, both in this tool (the gate has no repository of its own and calls 
    - any tree untouched for `shm_idle_hours` (24 h): removed whatever its lane does;
    - any tree untouched for `shm_idle_minutes` (120 min): removed when its lane (longest ledger `who` that prefixes the tree name) has no job running or deferred; a tree no ledger lane owns is kept like an active lane until the 24 h ceiling; a job counts while the last row of its id is not `end`/`refused` and its pid is alive; note rows never end a job;
    - cap: when the directory exceeds `shm_cap_gib` (8 GiB) after those removals, the oldest trees idle for at least `shm_cap_min_idle_minutes` (10 min) go first until it fits, trees whose lane has no running job before trees of active or unknown lanes.
-2. Ledger tolerance: a malformed row is skipped when its own `ts` is older than `ledger_malformed_tolerance_hours` (48 h), because an old row cannot describe a running job; the run prints the skipped line numbers. A recent row, or one without a readable `ts`, still fails closed. The ledger file is append-only and is not edited.
+2. Ledger tolerance: a malformed row is skipped when its own `ts` is older than `ledger_malformed_tolerance_hours` (48 h), because an old row cannot describe a running job (superseded: age alone is no proof, see amendment 0.17.0); the run prints the skipped line numbers. A recent row, or one without a readable `ts`, still fails closed. The ledger file is append-only and is not edited.
 
 Entry points: `node-retention shm-gc [--dry-run] [--json]` plans and applies only the tmpfs rules; the gate's end hook runs it after every job (detached, bounded), and `node-retention guard` runs it on every 10-minute timer tick (no new timer: the existing guard unit covers it). `apply` includes the same rules in its six-hourly run. Every run that removes trees writes the manifest to the state directory before deleting and one ledger note row (`kind: tree-gc`, `gc_removed` with tree, MB, age and reason, `manifest`) so lanes read what disappeared and why. Thresholds are `NODE_RETENTION_SHM_*` settings (`deploy/node-retention.env.example`).
 
@@ -452,6 +452,35 @@ label, not a path). Residual: a live job that names its dir only through a relat
 including the value never appearing in the message, a missing `pid` that still protects, free-form fields, mixed
 rows with and without the age tolerance, a complete final row without newline, and R16b through the planner and the
 applier).
+
+**Amendment 0.17.0 (2026-12-23): proof for old malformed rows, PRs by repository, the image answer as a metric.**
+
+1. *Old malformed rows (issue 169).* The tolerance skipped every malformed row older than 48 h. A job may run for longer,
+   so skipping its `start` row removed the only protection of its directory. An old row is now skipped only with a proof
+   that it hides no job: the row itself is an `end` or `refused` row, or a later valid `end` or `refused` row names its id.
+   A line that is not JSON may hold several torn rows, and each needs its own proof. Without proof the read fails closed as
+   for a recent row. Recovery: append an `end` row with the id of the malformed row once the job is known to have ended;
+   for a row whose id is lost, move the line to a side file after checking the node's processes. Replayed on the build
+   node's ledger (70,600 lines) the rule skips the same three rows as before, all torn `end` rows. Alternatives: a longer
+   tolerance (moves the limit, keeps the bug); treating the row's path as running for ever (a torn row may have no path).
+2. *PRs by repository (issue 142).* A PR number protected directories of every repository. The feed's detail file now lists
+   the repositories it covers (see [open_prs_feed_adr.md](open_prs_feed_adr.md)), and a reference is matched exactly when
+   its repository is known: the ledger row's new optional `repo` field (`owner/name`), `owner/name#12` in the text, or a
+   name whose part before the number is exactly a covered repository (`<repo>-pr12-<sha>`). Anything else, a repository
+   the feed does not cover, rows that disagree, or a missing, stale or malformed detail file falls back to the number
+   alone, the keeping side. Free text in front of a number is not read as a repository, because a wrong guess would
+   release a directory whose PR is open. Gate runners get the benefit by writing `repo` in their start rows.
+3. *Image answer (issue 123).* `guard` publishes the `verify-images` result as `node_retention_protected_images_ok` (0 on
+   a violation or a failed lookup) every 10 minutes. The maintenance stack's `image-retention.sh` reads it before it
+   releases or prunes images and stops when the value is not 1, the gauge is missing or the check is older than an hour.
+   A node without the file has no node-retention and no protected images, so the job runs there as before. Alternatives:
+   running the tool inside the maintenance container (it needs Python and the node's private settings there); a second
+   copy of the protected list in the stack (two lists drift). Rollout order: node-retention 0.17.0 first, then the
+   `disk-cleanup` service; the other way round the job refuses to prune until the gauge appears.
+
+Verification: `tests/test_ledger_schema.py` (planner and applier with an old malformed start row, each torn shape),
+`tests/test_root_floor.py` (one number in two repositories, unknown prefixes, disagreeing rows, a degraded detail file),
+`tests/test_protected_images.py` (the gauge) and the repository's `tests/test_image_retention_script.py` (the gate).
 
 **Verification.** `tests/test_ci_job_custody.py` (decision-inbox as a job root, trees without custody reported once and
 never candidates, unpreserved or unknown custody kept, no adapter takes nothing, write during the check, apply

@@ -789,7 +789,7 @@ configs:
     name: grafana_dashboard_observability_pipeline_health-${GRAFANA_CONFIG_VERSION:?GRAFANA_CONFIG_VERSION must be set}
     file: ${HOMELAB_PRIVATE_DIR:?HOMELAB_PRIVATE_DIR must point at the private deployment checkout (see the private deployment directory page in docs)}/grafana-dashboards/dist/observability-pipeline-health.json
   grafana_alerting_behavioral_rules:
-    name: grafana_alerting_behavioral_rules-${CONFIG_VERSION:-0}
+    name: grafana_alerting_behavioral_rules_v2-${CONFIG_VERSION:-0}
     file: ./configs/grafana/provisioning/alerting/behavioral_rules.yml
   grafana_alerting_contact_points:
     name: grafana_alerting_contact_points-${CONFIG_VERSION:-0}
@@ -804,7 +804,7 @@ configs:
     name: prometheus_config-${CONFIG_VERSION:-0}
     file: ./configs/prometheus/prometheus.yml
   prometheus_rules:
-    name: prometheus_rules_v4-${CONFIG_VERSION:-0}
+    name: prometheus_rules_v5-${CONFIG_VERSION:-0}
     file: ./configs/prometheus/alert.rules
   prometheus_mtu_blackbox_targets:
     name: prometheus_mtu_blackbox_targets-${CONFIG_VERSION:-0}

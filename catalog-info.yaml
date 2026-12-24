@@ -1,0 +1,12 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: homelab-stack
+  description: Docker Swarm stacks, host configuration and operations tools of the homelab cluster.
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+    github.com/project-slug: FarDust/homelab-stack
+spec:
+  type: infrastructure
+  lifecycle: production
+  owner: user:FarDust

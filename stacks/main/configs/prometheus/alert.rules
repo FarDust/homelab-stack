@@ -522,6 +522,17 @@ groups:
       summary: "Node volume backup metrics missing"
       description: "Prometheus has no metrics from main-backup_volume-backup, main-backup_mongodb-dump or main-backup_clickhouse-dump; the services, the textfile path or scraping may be down."
 
+  # About 100 releases, the size docs/adr/app_distribution_internal_adr.md plans for; the publisher cannot delete.
+  - alert: AppRepositoryVolumeLarge
+    expr: node_volume_backup_source_bytes{source="apps-dist_apps_dist_data"} > 5e9
+    for: 1h
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "App repository volume holds {{ $value | humanize1024 }}B"
+      description: "The app-distribution volume passed 5 GB at its last backup. Plan a prune of old versions with the administrator command of the apps-dist package; it refuses to remove the only copy of an APK. See docs/adr/app_distribution_internal_adr.md."
+
   # Append-only media backup (restic to Coldline), as decided in docs/adr/node_media_restic_backup_adr.md
   - alert: NodeMediaBackupFailed
     expr: node_media_backup_last_run_success == 0

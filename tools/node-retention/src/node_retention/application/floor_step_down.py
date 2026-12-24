@@ -12,7 +12,9 @@ then 1 day) when
   ended (`end` or `refused`), and the newest of those end rows is older than the step gate;
 - its newest write is older than the step gate and it was not read for the policy's idle window;
 - it is not tied to an open PR: a PR number in its name or in the `what` of a job naming it is kept while that
-  PR is open, and every PR-tied dir is kept while open PRs are unknown.
+  PR is open, and every PR-tied dir is kept while open PRs are unknown. The repository comes from the `repo` field of
+  the ledger row or from the text itself (`<repo>-pr12`, `owner/name#12`); without a repository the feed covers, the
+  number matches a PR of any repository.
 
 Within such a child only the allow-listed dirs below are candidates. Dirs the ledger never names (owner unknown) are
 never candidates here. Oldest dirs go first, and the step stops as soon as the shortfall is covered.
@@ -38,13 +40,12 @@ from typing import TYPE_CHECKING
 from node_retention.config import Settings
 from node_retention.domain.errors import SourceCustodyUnknownError
 from node_retention.domain.models import Candidate, Category, OwnerNotice, Skipped
-from node_retention.domain.rules import is_within, pr_numbers
+from node_retention.domain.rules import FINISHED_EVENTS, OpenPrs, is_within, pr_refs
 
 if TYPE_CHECKING:
     from node_retention.application.planning import Ports
 
 DAY = 86400.0
-_FINISHED = frozenset({"end", "refused"})
 _PATH_FIELDS = ("where_fs", "where", "workdir")
 
 # gate(path, category, min_age_s, reason, idle_s) -> Candidate | None; records its own skip reason.
@@ -66,7 +67,7 @@ class JobDirHistory:
     def __init__(self, rows: list[dict[str, object]], roots: list[str]) -> None:
         self.last: dict[str, dict[str, object]] = {}
         self.ids_of: dict[str, set[str]] = {}
-        self.texts_of: dict[str, list[str]] = {}
+        self.texts_of: dict[str, list[tuple[str, str | None]]] = {}  # `what` and the row's `repo`
         self.paths_of: dict[str, set[str]] = {}  # every path a row names at or below each child, normalized
         for row in rows:
             job_id = row.get("id")
@@ -84,7 +85,8 @@ class JobDirHistory:
                 self.paths_of.setdefault(child, set()).add(posixpath.normpath(value))
                 what = row.get("what")
                 if isinstance(what, str):
-                    self.texts_of.setdefault(child, []).append(what)
+                    repo = row.get("repo")
+                    self.texts_of.setdefault(child, []).append((what, repo if isinstance(repo, str) else None))
 
     def owner_of(self, child: str) -> str:
         """`who` of the newest ledger row naming `child`, or `unknown`."""
@@ -104,7 +106,7 @@ class JobDirHistory:
         newest = 0.0
         for job_id in ids:
             row = self.last[job_id]
-            if row.get("event") not in _FINISHED:
+            if row.get("event") not in FINISHED_EVENTS:
                 return None
             ts = _ts(row.get("ts"))
             if ts is None:
@@ -182,7 +184,7 @@ class FloorStepDown:
         if not roots or shortfall <= 0:
             return [], None
         history = JobDirHistory(p.jobs.rows(), roots)
-        open_prs = p.prs.numbers()
+        open_prs = p.prs.open_prs()
         reserved = self._reserved()
         root_dev = p.fs.device(s.root_mount.as_posix())
         base_days = min(s.ci_scratch_days, s.evidence_days)
@@ -320,12 +322,19 @@ class FloorStepDown:
         self._skipped.append(kept)
 
     @staticmethod
-    def _pr_tied(child: str, history: JobDirHistory, open_prs: set[int] | None) -> bool:
-        numbers = pr_numbers(PurePosixPath(child).name)
-        for text in history.texts_of.get(child, []):
-            numbers |= pr_numbers(text)
-        if not numbers:
+    def _pr_tied(child: str, history: JobDirHistory, open_prs: OpenPrs | None) -> bool:
+        texts = history.texts_of.get(child, [])
+        repos = {repo for _, repo in texts}
+        # The dir name inherits the repository only when every row that names the dir agrees on it.
+        own_repo = next(iter(repos)) if len(repos) == 1 else None
+        known = open_prs.repos if open_prs is not None else frozenset()
+        refs = pr_refs(PurePosixPath(child).name, known, own_repo)
+        for text, repo in texts:
+            refs |= pr_refs(text, known, repo)
+        if not refs:
             return False
         if open_prs is None:
             return True  # unknown: keep every PR-tied dir
-        return bool(numbers & open_prs)
+        # `pr12` in a job text beside a dir named `<repo>-pr12` is the same PR, not one of an unknown repository.
+        attributed = {ref.number for ref in refs if ref.repo is not None}
+        return any(open_prs.is_open(ref) for ref in refs if ref.repo is not None or ref.number not in attributed)

@@ -112,6 +112,9 @@ services:
       - VB_QUIESCE_SOURCES=main-identity_openbao_data
       - VB_SPOOL_TAG=database-dumps
       - VB_VERIFY_TAGS=main-identity_openbao_data database-dumps productivity-automations_n8n_data devtools-ontology_neo4j_ontology_data main-rustfs_rustfs_data
+      # Signed app repository (1.6 GB on 2026-12-23): larger than the restore tmpfs, so its files are streamed and
+      # compared with the hashes of its index. docs/adr/app_distribution_internal_adr.md
+      - VB_FDROID_TAGS=apps-dist_apps_dist_data
       - VB_METRICS_FILE=/metrics/node_volume_backup.prom
       - RESTIC_REPOSITORY=gs:${ARTIFACTS_GCS_BUCKET?err}:/backups/frost-fang/volumes
       - RESTIC_PASSWORD_FILE=/run/secrets/restic_password
@@ -140,6 +143,7 @@ services:
       - main-logging_alertmanager-data:/source/main-logging_alertmanager-data:ro
       - main-storage_opensearch_data:/source/main-storage_opensearch_data:ro
       - main-bridges_netdata_config:/source/main-bridges_netdata_config:ro
+      - apps-dist_apps_dist_data:/source/apps-dist_apps_dist_data:ro
       - type: tmpfs
         target: /stable
         tmpfs:
@@ -251,6 +255,7 @@ volumes:
   main-logging_alertmanager-data: {external: true}
   main-storage_opensearch_data: {external: true}
   main-bridges_netdata_config: {external: true}
+  apps-dist_apps_dist_data: {external: true}
   media-restic-cache:
   media-backup-state:
 
@@ -276,7 +281,7 @@ configs:
     name: backup-clickhouse-dump-script-${CONFIG_VERSION:-0}
     file: ./configs/backup/clickhouse-dump.sh
   volume-backup-script:
-    name: backup-volume-backup-script-${CONFIG_VERSION:-0}
+    name: backup-volume-backup-script-v2-${CONFIG_VERSION:-0}
     file: ./configs/backup/volume-backup.sh
   media-backup-script:
     name: backup-media-backup-script-${CONFIG_VERSION:-0}

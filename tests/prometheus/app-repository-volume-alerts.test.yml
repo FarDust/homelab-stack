@@ -1,0 +1,34 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 1m
+tests:
+  # 6 GB in the app repository fires after an hour; a larger volume of another service does not.
+  - interval: 1m
+    input_series:
+      - series: 'node_volume_backup_source_bytes{host="node",source="apps-dist_apps_dist_data"}'
+        values: '6e9x120'
+      - series: 'node_volume_backup_source_bytes{host="node",source="other_volume"}'
+        values: '60e9x120'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AppRepositoryVolumeLarge
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AppRepositoryVolumeLarge
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              host: node
+              source: apps-dist_apps_dist_data
+            exp_annotations:
+              summary: "App repository volume holds 5.588GiB"
+              description: "The app-distribution volume passed 5 GB at its last backup. Plan a prune of old versions with the administrator command of the apps-dist package; it refuses to remove the only copy of an APK. See docs/adr/app_distribution_internal_adr.md."
+  - interval: 1m
+    input_series:
+      - series: 'node_volume_backup_source_bytes{host="node",source="apps-dist_apps_dist_data"}'
+        values: '2e9x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: AppRepositoryVolumeLarge
+        exp_alerts: []

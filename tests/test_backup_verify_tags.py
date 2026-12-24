@@ -30,6 +30,15 @@ def test_verify_tags_cover_required_volumes() -> None:
     assert REQUIRED_VERIFY_TAGS <= verify_tags()
 
 
+def test_the_app_repository_is_backed_up_and_content_checked() -> None:
+    """Issue 127: the only copy of circle 0 APKs lives in this volume."""
+    stack = yaml.safe_load(STACK.read_text())
+    service = stack["services"]["volume-backup"]
+    assert "VB_FDROID_TAGS=apps-dist_apps_dist_data" in service["environment"]
+    assert "apps-dist_apps_dist_data:/source/apps-dist_apps_dist_data:ro" in service["volumes"]
+    assert stack["volumes"]["apps-dist_apps_dist_data"] == {"external": True}
+
+
 def test_every_verify_tag_is_backed_up() -> None:
     stack = yaml.safe_load(STACK.read_text())
     mounts = {
