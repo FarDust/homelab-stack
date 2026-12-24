@@ -648,6 +648,24 @@ pass, pid reuse reading the new process and dropping the old one's paths, a pid 
 the bound, a live user task without links failing closed, stat parsing including a non-ASCII command name); on the
 node, the shm-gc and guard unit results after the deploy.
 
+## Exiting tasks (0.17.3)
+
+Context: on 2026-12-24 at 06:21Z the `apply` run on frost-fang ended with `process reference vanished while process
+remains`, while root had about 5 GB free. A task that exits loses its `exe` link first and becomes a zombie later. The
+three reads of the bound follow each other at once, and on a node with high CPU pressure or a large address space partly in
+swap the exit takes longer than that. One process ending at the wrong moment therefore stopped the whole cleanup.
+
+Decision: read `PF_EXITING` from the flags in `/proc/<pid>/stat`. The kernel sets it before it releases anything, so a task
+with the flag may miss its cwd or exe link. Its descriptors and mappings are still read, and what they show still protects a
+tree. An exiting thread-group leader has its threads read, like a zombie leader. A task without the flag that misses a link
+still fails the scan closed after the bound.
+
+Alternatives: more reads or a pause between them (a guess at how long an exit takes, and it slows every scan); skip a task that
+does not settle (it could hide a live process).
+
+Verification: `tools/node-retention/tests/test_proc_process_scan.py`: a slow exit with an open file, an exiting leader
+with a live thread, the flag parsed from `stat`, and the existing test of a live process without links, which still fails closed.
+
 ## Zombie thread-group leaders (0.14.4, thread retry bound and known limits 0.14.5)
 
 Context: when a process's main thread calls `pthread_exit` while other threads keep running, the leader's

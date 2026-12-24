@@ -21,6 +21,7 @@ linux_only = pytest.mark.skipif(sys.platform != "linux", reason="adapter targets
 USER = ProcIdentity(start=500, state="S", kthread=False)
 KWORKER = ProcIdentity(start=90, state="I", kthread=True)
 ZOMBIE = ProcIdentity(start=500, state="Z", kthread=False)
+EXITING = ProcIdentity(start=500, state="D", kthread=False, exiting=True)
 
 
 def _identities(monkeypatch: pytest.MonkeyPatch, values: Iterable[ProcIdentity | None]) -> list[str]:
@@ -145,6 +146,40 @@ def test_an_exit_in_progress_is_read_again_until_it_settles(monkeypatch: pytest.
     monkeypatch.setattr(os, "readlink", lambda path: (_ for _ in ()).throw(FileNotFoundError(path)))
     assert ProcProcesses().open_paths() == set()
     assert len(reads) > 2
+
+
+def test_a_slow_exit_does_not_fail_the_scan_and_its_open_files_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: 2026-12-24T06:21Z, one process that lost its links while exiting ended the whole `apply` run."""
+    _identities(monkeypatch, [EXITING])
+    _one_pid(monkeypatch, ["3"])
+
+    def readlink(path: str) -> str:
+        if path.endswith("/fd/3"):
+            return "/candidate/log"  # the kernel drops the address space before the open files
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(os, "readlink", readlink)
+    assert in_use("/candidate", ProcProcesses().open_paths())
+
+
+def test_an_exiting_leader_still_has_its_threads_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = FakeProc(
+        monkeypatch,
+        identities={"/proc/42": [EXITING], "/proc/42/task/42": [EXITING], "/proc/42/task/43": [THREAD]},
+        links={"/proc/42/task/43/cwd": "/candidate/work", "/proc/42/task/43/exe": "/usr/bin/tool"},
+        listings={"/proc": ["42"], "/proc/42/fd": [], "/proc/42/task": ["42", "43"], "/proc/42/task/42/fd": [], "/proc/42/task/43/fd": []},
+    )
+    assert in_use("/candidate", ProcProcesses().open_paths())
+    assert proc.reads["/proc/42/task/43"] > 0
+
+
+@linux_only
+@pytest.mark.parametrize(("flags", "exiting"), [(0x00400000, False), (0x00400004, True)])
+def test_the_exit_flag_is_read_from_stat(tmp_path: Path, flags: int, exiting: bool) -> None:
+    fields = ["R", "1", "1", "1", "0", "-1", str(flags), *["0"] * 12, "500", "0"]
+    (tmp_path / "stat").write_text(f"42 (a b) {' '.join(fields)}\n", encoding="utf-8")
+    identity = ProcProcesses._identity(str(tmp_path))
+    assert identity is not None and identity.exiting is exiting and identity.start == 500
 
 
 def test_pid_reuse_reads_the_new_process_and_drops_the_old_one(monkeypatch: pytest.MonkeyPatch) -> None:

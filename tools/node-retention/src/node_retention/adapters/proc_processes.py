@@ -13,6 +13,7 @@ from node_retention.domain.errors import IncompleteProcessScanError
 # scan fails closed; as decided in docs/adr/node_disk_retention_adr.md ("Process scan races (0.14.3)").
 PROCESS_SCAN_ATTEMPTS = 3
 _PF_KTHREAD = 0x00200000
+_PF_EXITING = 0x00000004  # set at the start of exit, before the kernel drops the address space, files and cwd
 
 
 class ProcIdentity(NamedTuple):
@@ -25,11 +26,17 @@ class ProcIdentity(NamedTuple):
     start: int
     state: str
     kthread: bool
+    exiting: bool = False
 
     @property
     def linkless(self) -> bool:
-        """Kernel threads and zombies have no cwd or exe link by design."""
-        return self.kthread or self.state == "Z"
+        """Kernel threads, zombies and exiting tasks have no cwd or exe link by design."""
+        return self.kthread or self.leaving
+
+    @property
+    def leaving(self) -> bool:
+        """A task that released, or is releasing, what it held; other threads of its process may still hold theirs."""
+        return self.exiting or self.state == "Z"
 
 
 class _Unsettled(Exception):
@@ -107,9 +114,9 @@ class ProcProcesses:
                 return paths
             raise _Unsettled("process mappings vanished while process remains") from None
         now = self._same_process(base, before)
-        if threads and now is not None and now.state == "Z" and not now.kthread:
-            # A leader that called pthread_exit reads Z while its other threads run, and its own cwd, fd and maps are
-            # empty; as decided in docs/adr/node_disk_retention_adr.md ("Zombie thread-group leaders (0.14.4)").
+        if threads and now is not None and now.leaving and not now.kthread:
+            # A leader that called pthread_exit is exiting, then reads Z, while its other threads run, and its own cwd, fd and maps are
+            # empty; as decided in docs/adr/node_disk_retention_adr.md ("Zombie thread-group leaders (0.14.4)", "Exiting tasks").
             paths |= self._thread_paths(base)
         return paths
 
@@ -160,7 +167,7 @@ class ProcProcesses:
                 raise ValueError("invalid process identity")
         except (ValueError, IndexError) as exc:
             raise IncompleteProcessScanError(f"cannot verify process state: {base}") from exc
-        return ProcIdentity(start=start, state=state, kthread=bool(flags & _PF_KTHREAD))
+        return ProcIdentity(start=start, state=state, kthread=bool(flags & _PF_KTHREAD), exiting=bool(flags & _PF_EXITING))
 
     @staticmethod
     def _mapped_files(maps: str) -> set[str]:
