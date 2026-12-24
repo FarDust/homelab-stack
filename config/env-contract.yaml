@@ -509,6 +509,99 @@ variables:
   default: http://tasks.prometheus:9090
   description: ephemeral rebalance prometheus url setting for main/maintenance.
   example: http://tasks.prometheus:9090
+- name: FAMILY_HELP_DEVICE_ES256_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_device_es256_v<N> (ES256 public key of the sending device).
+  example: '1'
+- name: FAMILY_HELP_DEVICE_MLDSA65_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_device_mldsa65_v<N> (ML-DSA-65 public key of the sending device).
+  example: '1'
+- name: FAMILY_HELP_MAILBOX_TOKEN_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_mailbox_token_v<N> (access token of the help-request mailbox).
+  example: '1'
+- name: FAMILY_HELP_MAILBOX_URL
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Base URL of the mailbox that holds encrypted help requests; Decision Inbox connects out to it.
+  example: http://mailbox.example.com:8480
+- name: FAMILY_HELP_OWNER_SUBJECT
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: OIDC subject of the person who receives and answers help requests.
+  example: subject-id
+- name: FAMILY_HELP_READER_KEY_ID
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Id of the reader's encryption key, shown by the reader's app when it creates the key.
+  example: your_reader_key_id
+- name: FAMILY_HELP_REPLY_TO
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Address that gets the reader's answers to help cards.
+  example: agent-session:your-session-id
+- name: FAMILY_HELP_SIGNING_ES256_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_signing_es256_v<N> (ES256 private key that signs replies).
+  example: '1'
+- name: FAMILY_HELP_SIGNING_MLDSA65_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_signing_mldsa65_v<N> (ML-DSA-65 private key that signs replies).
+  example: '1'
+- name: FAMILY_HELP_TEAM_ACCOUNT
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Account that may publish on behalf of the team, as <issuer>#<subject>.
+  example: https://idp.example.com/realms/your-realm#subject-id
+- name: FAMILY_HELP_TEAM_AGENT
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Name of the agent shown as the team's sender.
+  example: your-agent-name
 - name: FINANCE_COMPASS_DB_SECRET_VERSION
   kind: literal
   owner: apps/finance-compass
