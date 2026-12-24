@@ -1110,6 +1110,15 @@ variables:
   default: '1'
   description: Version suffix of the Swarm secrets image_review_s3_access_key and image_review_s3_secret_key (files in secrets/image-review).
   example: '1'
+- name: IMAGE_REVIEW_TEAM_ACCESS_ENABLED
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: 'false'
+  description: Lets agents with the realm role image-review-team read and take over each other's reviews; false closes it.
+  example: 'false'
 - name: IMAGE_REVIEW_WEB_IMAGE
   kind: literal
   owner: apps/image-review-web
