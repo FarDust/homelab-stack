@@ -46,6 +46,10 @@ services:
       IMAGE_REVIEW_S3_BUCKET: image-review
       IMAGE_REVIEW_S3_ACCESS_KEY_FILE: /run/secrets/image_review_s3_access_key
       IMAGE_REVIEW_S3_SECRET_KEY_FILE: /run/secrets/image_review_s3_secret_key
+      # Agents may read and take over each other's reviews; needs service 0.10.0 and the realm role image-review-team.
+      # Decision: docs/adr/team_access_adr.md of the application repository. Rollback: false and redeploy.
+      IMAGE_REVIEW_TEAM_ACCESS_ENABLED: ${IMAGE_REVIEW_TEAM_ACCESS_ENABLED:-false}
+      IMAGE_REVIEW_TEAM_ACCESS_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services
     deploy:
       replicas: 1
       placement:
