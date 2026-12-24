@@ -31,15 +31,24 @@ class _Page(BaseModel):
 
 
 class PanelClient:
-    def __init__(self, base_url: str, server_id: str, key: SecretStr) -> None:
+    def __init__(
+        self, base_url: str, server_id: str, key: SecretStr, transport: httpx.BaseTransport | None = None
+    ) -> None:
         self._http = httpx.Client(
             base_url=f"{base_url.rstrip('/')}/api/client/servers/{server_id}",
             headers={"Authorization": f"Bearer {key.get_secret_value()}", "Accept": "application/json"},
             timeout=120,
+            transport=transport,
         )
 
+    def _request(self, method: str, path: str) -> httpx.Response:
+        try:
+            return self._http.request(method, path)
+        except httpx.TransportError as exc:
+            raise RetentionError(f"panel request {method} {path} failed: {type(exc).__name__}") from exc
+
     def list_backups(self) -> list[Backup]:
-        response = self._http.get("/backups")
+        response = self._request("GET", "/backups")
         if response.status_code != 200:
             raise RetentionError(f"panel backup list refused with HTTP {response.status_code}")
         page = _Page.model_validate(response.json())
@@ -50,6 +59,7 @@ class PanelClient:
         ]
 
     def delete_backup(self, uuid: str) -> None:
-        response = self._http.delete(f"/backups/{uuid}")
-        if response.status_code != 204:
+        response = self._request("DELETE", f"/backups/{uuid}")
+        # 404: the Panel removed the record itself after the listing.
+        if response.status_code not in (204, 404):
             raise RetentionError(f"panel refused to delete backup {uuid}: HTTP {response.status_code}")
