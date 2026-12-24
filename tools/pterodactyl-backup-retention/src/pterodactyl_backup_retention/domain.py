@@ -1,4 +1,4 @@
-"""Pure retention rules: which backups to keep, archive-then-delete, and whether the newest is fresh."""
+"""Pure rules: which objects still need an archive copy, which Panel records may go, and whether the newest is fresh."""
 
 from __future__ import annotations
 
@@ -26,16 +26,47 @@ class Backup:
 
 
 @dataclass(frozen=True, slots=True)
+class StoredObject:
+    """One version of a backup object; `live` is False for a version the Panel already deleted."""
+
+    uuid: str
+    size_bytes: int
+    crc32c: str
+    created_at: datetime
+    generation: str
+    live: bool = True
+
+    def same_content(self, other: StoredObject) -> bool:
+        return (self.size_bytes, self.crc32c) == (other.size_bytes, other.crc32c)
+
+
+def live_objects(stored: list[StoredObject]) -> dict[str, StoredObject]:
+    return {o.uuid: o for o in stored if o.live}
+
+
+def pending_archive(source: list[StoredObject], archive: dict[str, StoredObject]) -> tuple[StoredObject, ...]:
+    """Backups without an archive copy, oldest first.
+
+    Versions the Panel already deleted count too: they expire, so this is the last chance to keep them.
+    The live version of a backup wins over a deleted one, then the most recent.
+    """
+    best: dict[str, StoredObject] = {}
+    for item in sorted(source, key=lambda o: (o.live, o.created_at)):
+        best[item.uuid] = item
+    return tuple(sorted((o for o in best.values() if o.uuid not in archive), key=lambda o: o.created_at))
+
+
+@dataclass(frozen=True, slots=True)
 class Plan:
     newest: Backup
     newest_age: timedelta
     stale: bool
-    archive_then_delete: tuple[Backup, ...]
+    delete: tuple[Backup, ...]
     local_count: int
 
 
 def plan(backups: list[Backup], *, keep: int, max_age: timedelta, now: datetime) -> Plan:
-    """Keep the newest `keep` complete remote backups; older unlocked remote ones are archived then deleted.
+    """Keep the newest `keep` complete remote backups; older unlocked remote ones may be deleted.
 
     Backups without a matching GCS object (local Wings backups) are never selected;
     the Panel cannot archive them, so they are only counted.

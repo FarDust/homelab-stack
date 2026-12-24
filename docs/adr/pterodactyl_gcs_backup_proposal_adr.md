@@ -33,3 +33,17 @@ Decision.
 Alternatives. Panel-side automatic deletion at the limit removes the remote object with no archive, so it is avoided by keeping two records before the daily backup. A bucket lifecycle copy cannot copy before deletion. Raising the limit to a large number leaves unbounded Panel records; it was used only during the recovery.
 
 Consequences and verification (2026-12-15). Backup `797d4cc2-8efe-4f22-9aac-12749b0553cd` (2,913,381,400 bytes) completed with the `s3` adapter and the same size appears in the server prefix. Retention archived `225b520d` and `b81e6689` with matching sizes before deleting their Panel records; `e9f6ba55` and `797d4cc2` remain. The local test backup `89903946` (duplicate of the verified GCS backup) and a 2023 Panel record whose file no longer existed were removed. Grafana rule delivery needs a `GRAFANA_CONFIG_VERSION` rollout of the shared stack, recorded separately from the committed rules.
+
+## Amendment 2026-12-24: archive first, without the Panel
+
+Context. A retention run needed the Panel client key before it did anything else. When custody could not answer, the run stopped and archived nothing. The Panel then reached its limit, and its next backup deleted the oldest one with its GCS object. The Panel makes room first, so this also happens when the new backup fails. Some backups left the live prefix without an archive copy; all were recovered from soft delete or a noncurrent version, with matching sizes.
+
+Decision.
+- Archive first and without credentials for the Panel. Each run copies every GCS backup that lacks an archive copy, and compares size and CRC32C, before it asks trust-agent for the key. A Panel or custody outage can delay the trimming but not the archive copy. This supersedes the 2026-12-15 rule that only backups beyond the newest two are archived.
+- Also copy versions the Panel already deleted, while the noncurrent version exists (one day).
+- Run every hour instead of at 04:00. A new backup is archived within the hour, and a failed run is repeated without a separate mechanism. Outages of about a minute are retried in the run with `tenacity` (8,852 GitHub stars against the 1,000 threshold, Apache-2.0; `httpx` transport retries were rejected because they do not cover HTTP status codes).
+- Publish a failed run also when the key cannot be read. Before, only the 26-hour age of the last run showed it.
+
+Alternatives. Keeping a copy of the Panel key on the host would survive a custody outage, but it breaks the custody rule and does not help when the Panel is down. Raising the Panel limit hides the problem. Making custody itself more available is a separate decision.
+
+Consequences. Up to three backups exist both in the live and in the archive prefix until the Panel deletes them. The archive has no limit and no lifecycle rule, by the owner's decision.

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol
 
-from pterodactyl_backup_retention.domain import Backup
+from pterodactyl_backup_retention.domain import Backup, StoredObject
 
 
 class PanelPort(Protocol):
@@ -14,14 +15,24 @@ class PanelPort(Protocol):
 
 
 class ObjectStorePort(Protocol):
-    def size_of_backup(self, uuid: str) -> int | None:
-        """Size of the live object for the backup, or None when it does not exist."""
+    def list_source(self) -> list[StoredObject]:
+        """Every readable version of the backup objects the Panel wrote, deleted versions included."""
 
-    def archive_backup(self, uuid: str) -> int:
-        """Copy the object into the archive prefix and return the archived object's size."""
+    def list_archive(self) -> list[StoredObject]:
+        """The live archive copies."""
+
+    def archive(self, item: StoredObject) -> StoredObject:
+        """Copy exactly this version into the archive prefix and return the copy as stored."""
 
 
 class MetricsPort(Protocol):
     def publish(
-        self, *, success: bool, newest_completed_timestamp: float | None, remote: int, local: int, archived: int
+        self,
+        *,
+        success: bool,
+        newest_completed: datetime | None,
+        remote: int,
+        local: int,
+        archived: int,
+        unarchived: int | None,
     ) -> None: ...

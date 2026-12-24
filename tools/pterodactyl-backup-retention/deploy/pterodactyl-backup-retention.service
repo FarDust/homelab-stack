@@ -1,5 +1,5 @@
 [Unit]
-Description=Archive and rotate Pterodactyl Minecraft backups (keep 2 before the 04:30 backup)
+Description=Archive every Pterodactyl Minecraft backup, then keep the newest 2 in the Panel
 Documentation=https://github.com/FarDust/homelab-stack/blob/main/docs/adr/pterodactyl_gcs_backup_proposal_adr.md
 After=network-online.target docker.service
 Wants=network-online.target
