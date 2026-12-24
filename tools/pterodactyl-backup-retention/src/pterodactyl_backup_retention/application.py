@@ -41,6 +41,7 @@ class _Progress:
     unarchived: int | None = None
     archived: list[str] = field(default_factory=list)
     deleted: list[str] = field(default_factory=list)
+    backups: list[Backup] | None = None  # None until the Panel has answered
     plan: Plan | None = None
 
 
@@ -80,8 +81,8 @@ class RetentionService:
             self._archive(gap, archive, progress)
 
         panel = self._connect_panel()
-        backups = [self._classify(b, progress.live) for b in panel.list_backups()]
-        progress.plan = current = plan(backups, keep=keep, max_age=max_age, now=self._clock())
+        progress.backups = [self._classify(b, progress.live) for b in panel.list_backups()]
+        progress.plan = current = plan(progress.backups, keep=keep, max_age=max_age, now=self._clock())
         if current.stale:
             raise RetentionError(f"newest backup {current.newest.uuid} is older than {max_age}")
         if execute:
@@ -129,12 +130,14 @@ class RetentionService:
 
     @staticmethod
     def _remote(progress: _Progress) -> int:
-        return len(progress.live) - len(progress.deleted)
+        if progress.backups is None:
+            return len(progress.live)
+        return sum(1 for b in progress.backups if b.complete and b.remote) - len(progress.deleted)
 
     def _publish(self, success: bool, progress: _Progress) -> None:
         # Without a Panel answer the newest live object still tells how fresh the backups are.
         newest = progress.plan.newest.completed_at if progress.plan else None
-        if newest is None:
+        if newest is None and progress.backups is None:
             newest = max((o.created_at for o in progress.live.values()), default=None)
         self._metrics.publish(
             success=success,

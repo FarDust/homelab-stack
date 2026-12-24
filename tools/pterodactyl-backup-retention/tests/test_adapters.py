@@ -52,6 +52,13 @@ def test_listing_marks_deleted_versions() -> None:
     assert gcloud.commands[0][1:] == ["storage", "objects", "list", "gs://bucket/server/*.tar.gz", "--format=json"]
 
 
+def test_listing_of_a_later_sdk_is_understood() -> None:
+    raw = document("server/x.tar.gz", crc32c_hash="abc=", creation_time="2026-12-20T07:31:40+0000")
+    item = {k: v for k, v in raw.items() if k not in ("crc32c", "timeCreated")}
+    [live, old] = store(Gcloud([item, {**item, "noncurrent_time": "2026-12-23T18:24:06+0000"}])).list_source()
+    assert (live.crc32c, live.live, old.live) == ("abc=", True, False)
+
+
 def test_archive_copies_the_exact_version_and_never_overwrites() -> None:
     gcloud = Gcloud([document("server/x.tar.gz")], "", [document("archive/server/x.tar.gz")])
     adapter = store(gcloud)

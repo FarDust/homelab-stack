@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import PurePosixPath
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from pterodactyl_backup_retention.domain import RetentionError, StoredObject
 
@@ -15,14 +15,16 @@ SUFFIX = ".tar.gz"
 
 
 class _Object(BaseModel):
+    """One listed version. SDK 413 prints the API names (first choice), later releases print standardized names."""
+
     model_config = ConfigDict(extra="ignore")
     name: str
     size: int
-    crc32c: str = Field(min_length=1)
+    crc32c: str = Field(min_length=1, validation_alias=AliasChoices("crc32c", "crc32c_hash"))
     generation: str = Field(min_length=1)
-    created: datetime = Field(alias="timeCreated")
+    created: datetime = Field(validation_alias=AliasChoices("timeCreated", "creation_time"))
     # Present only on a version that was deleted or replaced.
-    deleted: datetime | None = Field(default=None, alias="timeDeleted")
+    deleted: datetime | None = Field(default=None, validation_alias=AliasChoices("timeDeleted", "noncurrent_time"))
 
     def stored(self) -> StoredObject:
         uuid = PurePosixPath(self.name).name.removesuffix(SUFFIX)

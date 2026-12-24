@@ -2,7 +2,7 @@
 
 Keeps the Panel at three backups (limit 3) while the GCS archive keeps everything. Every hour it:
 
-1. copies each GCS backup that has no archive copy to `pterodactyl-archive/<server-uuid>/` and checks size and CRC32C. This step needs only GCS, so a custody or Panel outage cannot stop it. It also rescues a version the Panel already deleted while GCS still holds that version;
+1. copies each GCS backup that has no archive copy to `pterodactyl-archive/<server-uuid>/` and checks size and CRC32C. This step needs only GCS, so a custody or Panel outage cannot stop it. It also rescues a version the Panel already deleted while the bucket keeps the noncurrent version;
 2. then reads the Panel and deletes complete GCS backups beyond the newest two, only when a matching archive copy exists. The 04:30 schedule makes the third.
 
 Decision record: [ADR](../../docs/adr/pterodactyl_gcs_backup_proposal_adr.md).

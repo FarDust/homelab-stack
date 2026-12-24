@@ -143,7 +143,7 @@ def test_archive_copy_with_other_content_fails_the_run_before_any_delete(uuid: s
 def test_backup_without_gcs_object_counts_as_local_and_is_never_deleted() -> None:
     world = World(source="bcd")
     result = world.run(execute=False, hours=72)
-    assert result.plan.newest.uuid == "b" and result.plan.local_count == 1
+    assert result.plan.newest.uuid == "b" and result.plan.local_count == 1 and result.remote == 3
     assert [v.uuid for v in result.plan.delete] == ["d"]
 
 
@@ -162,6 +162,9 @@ def test_locked_and_incomplete_backups_are_kept() -> None:
     assert world.deleted == []
 
 
-def test_no_remote_backup_fails() -> None:
+def test_object_of_an_incomplete_backup_is_not_reported_as_the_newest() -> None:
+    world = World("", "a")
+    world.backups = [backup("a", ok=False)]
     with pytest.raises(RetentionError, match="no complete remote"):
-        World("a", "").run(execute=False)
+        world.run()
+    assert (world.published[-1]["newest_completed"], world.published[-1]["remote"]) == (None, 0)
