@@ -843,6 +843,128 @@ groups:
           tier: core
           severity: critical
           service: identity-login
+      - uid: identity_cluster_split
+        title: Keycloak instances do not form one cluster
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                identity_login:cluster:state
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: keycloak
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        # No data and query errors mean the check is blind, which must be reported, not read as healthy.
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 3m
+        annotations:
+          summary: "{{ if lt $values.A.Value 0.0 }}Keycloak cluster state is unknown: no metrics{{ else }}Keycloak instances do not form one cluster{{ end }}"
+          description: "For more than 3 minutes an instance has seen fewer than two members, or neither reports. Signed-key logins can fail while password and client-secret logins work. The ready instance is not always the good one: follow the steps in the runbook before stopping a task."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/keycloak_split_detection_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: identity-login
+      - uid: identity_token_server_errors
+        title: Keycloak token endpoint returns server errors
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                identity_login:token_errors:state
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: keycloak
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        # No data and query errors mean the check is blind, which must be reported, not read as healthy.
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          summary: "Keycloak answered three or more token requests with a server error in 10 minutes"
+          description: "Clients cannot get tokens although login probes pass. Look for TimeoutException in the logs of both instances and compare their cluster views."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/keycloak_split_detection_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: identity-login
       - uid: identity_redundancy_lost
         title: Login is running without a spare
         condition: C
@@ -906,7 +1028,7 @@ groups:
         for: 10m
         annotations:
           summary: "{{ $labels.service_name }} runs fewer copies than it should"
-          description: "At least one copy has been missing for more than 10 minutes. If one is left, login still works, but losing it would stop login. Read docker service ps --no-trunc for the task error."
+          description: "At least one copy has been missing or not ready for more than 10 minutes. Do not assume that login works: if all tasks run and Traefik finds only one ready, the instances may have split and the ready one can be the broken one. Test a login and compare the cluster views in both logs. If a task is missing, read docker service ps --no-trunc for the error."
           runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/keycloak_two_instances_adr.md
         labels:
           tier: core

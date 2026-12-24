@@ -189,6 +189,23 @@ scrape_configs:
         type: "A"
         port: 9187
 
+  # Only the two families the split alerts read; an instance serves about 1,900 series. See docs/adr/keycloak_split_detection_adr.md.
+  - job_name: "keycloak"
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    dns_sd_configs:
+      - names:
+          - "tasks.main-identity_keycloak"
+        type: "A"
+        port: 9000
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: vendor_cluster_size|http_server_requests_seconds_count
+        action: keep
+      - source_labels: [__name__, outcome]
+        regex: http_server_requests_seconds_count;(SUCCESS|REDIRECTION|INFORMATIONAL|CLIENT_ERROR|UNKNOWN)
+        action: drop
+
   - job_name: "postgres-exporter"
     scrape_interval: 15s
     dns_sd_configs:
