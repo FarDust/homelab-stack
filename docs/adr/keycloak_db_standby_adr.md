@@ -1,6 +1,6 @@
 # The Keycloak database gets a streaming standby, promoted by hand
 
-Status: accepted for implementation, 2026-12-23. Not deployed yet. Extends [keycloak_two_instances_adr.md](keycloak_two_instances_adr.md).
+Status: accepted, deployed 2026-12-24. Extends [keycloak_two_instances_adr.md](keycloak_two_instances_adr.md).
 
 ## Context
 
@@ -121,6 +121,17 @@ Scale `main-identity-replica_keycloak-db-standby` to 0, drop the slot on the pri
 | Standby silent | no failed or slow request |
 | Old primary back and writable | Keycloak stayed on the promoted server |
 | Rebuild from the new primary | 17 s |
+
+### Rollout, 2026-12-24
+
+| Step | Result |
+|---|---|
+| Standby stack | cloned and streaming within 40 s, 0 bytes behind, 0.01 % CPU, 60 MB memory |
+| Primary | same task and same start time after every step; only a configuration reload |
+| Keycloak, one instance at a time | longest pause 6 s without a cookie, 7 s and 18 s for browsers tied to an instance |
+| Full code login across both nodes | passed in all three combinations |
+
+A promotion of the live standby was not tested.
 
 ## Notes for later changes
 
