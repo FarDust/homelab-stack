@@ -26,6 +26,9 @@ exclude: {}
 root_404:
   - apps-dist
   - finance-compass
+  - health-tracker
+  - image-review
+  - inpainter-data
   - ntfy
   - playwright-service
   - lineage-marquez-api
