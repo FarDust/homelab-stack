@@ -141,8 +141,8 @@ def pr_refs(text: str, repos: frozenset[str], repo: str | None = None) -> set[Pr
     for match in PR_NUMBER.finditer(text):
         named = _covered_repo(text[: match.start()].strip(" -_"), repos)
         refs.add(PrRef(int(match.group(1)), named or row_repo))
-        if row_repo is not None and row_repo not in repos:
-            refs.add(PrRef(int(match.group(1)), row_repo))  # a bare name may match a covered repository of another owner
+        if row_repo is not None:
+            refs.add(PrRef(int(match.group(1)), row_repo))  # the name and the row may disagree: an open PR of either counts
     return refs
 
 

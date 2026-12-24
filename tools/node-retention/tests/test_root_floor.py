@@ -237,6 +237,7 @@ def test_an_uncovered_repository_beside_a_covered_one_keeps_the_dir(tmp_path: Pa
     keep = [
         ("beta-api-pr12", {"what": "gate for o/uncovered#12"}),
         ("beta-api-pr12-aaaaaaa", {"repo": "elsewhere/beta-api"}),  # the same name under another owner
+        ("beta-api-pr12-bbbbbbb", {"repo": "o/alpha"}),  # the row names another covered repository, where 12 is open
     ]
     assert _released(tmp_path, prs, keep) == set()
     closed = [("beta-api-pr13", {"what": "gate for o/uncovered#13"})]  # no PR 13 is open anywhere

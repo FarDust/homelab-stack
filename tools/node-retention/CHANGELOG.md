@@ -5,7 +5,7 @@
 - Fix (safety): torn rows on one ledger line are counted by their opening brace, so a second row torn before its `ts` needs
   its own proof. Before, an `end` row could hide the torn `start` row of another job.
 - Fix (safety): a directory whose row or text names a repository the feed does not cover falls back to the PR number, also
-  when its name matches a covered repository.
+  when its name matches a covered repository. When the name and the row's `repo` disagree, an open PR of either keeps it.
 
 ## 0.17.0
 
