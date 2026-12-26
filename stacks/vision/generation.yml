@@ -39,6 +39,7 @@ services:
     volumes:
       - comfyui_data:/data
       - comfyui_custom_nodes:/data/config/comfy/custom_nodes
+      - comfyui_input:/stable-diffusion/input
       - comfyui_output:/stable-diffusion/output
       - comfyui_cache:/root/.cache
       - comfyui_config:/stable-diffusion/user
@@ -191,6 +192,9 @@ volumes:
       vfs_cache_max_age: 168h
       vfs_cache_max_size: 512M
       vfs_cache_min_free_space: 6G
+  # Keep uploaded inputs on the durable GPU node Docker root; docs/adr/comfyui_input_durability_adr.md
+  comfyui_input:
+    driver: local
   comfyui_config:
     driver: rclone
     driver_opts:
