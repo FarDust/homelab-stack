@@ -40,6 +40,7 @@ variables:
   owner: apps/dist
   used_by:
   - apps/dist
+  - main/uptime
   required: true
   description: Read hostname of the internal app-distribution origin (signed F-Droid-style repository).
   example: apps.${LOCAL_DOMAIN}
@@ -56,6 +57,7 @@ variables:
   owner: apps/dist
   used_by:
   - apps/dist
+  - main/uptime
   required: true
   description: Write (WebDAV PUT, no delete, APKs create-only) hostname of the internal app-distribution origin.
   example: apps-publish.${LOCAL_DOMAIN}
@@ -63,6 +65,7 @@ variables:
   kind: literal
   owner: main/logging
   used_by:
+  - main/backup
   - main/logging
   - main/maintenance
   required: true
@@ -253,6 +256,7 @@ variables:
   owner: main/storage
   used_by:
   - llms/monitoring
+  - main/backup
   - main/storage
   required: false
   default: clickhouse
@@ -320,6 +324,15 @@ variables:
   default: sqlite:////stable-diffusion/user/comfyui.db
   description: ComfyUI PostgreSQL URL
   example: postgresql://comfyui:your_comfyui_db_password@postgres:5432/comfyui
+- name: COMFY_IDLE_RELEASE_S
+  kind: literal
+  owner: vision/generation
+  used_by:
+  - vision/generation
+  required: false
+  default: '600'
+  description: Seconds without a ComfyUI job before its models are unloaded.
+  example: '600'
 - name: COMPOSE_VAULT_PATH
   kind: literal
   owner: main/maintenance
@@ -333,7 +346,9 @@ variables:
   owner: apps/supabase
   used_by:
   - apps/dist
+  - apps/inpainter-web
   - apps/supabase
+  - devtools/lineage
   - devtools/notebooks
   - devtools/pr-agent
   - hobby/iot
@@ -341,9 +356,11 @@ variables:
   - llms/agents
   - llms/governance
   - llms/mcp
+  - main/backup
   - main/bridges
   - main/identity
   - main/identity-gateway
+  - main/identity-replica
   - main/logging
   - main/maintenance
   - main/messaging
@@ -360,6 +377,7 @@ variables:
   - productivity/tools
   - retrieval/documents
   - security/network
+  - vision/generation
   required: false
   default: '0'
   description: config version setting shared across stacks.
@@ -407,6 +425,33 @@ variables:
   required: true
   description: Decision Inbox image (tag and digest), built and pushed by the application's release script.
   example: your_decision_inbox_image_reference
+- name: DECISION_INBOX_NTFY_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_ntfy_token_v<N> (write-only ntfy publish token).
+  example: '1'
+- name: DECISION_INBOX_PUSH_RECIPIENTS
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '[]'
+  description: JSON list of OIDC subjects that receive instant push; empty keeps push off.
+  example: '["subject-id"]'
+- name: DECISION_INBOX_PUSH_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_push_topic_key_v<N> (HMAC key of the push topics).
+  example: '1'
 - name: DOMAIN_NAME
   kind: literal
   owner: main/traefik
@@ -464,6 +509,143 @@ variables:
   default: http://tasks.prometheus:9090
   description: ephemeral rebalance prometheus url setting for main/maintenance.
   example: http://tasks.prometheus:9090
+- name: FAMILY_HELP_DEVICE_ES256_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_device_es256_v<N> (ES256 public key of the sending device).
+  example: '1'
+- name: FAMILY_HELP_DEVICE_MLDSA65_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_device_mldsa65_v<N> (ML-DSA-65 public key of the sending device).
+  example: '1'
+- name: FAMILY_HELP_MAILBOX_TOKEN_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_mailbox_token_v<N> (access token of the help-request mailbox).
+  example: '1'
+- name: FAMILY_HELP_MAILBOX_URL
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Base URL of the mailbox that holds encrypted help requests; Decision Inbox connects out to it.
+  example: http://mailbox.example.com:8480
+- name: FAMILY_HELP_OWNER_SUBJECT
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: OIDC subject of the person who receives and answers help requests.
+  example: subject-id
+- name: FAMILY_HELP_READER_KEY_ID
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Id of the reader's encryption key, shown by the reader's app when it creates the key.
+  example: your_reader_key_id
+- name: FAMILY_HELP_REPLY_TO
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Address that gets the reader's answers to help cards.
+  example: agent-session:your-session-id
+- name: FAMILY_HELP_SIGNING_ES256_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_signing_es256_v<N> (ES256 private key that signs replies).
+  example: '1'
+- name: FAMILY_HELP_SIGNING_MLDSA65_SECRET_VERSION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret decision_inbox_family_help_signing_mldsa65_v<N> (ML-DSA-65 private key that signs replies).
+  example: '1'
+- name: FAMILY_HELP_TEAM_ACCOUNT
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Account that may publish on behalf of the team, as <issuer>#<subject>.
+  example: https://idp.example.com/realms/your-realm#subject-id
+- name: FAMILY_HELP_TEAM_AGENT
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: true
+  description: Name of the agent shown as the team's sender.
+  example: your-agent-name
+- name: FINANCE_COMPASS_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret finance_compass_db_dsn_v<N> (read-only API role DSN from the trust-agent).
+  example: '1'
+- name: FINANCE_COMPASS_FIREFLY_TOKEN_SECRET_VERSION
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret finance_compass_firefly_token_v<N> (existing Firefly token for the scheduled sync).
+  example: '1'
+- name: FINANCE_COMPASS_IMAGE
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: true
+  description: Finance Compass API image (tag and digest), built and pushed by the application's release process.
+  example: your_finance_compass_image_reference
+- name: FINANCE_COMPASS_OWNER_DSN_SECRET_VERSION
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret finance_compass_owner_dsn_v<N> (owner role DSN for the scheduled sync, from the trust-agent).
+  example: '1'
+- name: FINANCE_COMPASS_SYNC_CRON
+  kind: literal
+  owner: apps/finance-compass
+  used_by:
+  - apps/finance-compass
+  required: false
+  default: '15 6,18 * * *'
+  description: Crontab (America/Santiago) of the scheduled Firefly sync.
+  example: '15 6,18 * * *'
 - name: FIRECRAWL_API_REPLICAS
   kind: literal
   owner: retrieval/web
@@ -570,6 +752,7 @@ variables:
   owner: main/feature-flags
   used_by:
   - main/feature-flags
+  - main/uptime
   required: true
   description: Host of the application that evaluates flags same-origin under /flags/api/frontend.
   example: app.example.com
@@ -696,6 +879,33 @@ variables:
   required: true
   description: gatus db user; read by unreferenced-in-tracked-files, not by a stack.
   example: your_gatus_db_user
+- name: GCP_EGRESS_BUCKET_NAME
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ''
+  description: Name of the bucket whose internet egress the bucket egress exporter reports; empty while the exporter is paused.
+  example: ''
+- name: GCP_EGRESS_CREDENTIALS_FILE
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ./configs/monitoring/gcp_egress_credentials.paused.json
+  description: Read-only monitoring credential file of the bucket egress exporter; the default is an empty document used while the exporter is paused.
+  example: ./configs/monitoring/gcp_egress_credentials.paused.json
+- name: GCP_EGRESS_PROJECT_ID
+  kind: literal
+  owner: main/monitoring
+  used_by:
+  - main/monitoring
+  required: false
+  default: ''
+  description: Cloud project that owns the monitored bucket; empty while the bucket egress exporter is paused.
+  example: ''
 - name: GCS_SYNC_STORAGE_BUCKET
   kind: literal
   owner: main/maintenance
@@ -774,6 +984,7 @@ variables:
   owner: apps/supabase
   used_by:
   - apps/supabase
+  - main/backup
   required: true
   description: google project id setting for apps/supabase.
   example: your_google_project_id
@@ -811,6 +1022,48 @@ variables:
   required: true
   description: Loki URL used by Grafana datasource and vector/otel forwarder
   example: https://loki.local.yourdomain.com
+- name: HEALTH_TRACKER_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret health_tracker_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: HEALTH_TRACKER_ENABLED_SUBS
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: JSON list of OIDC subjects the Health Tracker API admits (dark launch allow-list); an empty list admits every valid token.
+  example: '["subject-id"]'
+- name: HEALTH_TRACKER_IMAGE
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: Health Tracker backend image (tag and digest), built and pushed by the application's release procedure.
+  example: your_health_tracker_image_reference
+- name: HEALTH_TRACKER_SUBJECT_ALIASES
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: JSON map from a service-account subject to the owner subject whose rows it reads and writes.
+  example: '{"agent-subject": "owner-subject"}'
+- name: HEALTH_TRACKER_S3_SECRET_VERSION
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secrets health_tracker_s3_access_key and health_tracker_s3_secret_key (files in secrets/health-tracker).
+  example: '1'
 - name: HERMES_CONFIG_FORCE_REFRESH
   kind: literal
   owner: llms/agents
@@ -917,6 +1170,58 @@ variables:
   required: true
   description: host ip setting for llms/agents.
   example: your_host_ip
+- name: IMAGE_REVIEW_BLOB_STORE_MODE
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: s3
+  description: Image Review object store, the cutover flag; s3 since the verified RustFS migration (2026-12-22), postgres is the rollback value.
+  example: s3
+- name: IMAGE_REVIEW_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret image_review_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: IMAGE_REVIEW_IMAGE
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: true
+  description: Image Review service image (tag and digest), built and pushed by the application's release script.
+  example: your_image_review_image_reference
+- name: IMAGE_REVIEW_S3_SECRET_VERSION
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secrets image_review_s3_access_key and image_review_s3_secret_key (files in secrets/image-review).
+  example: '1'
+- name: IMAGE_REVIEW_TEAM_ACCESS_ENABLED
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: 'false'
+  description: Lets agents with the realm role image-review-team read and take over each other's reviews; false closes it.
+  example: 'false'
+- name: IMAGE_REVIEW_WEB_IMAGE
+  kind: literal
+  owner: apps/image-review-web
+  used_by:
+  - apps/image-review-web
+  required: true
+  description: Image Review web image (tag and digest), built and pushed by the application's web release script.
+  example: your_image_review_web_image_reference
 - name: INFLUXDB_PASSWORD
   kind: literal
   owner: main/storage
@@ -951,6 +1256,56 @@ variables:
   default: '300'
   description: Interval (seconds) for inotify reconciliation loop
   example: '60'
+- name: INPAINTER_COMFY_USER
+  kind: literal
+  owner: apps/inpainter-web
+  used_by:
+  - apps/inpainter-web
+  required: true
+  description: ComfyUI user profile id the Inpainter web client sends as the comfy user (private identifier, set in the manager environment only).
+  example: your_comfy_user_id
+- name: INPAINTER_DATA_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm database DSN secret delivered by the trusted deployment workflow.
+  example: '1'
+- name: INPAINTER_DATA_IMAGE
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: Inpainter data API image repository and release version tag.
+  example: example.invalid/registry/service:0.1.0
+- name: INPAINTER_DATA_IMAGE_DIGEST
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: The 64 hexadecimal digits of the signed release image's SHA-256 manifest digest.
+  example: '0000000000000000000000000000000000000000000000000000000000000000'
+- name: INPAINTER_DATA_ROUTE_ENABLED
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: false
+  default: 'false'
+  description: Registers the private HTTPS route once the deployment owner verifies the private edge policy.
+  example: 'false'
+- name: INPAINTER_WEB_IMAGE
+  kind: literal
+  owner: apps/inpainter-web
+  used_by:
+  - apps/inpainter-web
+  required: true
+  description: Inpainter web image (tag and digest), built and pushed by the application's web release script.
+  example: your_inpainter_web_image_reference
 - name: INTERNAL_PORT
   kind: literal
   owner: main/logging
@@ -959,6 +1314,7 @@ variables:
   - llms/monitoring
   - main/logging
   - main/traefik
+  - main/uptime
   required: false
   default: '5578'
   description: Internal TCP entrypoint port (host-internal, e.g. for Postgres TLS proxy)
@@ -1017,6 +1373,7 @@ variables:
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
   - apps/japan-trip-realtime
+  - main/uptime
   - productivity/static-journey
   required: true
   description: journey hostname setting for productivity/static-journey.
@@ -1492,6 +1849,14 @@ variables:
   default: '3'
   description: langfuse worker replicas setting for llms/monitoring.
   example: '3'
+- name: LINEAGE_GATE_COOKIE_SECRET
+  kind: secret-file
+  owner: devtools/lineage
+  used_by:
+  - devtools/lineage
+  required: true
+  description: 'Cookie secret oauth2-proxy requires for the bearer-only lineage gate. Generate a URL-safe value: openssl rand -base64 32 | tr -- ''+/'' ''-_'''
+  secret_file: marquez-lineage/gate_cookie_secret
 - name: LITELLM_COMMIT_GUARD_FLOOR_GIB
   kind: literal
   owner: llms/governance
@@ -1588,15 +1953,30 @@ variables:
   description: Node hostname for hermes, honcho, openhands (e.g. frost-fang or manager-primary)
   example: manager-primary
   exported: false
+- name: LMSTUDIO_DELTA_FLYER_API_BASE
+  kind: literal
+  owner: llms/governance
+  used_by:
+  - llms/governance
+  required: true
+  description: Tailnet https URL ending in /v1 of the LM Studio server on delta-flyer; the LiteLLM service refuses to start when unset or not https (docs/adr/litellm_lmstudio_delta_flyer_adr.md). The token is a Swarm secret, not a variable.
+  example: https://lmstudio-host.example.invalid:1234/v1
 - name: LOCAL_DOMAIN
   kind: literal
   owner: main/bridges
   used_by:
   - admin/dashboards
   - apps/decision-inbox
+  - apps/finance-compass
+  - apps/health-tracker
+  - apps/image-review
+  - apps/image-review-web
+  - apps/inpainter-data
+  - apps/inpainter-web
   - apps/japan-trip-assistant
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
+  - apps/ntfy
   - apps/supabase
   - apps/web
   - compute/execution
@@ -2027,6 +2407,7 @@ variables:
   kind: literal
   owner: main/storage
   used_by:
+  - main/backup
   - main/storage
   required: false
   default: admin
@@ -2297,6 +2678,123 @@ variables:
   required: true
   description: e.g. 100.x.x.x (Tailscale) or hostname; required if deploying hobby-streaming
   example: your_nfs_host
+- name: NODE_BACKUP_CLICKHOUSE_DUMP_TIME
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '03:50'
+  description: UTC time (HH:MM) of the daily ClickHouse logical dump into the node backup spool
+  example: '03:50'
+- name: NODE_BACKUP_CLICKHOUSE_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'clickhouse/clickhouse-server:26.3.9.8@sha256:537014a67ce8bf1f5c79c2e2b26fb30b8285a86ffff03875bb14ed17ea35db62'
+  description: Image for the ClickHouse dump job; keep equal to main-storage_clickhouse
+  example: 'clickhouse/clickhouse-server:26.3.9.8@sha256:537014a67ce8bf1f5c79c2e2b26fb30b8285a86ffff03875bb14ed17ea35db62'
+- name: NODE_BACKUP_MONGODB_DUMP_TIME
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '03:40'
+  description: UTC time (HH:MM) of the daily MongoDB logical dump into the node backup spool
+  example: '03:40'
+- name: NODE_BACKUP_MONGO_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'mongo:8.2.6@sha256:9690b268c50317b2988a7f84f514a2cdcf4de6836e12c295b48f3a203731fce1'
+  description: Image for the MongoDB dump job; keep equal to main-storage_mongodb
+  example: 'mongo:8.2.6@sha256:9690b268c50317b2988a7f84f514a2cdcf4de6836e12c295b48f3a203731fce1'
+- name: NODE_BACKUP_RESTIC_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
+  description: Pinned restic image for the node volume backup
+  example: 'restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a'
+- name: NODE_BACKUP_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '15 4 * * *'
+  description: Cron schedule (UTC) of the daily restic backup of node-local volumes
+  example: '15 4 * * *'
+- name: NODE_BACKUP_VERIFY_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '45 5 * * 0'
+  description: Cron schedule (UTC) of the weekly restic check, restore check and retention
+  example: '45 5 * * 0'
+- name: NODE_MEDIA_BACKUP_CHECK_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 2 * *'
+  description: Cron schedule (UTC) of the monthly metadata-only restic check of the media repository
+  example: '30 5 2 * *'
+- name: NODE_MEDIA_BACKUP_RCLONE_IMAGE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: 'rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5'
+  description: Pinned rclone image of the append-only media repository server
+  example: 'rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5'
+- name: NODE_MEDIA_BACKUP_RESTORE_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 3 1,4,7,10 *'
+  description: Cron schedule (UTC) of the quarterly one-file restore check of the media repository
+  example: '30 5 3 1,4,7,10 *'
+- name: NODE_MEDIA_BACKUP_SCHEDULE
+  kind: literal
+  owner: main/backup
+  used_by:
+  - main/backup
+  required: false
+  default: '30 5 1 * *'
+  description: Cron schedule (UTC) of the monthly restic snapshot of the media disk
+  example: '30 5 1 * *'
+- name: NTFY_CONFIG_SECRET_VERSION
+  kind: literal
+  owner: apps/ntfy
+  used_by:
+  - apps/ntfy
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret ntfy_server_config_v<N> (ntfy config with users, tokens and ACL).
+  example: '1'
+- name: NTFY_IMAGE
+  kind: literal
+  owner: apps/ntfy
+  used_by:
+  - apps/ntfy
+  required: false
+  default: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+  description: ntfy image (tag and digest); the stack pins the reviewed upstream image by default.
+  example: binwiederhier/ntfy:v2.38.4
 - name: NTOPNG_INTERFACE_DOCKER
   kind: literal
   owner: external
@@ -2356,7 +2854,7 @@ variables:
   used_by:
   - main/identity-gateway
   required: true
-  description: 'Generate: openssl rand -base64 32'
+  description: 'Generate a URL-safe value: openssl rand -base64 32 | tr -- ''+/'' ''-_'''
   secret_file: oauth2-proxy/cookie_secret
 - name: OBSIDIAN_LIVESYNC_COUCHDB_USER
   kind: literal
@@ -3220,8 +3718,8 @@ variables:
   - hobby/olympus
   - llms/agents
   - llms/governance
+  - main/backup
   - main/bridges
-  - main/identity
   - main/identity-gateway
   - main/maintenance
   - main/storage
@@ -3242,8 +3740,8 @@ variables:
   - hobby/olympus
   - llms/agents
   - llms/governance
+  - main/backup
   - main/bridges
-  - main/identity
   - main/identity-gateway
   - main/maintenance
   - main/storage
@@ -3285,8 +3783,8 @@ variables:
   - hobby/olympus
   - llms/agents
   - llms/governance
+  - main/backup
   - main/bridges
-  - main/identity
   - main/identity-gateway
   - main/maintenance
   - main/storage
@@ -3903,6 +4401,7 @@ variables:
   kind: literal
   owner: main/identity-gateway
   used_by:
+  - devtools/lineage
   - main/identity-gateway
   required: true
   description: Virtual IP of the Traefik load balancer (used in extra_hosts for service-to-Traefik resolution)
@@ -4004,6 +4503,7 @@ variables:
   - main/bridges
   - main/identity
   - main/identity-gateway
+  - main/identity-replica
   - main/maintenance
   - main/storage
   - main/traefik

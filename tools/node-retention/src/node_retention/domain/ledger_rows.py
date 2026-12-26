@@ -10,9 +10,16 @@ stays valid (agents use it as a label, not a path).
 
 from __future__ import annotations
 
+import json
+import re
+
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from node_retention.domain.errors import LedgerRowInvalidError
+from node_retention.domain.rules import FINISHED_EVENTS
+
+_RAW_EVENT = re.compile(r'"event"\s*:\s*"([^"\\]*)"')
+_RAW_ID = re.compile(r'"id"\s*:\s*"([^"\\]+)"')
 
 
 class JobLedgerRow(BaseModel):
@@ -24,6 +31,7 @@ class JobLedgerRow(BaseModel):
     ts: str | None = None
     who: str | None = None
     what: str | None = None
+    repo: str | None = None  # `owner/name` of the job's repository; ties the PR numbers of the row to it
     where: str | None = None
     where_fs: str | None = None
     workdir: str | None = None
@@ -53,3 +61,35 @@ def check_row(row: dict[str, object], where: str) -> None:
         field = ".".join(str(part) for part in first["loc"]) or "id"
         # The cause is dropped on purpose: a pydantic error carries the row's content.
         raise LedgerRowInvalidError(where, field, first["msg"].lower()) from None
+
+
+def parsed_object(line: str) -> dict[str, object] | None:
+    """The JSON object of a ledger line, or None when the line is not one."""
+    try:
+        row = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return row if isinstance(row, dict) else None
+
+
+def malformed_row_hides_no_job(line: str, ended_later: set[str]) -> bool:
+    """True when dropping this malformed row cannot remove the protection of a job that may still run.
+
+    Two proofs, as decided in docs/adr/node_disk_retention_adr.md, amendment 0.17.0:
+
+    - the row itself is an `end` or `refused` row: without it the job only looks as if it still ran;
+    - a later valid `end` or `refused` row names every job id of the row (`ended_later`).
+
+    A line that is not JSON may hold more than one torn row, so each row in it needs its own proof. A row can be torn
+    before any of its keys, so rows are counted by `{`; a brace inside a value only asks for more proof. Everything else
+    (a start row without an end, an id or event that cannot be read) is not proven.
+    """
+    row = parsed_object(line)
+    if row is not None:
+        job_id = row.get("id")
+        return row.get("event") in tuple(FINISHED_EVENTS) or (isinstance(job_id, str) and job_id in ended_later)
+    records = max(line.count("{"), line.count('"ts"'), 1)
+    events, ids = _RAW_EVENT.findall(line), _RAW_ID.findall(line)
+    if len(events) >= records and all(event in FINISHED_EVENTS for event in events):
+        return True
+    return len(ids) >= records and all(job_id in ended_later for job_id in ids)

@@ -1,0 +1,81 @@
+version: '3.9'
+# ntfy for Decision Inbox instant push (docs/adr/ntfy_push_adr.md). Copied to the compose repo as
+# stacks/apps/ntfy.yml (stack apps-ntfy). Tailnet only: private host ntfy.${LOCAL_DOMAIN}, no public route.
+# Stateless by design: access control is declared in the config secret and loaded at start, the auth database and the
+# message cache live in tmpfs. A restart loses queued messages; Verdict's five-minute background check is the fallback.
+#
+# Environment (.env): LOCAL_DOMAIN, NTFY_IMAGE (default: the pinned upstream image below), NTFY_CONFIG_SECRET_VERSION.
+# Swarm secret: ntfy_server_config_v<N> = secrets/decision-inbox/ntfy_server.yml, written by deploy/ntfy_provision.py
+# (base-url, deny-all default access, users, tokens and ACL; bcrypt hashes and tokens, never printed).
+services:
+  ntfy:
+    image: ${NTFY_IMAGE:-binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559}
+    command: [serve]
+    user: '10002:10002'
+    networks: [traefik, traefik-public]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: tmpfs
+        target: /var/lib/ntfy
+        tmpfs:
+          size: 33554432
+      - type: tmpfs
+        target: /var/cache/ntfy
+        tmpfs:
+          size: 33554432
+    secrets:
+      - source: ntfy_server_config
+        target: /etc/ntfy/server.yml
+        uid: '10002'
+        gid: '10002'
+        mode: 0400
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q --spider http://127.0.0.1:8080/v1/health || exit 1']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.load.tier == light
+          - node.labels.node.ephemeral != true
+      resources:
+        reservations:
+          memory: 32M
+        limits:
+          memory: 128M
+          cpus: '0.25'
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.swarm.lbswarm=true
+        - traefik.http.services.ntfy.loadbalancer.server.port=8080
+        - traefik.http.routers.ntfy.rule=Host(`ntfy.${LOCAL_DOMAIN?err}`)
+        - traefik.http.routers.ntfy.entrypoints=websecure
+        - traefik.http.routers.ntfy.tls=true
+        - traefik.http.routers.ntfy.tls.certresolver=le-dns
+        - traefik.http.routers.ntfy.service=ntfy
+        - traefik.http.routers.ntfy.middlewares=ntfy-rate@swarm
+        - traefik.http.middlewares.ntfy-rate.ratelimit.average=30
+        - traefik.http.middlewares.ntfy-rate.ratelimit.burst=60
+networks:
+  traefik:
+    external: true
+  traefik-public:
+    external: true
+secrets:
+  ntfy_server_config:
+    external: true
+    name: ntfy_server_config_v${NTFY_CONFIG_SECRET_VERSION:-1}

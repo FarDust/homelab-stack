@@ -1,6 +1,6 @@
 [project]
 name = "open-prs-feed"
-version = "0.1.0"
+version = "0.2.0"
 description = "Writes the open pull request list that node-retention reads, atomically and only from a complete, validated snapshot."
 requires-python = ">=3.12"
 dependencies = [

@@ -194,6 +194,20 @@ class NamespaceChild:
     process: subprocess.Popen[str]
 
 
+def _mapping_denied(returncode: int, error: str) -> bool:
+    return returncode == 1 and error.strip() == (
+        "unshare: write failed /proc/self/uid_map: Operation not permitted"
+    )
+
+
+def test_mapping_denial_is_specific_to_unshare_setup() -> None:
+    denial = "unshare: write failed /proc/self/uid_map: Operation not permitted\n"
+    assert _mapping_denied(1, denial)
+    assert not _mapping_denied(0, denial)
+    assert not _mapping_denied(1, denial + "unexpected child error")
+    assert not _mapping_denied(1, "mount: Operation not permitted")
+
+
 @contextmanager
 def namespace_fixture(target: Path, alias: Path) -> Iterator[NamespaceChild]:
     unshare = shutil.which("unshare")
@@ -214,6 +228,8 @@ def namespace_fixture(target: Path, alias: Path) -> Iterator[NamespaceChild]:
             line = child.stdout.readline(4096)
             if not line:
                 _, error = child.communicate(timeout=5)
+                if _mapping_denied(child.returncode, error):
+                    pytest.skip("host denied unshare uid_map; native namespace behavior not exercised")
                 if child.returncode != 0 and "unshare failed: Operation not permitted" in error:
                     pytest.skip("host policy denies the disposable unprivileged user/mount namespace fixture")
                 raise RuntimeError(f"namespace fixture exited without readiness: {error[-1000:]}")

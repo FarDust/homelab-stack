@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from fnmatch import fnmatch
 
 IMAGE_ID = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -24,6 +25,25 @@ def job_pid(dir_name: str) -> int | None:
     """PID encoded in an agent-job directory name (`<UTC stamp>-<pid>`), if any."""
     match = PID_DIR.match(dir_name)
     return int(match.group("pid")) if match else None
+
+
+LABELLED_PID = re.compile(r"^[A-Za-z][A-Za-z0-9_.]*-(?P<pid>\d{5,7})(?:-.+)?$")
+PID_MAX = 4_194_304  # the Linux ceiling of `kernel.pid_max`
+
+
+def stray_name_pid(dir_name: str) -> int | None:
+    """Pid of a scratch directory named `<label>-<pid>` or `<label>-<pid>-<suffix>` (5 to 7 digits up to `pid_max`).
+
+    The pid must directly follow the label, so a digit run elsewhere in a name is not read as one. It is only a hint
+    that the creator may be gone: the caller still applies the idle window, the open-file, mount and running-job
+    checks and Git custody. A pid of another pid namespace reads as gone here, which the idle window and the process
+    scan of the host still guard.
+    """
+    match = LABELLED_PID.match(dir_name)
+    if match is None:
+        return None
+    pid = int(match.group("pid"))
+    return pid if 0 < pid <= PID_MAX else None
 
 
 def pytest_run_pid(dir_name: str) -> int | None:
@@ -58,7 +78,7 @@ def contains_mount(path: str, mount_points: set[str]) -> bool:
 
 # Job-ledger events after which a job no longer runs. Every other last event (start, deferred, note) means
 # the job may still be running or about to create its scratch.
-_FINISHED_EVENTS = frozenset({"end", "refused"})
+FINISHED_EVENTS = frozenset({"end", "refused"})
 _PATH_FIELDS = ("where_fs", "where", "workdir")
 # `LANES_WHO` defaults that name no lane: every job without a lane id shared them, so one waiting job kept every
 # other job's trees. They are not owners.
@@ -67,9 +87,63 @@ PLACEHOLDER_LANES = frozenset({"unspecified", ""})
 PR_NUMBER = re.compile(r"(?i)(?<![a-z0-9])pr[-_ #]{0,2}(\d{1,6})(?!\d)")
 
 
-def pr_numbers(text: str) -> set[int]:
-    """PR numbers that a name or a ledger text refers to."""
-    return {int(m.group(1)) for m in PR_NUMBER.finditer(text)}
+# `owner/name#12`, the way GitHub writes a PR of a named repository.
+_QUALIFIED_PR = re.compile(r"(?<![\w./-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d{1,6})(?!\d)")
+
+
+@dataclass(frozen=True)
+class PrRef:
+    """A PR that a directory name or a ledger text refers to; `repo` is lower-case `owner/name`, None when unknown.
+
+    `repo` may be a repository that the feed does not cover. `OpenPrs.is_open` then goes by the number alone.
+    """
+
+    number: int
+    repo: str | None = None
+
+
+@dataclass(frozen=True)
+class OpenPrs:
+    """Open PRs of the feed. `repos` are the repositories it covers, so a PR of one of them that is absent is closed."""
+
+    numbers: frozenset[int]
+    by_repo: frozenset[tuple[str, int]] = frozenset()
+    repos: frozenset[str] = frozenset()
+
+    def is_open(self, ref: PrRef) -> bool:
+        """Whether `ref` may be open: exact for a covered repository, by number alone otherwise."""
+        if ref.repo is not None and ref.repo in self.repos:
+            return (ref.repo, ref.number) in self.by_repo
+        return ref.number in self.numbers
+
+
+def _covered_repo(token: str, repos: frozenset[str]) -> str | None:
+    """The covered repository a token names: `owner/name`, or a bare name that exactly one covered repository has."""
+    token = token.lower()
+    if token in repos:
+        return token
+    matches = [repo for repo in repos if repo.split("/", 1)[1] == token]
+    return matches[0] if len(matches) == 1 else None
+
+
+def pr_refs(text: str, repos: frozenset[str], repo: str | None = None) -> set[PrRef]:
+    """PRs that a name or a ledger text refers to.
+
+    The repository is `repo` (the ledger row's own field), `owner/name#12`, or everything before the first number when
+    that is exactly a repository name in `repos`: `<repo>-pr12-<sha>`, `<repo> PR #12`. Any other prefix
+    (`review-of-<repo>-pr12`) leaves the repository unknown, because a word of free text proves nothing. A repository that
+    the row or `owner/name#12` names and `repos` lacks is kept as named: it is another PR than the same number elsewhere.
+    """
+    row_repo = (_covered_repo(repo, repos) or repo.lower()) if repo else None
+    refs: set[PrRef] = set()
+    for match in _QUALIFIED_PR.finditer(text):
+        refs.add(PrRef(int(match.group(2)), _covered_repo(match.group(1), repos) or match.group(1).lower()))
+    for match in PR_NUMBER.finditer(text):
+        named = _covered_repo(text[: match.start()].strip(" -_"), repos)
+        refs.add(PrRef(int(match.group(1)), named or row_repo))
+        if row_repo is not None:
+            refs.add(PrRef(int(match.group(1)), row_repo))  # the name and the row may disagree: an open PR of either counts
+    return refs
 
 
 def parse_job_record(text: str) -> tuple[str | None, int | None]:
@@ -100,7 +174,7 @@ def running_job_paths(rows: list[dict[str, object]], is_alive: Callable[[int], b
             last[job_id] = row
     held: set[str] = set()
     for row in last.values():
-        if row.get("event") in _FINISHED_EVENTS:
+        if row.get("event") in FINISHED_EVENTS:
             continue
         pid = row.get("pid")
         if isinstance(pid, int) and not is_alive(pid):
@@ -133,7 +207,7 @@ def job_lanes(rows: list[dict[str, object]], is_alive: Callable[[int], bool]) ->
             last[job_id] = row
     active: set[str] = set()
     for row in last.values():
-        if row.get("event") in _FINISHED_EVENTS or row.get("event") == "deferred":
+        if row.get("event") in FINISHED_EVENTS or row.get("event") == "deferred":
             continue
         pid = row.get("pid")
         if isinstance(pid, int) and not is_alive(pid):
@@ -151,3 +225,19 @@ def lane_of(tree_name: str, known: set[str]) -> str | None:
         if tree_name.startswith(lane + "-") and (best is None or len(lane) > len(best)):
             best = lane
     return best
+
+
+# Dart/Flutter build output: both names are rebuilt from the sources and `pubspec.lock`.
+PROJECT_FILES = ("pubspec.yaml", "pubspec.lock")
+OUTPUT_NAMES = ("build", ".dart_tool")
+# Release products stay: each Android module's outputs tree (APK, AAB, R8 mapping), packages built elsewhere, and the
+# symbols and obfuscation maps without which a released package's crash traces cannot be read.
+KEPT_ARTIFACT_PATTERNS = ("*.apk", "*.aab", "*.apk.idsig", "*.ipa", "*.symbols", "mapping.txt", "*obfuscat*.json")
+
+
+def is_kept_artifact(relative: str, *, is_dir: bool) -> bool:
+    """True for a path (relative to the project, e.g. `build/app/outputs`) that build output pruning leaves alone."""
+    parts = relative.split("/")
+    if is_dir:
+        return len(parts) == 3 and parts[0] == "build" and parts[2] == "outputs"
+    return name_matches_any(parts[-1].lower(), list(KEPT_ARTIFACT_PATTERNS))

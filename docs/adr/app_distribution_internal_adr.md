@@ -44,7 +44,8 @@ origin, which every circle writes and which is the only channel of circle 0.
    the proxy sees ingress-translated source addresses and an address allow-list on the router cannot tell private clients
    from others; a client-network restriction at the edge is tracked in issue #130 as defence in depth. Until then the
    privacy of circle 0 rests on the names having no public DNS record while 443 is published on the nodes (ingress SNAT),
-   the same as every other `${LOCAL_DOMAIN}` service; whether to harden is the owner's decision.
+   the same as every other `${LOCAL_DOMAIN}` service; whether to harden is the owner's decision
+   (see "Client restriction at the edge").
 4. **Storage.** A named local volume `apps_dist_data` on the storage-manager node class, off the control-plane leader and
    never on an ephemeral node (`docs/node-labels.md`). The volume is mounted on the image directory owned by UID 101 so it
    inherits that owner. Docker's data root on that class sits on the large data disk, not the crowded root filesystem.
@@ -123,21 +124,59 @@ origin, which every circle writes and which is the only channel of circle 0.
   produce an index or an APK update that clients accept. The worst case is a broken index, repaired by republishing.
 - The volume is node-local: losing the node loses the served tree until it is republished. APKs of circle 1 and wider also
   exist in the mirror; circle 0 APKs exist only here and in the app's build output. **No circle-0-only app may depend on
-  this origin until the volume backup in issue #127 is verified by a restore.** Circle 1 apps are covered by the GitHub
+  this origin until the volume backup below has passed its first full drill.** Circle 1 apps are covered by the GitHub
   Releases copy.
 - Memory budget: 16 MiB reservation, 64 MiB resident limit, one CPU; Swarm has no per-task swap limit, so no
   RAM-plus-swap promise is made.
 - One replica with `stop-first` updates: a deploy causes a short outage, and clients retry.
 
+## Volume backup and size (2026-12-23, issues #127 and #129)
+
+`main-backup_volume-backup` takes a daily restic snapshot of the volume (tag `apps-dist_apps_dist_data`, off-host and
+encrypted, see [node_volume_restic_backup_adr.md](node_volume_restic_backup_adr.md)). The volume is larger than the tmpfs
+of the generic restore check, so its check reads the repository's own hashes instead: `entry.json` gives the SHA-256 of
+`index-v2.json`, and that index gives the SHA-256 of every APK.
+
+- Weekly `verify`: the index matches `entry.json`, every APK it names is in the snapshot, and a rotating window of 8 APKs
+  is streamed out of the repository and hashed.
+- `drill`: the same with every APK. Run it after the first backup, after a restore and after a prune:
+  `docker exec <volume-backup task> sh /scripts/volume-backup.sh drill`.
+- A mismatch, a missing APK or an index without APKs records a failed `verify`, raises `NodeVolumeBackupFailed` and stops
+  the retention run. An upload that commits while the snapshot runs can leave the index one release ahead of the APK
+  files; the check then fails once and passes after the next daily snapshot.
+- Withdrawn APKs are not in the index; they are in the snapshot and covered by `restic check` only.
+
+Restore: `restic restore latest --host <node> --tag apps-dist_apps_dist_data --target <empty dir>`, copy the tree back to
+the volume with owner 101:101, and compare the served index with the restored one.
+
+Size: each backup publishes `node_volume_backup_source_bytes`; `AppRepositoryVolumeLarge` warns above 5 GB (about 100
+releases). The Docker data disk under it pages below 25 GB and below 10 GB free
+([node_root_filesystem_alerts_adr.md](node_root_filesystem_alerts_adr.md)).
+
+## Client restriction at the edge (2026-12-23, issue #130, not decided)
+
+An address allow-list on the read router cannot work today: the proxy publishes 443 in Swarm ingress mode, and the ingress
+network rewrites the source address before the proxy sees it. The ways to get a usable client identity:
+
+| Mechanism | Effect | Cost |
+| --- | --- | --- |
+| Publish 443 of the proxy in host mode | the proxy sees client addresses; `ipAllowList` works per router | changes the entry point of every service; the port leaves the routing mesh, so only the proxy's node answers, and an update needs `stop-first` with a short outage |
+| Second proxy instance with its own private listener | private names leave the shared entry point | a second edge to run and certify; clients need another address for these names |
+| Load balancer with PROXY protocol in front of the mesh | addresses survive and the mesh stays | a new component on the critical path; the proxy must trust only its address |
+| Basic authentication on the read router | needs no edge change | the F-Droid client accepts credentials for a repository; Obtainium's third-party source drops everything but `appId`, so its users lose access |
+
+Host mode is the recommended mechanism, because the proxy already runs as one replica on one node and the other routers can
+adopt allow-lists from it. It changes network exposure for the whole cluster, so the owner decides it together with the
+edge owner; this stack does not change the edge on its own. Until then the exposure is the one stated in the decision, and
+the publish host keeps its own authentication.
+
 ## Open work
 
 | Item | Owner | Card |
 | --- | --- | --- |
-| Verified volume backup and restore drill (gate for circle-0-only apps) | Lira (apps-dist lane) | #127 |
-| Administrator prune command with a deletion manifest | Lira (apps-dist lane) | #128 |
-| Free-space alert for the volume and its Docker data disk | Lira (apps-dist lane) | #129 |
+| First full `drill` on the deployed backup (gate for circle-0-only apps) | Lira (apps-dist lane) | #127 |
+| Administrator prune command with a deletion manifest (in the private `apps-dist` package) | Lira (apps-dist lane) | #128 |
 | Client-network restriction at the edge for the read router | Lira, with the edge owner | #130 |
-| TechDocs/Backstage files for this repository (pre-existing gap) | unassigned | #131 |
 | Index-key and publisher-credential custody in the Trust Agent | Lira (apps-dist lane) | needs a Trust Agent capability |
 | Circle numbering (written as 0, 1, 3, 4 by the owner) | owner decision | to confirm |
 

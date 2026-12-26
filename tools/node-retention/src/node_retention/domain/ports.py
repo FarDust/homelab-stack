@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
-from node_retention.domain.models import StaleFiles, TreeProvenance, TreeStats
+from node_retention.domain.models import OutputPartition, ProjectScan, StaleFiles, TreeProvenance, TreeStats
+from node_retention.domain.rules import OpenPrs
 
 
 class FileSystem(Protocol):
@@ -15,7 +16,17 @@ class FileSystem(Protocol):
     def stale_files(self, path: str, cutoff_ts: float) -> StaleFiles: ...
     def prune_stale_files(self, path: str, cutoff_ts: float, open_paths: Callable[[], set[str]]) -> int: ...
     def remove(self, path: str) -> None: ...
+
+    def times(self, path: str) -> tuple[int, int]:
+        """(atime, mtime) in nanoseconds of the entry itself."""
+        ...
+
+    def set_times(self, path: str, times: tuple[int, int]) -> None: ...
     def owned_by_current_user(self, path: str) -> bool: ...
+
+    def is_dir(self, path: str) -> bool: ...
+
+    def owned_throughout(self, path: str) -> bool: ...
     def free_bytes(self, path: str) -> int: ...
 
     def resolve(self, path: str) -> str:
@@ -28,6 +39,15 @@ class FileSystem(Protocol):
 
     def device(self, path: str) -> int:
         """Device id (`st_dev` of `lstat`) of the filesystem that holds `path`; raises when it does not exist."""
+        ...
+
+    def find_dirs(self, path: str, names: list[str], max_depth: int) -> list[str]:
+        """Outermost directories below `path` (never `path` itself) whose name matches a glob of `names`, at most
+        `max_depth` levels down, sorted.
+
+        A match is not entered, `.git` directories and links are not entered or reported, and a folder that cannot be
+        listed is passed over (nothing in it is proposed). A missing `path` has none.
+        """
         ...
 
     def read_record(self, path: str) -> str | None:
@@ -86,6 +106,21 @@ class TreeProvenanceProbe(Protocol):
         ...
 
 
+class BuildOutputs(Protocol):
+    def projects(self, root: str, depth: int, skip_names: list[str]) -> ProjectScan:
+        """Dart or Flutter project directories (manifest plus lock file) with build output, at most `depth` below `root`.
+
+        Links, hidden directories and `skip_names` are not entered. A folder that cannot be listed is reported and
+        passed over; raises `IncompleteTreeError` when `root` itself cannot be listed.
+        """
+        ...
+
+    def partition(self, path: str, protected_globs: list[str]) -> OutputPartition:
+        """Split one output directory into what may be removed and what is kept (artifacts and protected paths);
+        raises `IncompleteTreeError`."""
+        ...
+
+
 class Ledger(Protocol):
     def append(self, row: dict[str, object]) -> None: ...
 
@@ -104,8 +139,8 @@ class JobLedger(Protocol):
 
 
 class OpenPullRequests(Protocol):
-    def numbers(self) -> set[int] | None:
-        """PR numbers that are open in the repositories CI runs for, or None when that is unknown.
+    def open_prs(self) -> OpenPrs | None:
+        """PRs that are open in the repositories CI runs for, or None when that is unknown.
 
         Unknown is a valid answer: the node may have no GitHub credentials. Callers then protect every path
         tied to any PR number (fail closed).

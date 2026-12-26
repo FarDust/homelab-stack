@@ -233,6 +233,12 @@ services:
 
   fireflyiii:
     image: fireflyiii/core:version-6.6.6
+    # The image's own test, with longer limits; see docs/adr/health_check_tolerance_adr.md.
+    healthcheck:
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s  # the image default
     volumes:
       - firefly_iii_upload:/var/www/html/storage/upload
     networks:
@@ -418,6 +424,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/backups/actual"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 64M
+      vfs_cache_min_free_space: 6G
   actual_data_restore_probe:
     driver: local
   firefly_iii_upload:

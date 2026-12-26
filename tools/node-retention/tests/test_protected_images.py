@@ -335,3 +335,23 @@ def test_verify_images_exits_nonzero_on_lookup_error(tmp_path: Path, monkeypatch
     result = CliRunner().invoke(cli.app, ["verify-images"])
     assert result.exit_code != 0
     assert isinstance(result.exception, ImageLookupError)
+
+
+@pytest.mark.parametrize(
+    ("docker", "value"),
+    [("intact", 1), ("drifted", 0), ("lookup-error", 0)],
+)
+def test_guard_publishes_the_verify_images_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: str, value: int
+) -> None:
+    """The maintenance stack gates its own prunes on this gauge (image-retention.sh)."""
+    fake = _BrokenDocker(ok_lookups=0) if docker == "lookup-error" else FakeDocker()
+    fake.images = {REF: GOOD if docker == "intact" else OTHER}
+    settings = make_settings(tmp_path, protected_image_refs={REF: GOOD}, textfile_dir=tmp_path / "tf")
+    pub = FakePublisher()
+    monkeypatch.setattr(cli, "_settings", lambda: settings)
+    monkeypatch.setattr(cli, "_ports", lambda _s: _ports(fake))  # above the floor: guard prunes nothing
+    monkeypatch.setattr(cli, "TextfilePublisher", lambda *_a, **_k: pub)
+    monkeypatch.setattr(cli, "JsonlLedger", lambda *_a, **_k: FakeLedger())
+    CliRunner().invoke(cli.app, ["guard"])
+    assert f'node_retention_protected_images_ok{{host="node-a"}} {value}\n' in pub.files["node_retention.prom"]

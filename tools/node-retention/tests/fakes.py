@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from fnmatch import fnmatch
 from pathlib import Path
 
 from node_retention.config import GIB, Settings
 from node_retention.domain.errors import LedgerUnreadableError
 from node_retention.domain.models import StaleFiles, TreeProvenance, TreeStats
+from node_retention.domain.rules import OpenPrs
 
 NOW = 2_000_000_000.0
 DAY = 86400.0
@@ -35,6 +37,14 @@ class FakeFs:
         self.devices: dict[str, int] = {"/dev/shm": SHM_DEV, "/var/lib/docker": DOCKER_DEV}
         self.records: dict[str, str] = {}  # path of a record file -> its text
 
+    def times(self, path: str) -> tuple[int, int]:
+        node = self.nodes[path]
+        return int(node[2] * 1e9), int(node[1] * 1e9)
+
+    def set_times(self, path: str, times: tuple[int, int]) -> None:
+        size, _, _, owned = self.nodes[path]
+        self.nodes[path] = (size, times[1] / 1e9, times[0] / 1e9, owned)
+
     def device(self, path: str) -> int:
         best, dev = "", ROOT_DEV
         for prefix, value in self.devices.items():
@@ -52,6 +62,23 @@ class FakeFs:
     def children(self, path: str) -> list[str]:
         prefix = path.rstrip("/") + "/"
         return sorted(p for p in self.nodes if p.startswith(prefix) and "/" not in p[len(prefix) :])
+
+    def find_dirs(self, path: str, names: list[str], max_depth: int) -> list[str]:
+        prefix = path.rstrip("/") + "/"
+        found: list[str] = []
+        for node in sorted(self.nodes):
+            if not node.startswith(prefix):
+                continue
+            parts = node[len(prefix) :].split("/")
+            if len(parts) > max_depth or ".git" in parts or node in self.records:
+                continue
+            if not any(fnmatch(parts[-1], glob) for glob in names):
+                continue
+            # outermost only: an ancestor below `path` that matches already covers this one
+            if any(fnmatch(part, glob) for part in parts[:-1] for glob in names):
+                continue
+            found.append(node)
+        return found
 
     def stats(self, path: str) -> TreeStats:
         self.on_stats(path)
@@ -79,6 +106,12 @@ class FakeFs:
         self.root_free += size
         self.pruned_stale.append(path)
         return size
+
+    def is_dir(self, path: str) -> bool:
+        return path not in self.records
+
+    def owned_throughout(self, path: str) -> bool:
+        return all(node[3] for p, node in self.nodes.items() if p == path or p.startswith(path + "/"))
 
     def owned_by_current_user(self, path: str) -> bool:
         return self.nodes[path][3]
@@ -173,11 +206,17 @@ class FakeJobs:
 
 
 class FakePrs:
-    def __init__(self, numbers: set[int] | None = None) -> None:
-        self.value = numbers
+    """Numbers alone, or `(repo, number)` pairs with the repositories the feed covers."""
 
-    def numbers(self) -> set[int] | None:
-        return None if self.value is None else set(self.value)
+    def __init__(
+        self, numbers: set[int] | None = None, by_repo: set[tuple[str, int]] | None = None, repos: set[str] | None = None
+    ) -> None:
+        self.value = None if numbers is None and by_repo is None else set(numbers or ()) | {n for _, n in by_repo or ()}
+        self.by_repo = frozenset(by_repo or ())
+        self.repos = frozenset(repos or ())
+
+    def open_prs(self) -> OpenPrs | None:
+        return None if self.value is None else OpenPrs(frozenset(self.value), self.by_repo, self.repos)
 
 
 class FakeCustody:

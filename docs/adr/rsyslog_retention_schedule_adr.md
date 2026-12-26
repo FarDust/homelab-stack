@@ -27,7 +27,7 @@ entire root filesystem to logs.
 ## Decision
 
 Track the reviewed conffile in
-[`host-config/logrotate/rsyslog.conf`](../../host-config/logrotate/rsyslog.conf).
+[`host-config/logrotate/rsyslog.conf`](https://github.com/FarDust/homelab-stack/blob/main/host-config/logrotate/rsyslog.conf).
 Change only the two `size 5G` directives to `maxsize 5G`, preserving the daily and
 weekly schedules alongside the early size threshold. Keep the same log paths,
 rotation counts, compression behavior and distribution postrotate helper.
@@ -38,7 +38,7 @@ target was logrotate 3.21.0 with rsyslog 8.2312; this change adds no dependency.
 The upstream contract explains the distinction between
 [`size` and `maxsize`](https://github.com/logrotate/logrotate/blob/main/logrotate.8.in).
 
-The established [`node-retention` tool](../../tools/node-retention/README.md)
+The established [`node-retention` tool](https://github.com/FarDust/homelab-stack/blob/main/tools/node-retention/README.md)
 owns the regression checks. Its existing CI explicitly selects Python 3.13,
 its package-local pin is 3.13 and the package requires Python >=3.12.
 The root composition environment and the independent nested cluster-utils
@@ -81,7 +81,7 @@ archive would be deleted by a real run.
 Configuration rollback before any rotation is restoring the verified conffile
 preimage with its original ownership and mode, followed by another debug check.
 The preserved regression fixture is
-[`rsyslog-size-override.conf`](../../tools/node-retention/tests/fixtures/logrotate/rsyslog-size-override.conf);
+[`rsyslog-size-override.conf`](https://github.com/FarDust/homelab-stack/blob/main/tools/node-retention/tests/fixtures/logrotate/rsyslog-size-override.conf);
 deploy only a preimage whose hash matches the target's receipt. After a real
 rotation, configuration rollback alone does not recover deleted history or undo
 state/filename changes; use the independently verified preservation copy and
@@ -90,7 +90,7 @@ of this change.
 
 ## Verification
 
-[`test_logrotate_policy.py`](../../tools/node-retention/tests/test_logrotate_policy.py)
+[`test_logrotate_policy.py`](https://github.com/FarDust/homelab-stack/blob/main/tools/node-retention/tests/test_logrotate_policy.py)
 runs native logrotate in debug mode against synthetic log families and a copied
 state file. It checks the legacy skip, restored due rotations, unchanged log and
 state bytes, exact source scope and a native malformed-configuration rejection.

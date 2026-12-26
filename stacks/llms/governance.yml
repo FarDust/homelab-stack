@@ -122,7 +122,8 @@ services:
       test: ["CMD-SHELL", "ollama show gemma3:4b >/dev/null 2>&1"]
       interval: 30s
       timeout: 10s
-      retries: 3
+      # Ten failures, not three: the daemon can fail to start checks for minutes; see docs/adr/health_check_tolerance_adr.md.
+      retries: 10
       start_period: 600s
     volumes:
       - ollama_text_fallback_data:/root/.ollama
@@ -217,6 +218,14 @@ services:
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+    healthcheck:
+      # Intended to hold Sablier requests until vLLM serves; start_period stays below the 15m Sablier window.
+      # Unverified until a load test. ADR: docs/adr/vllm_gemma4_read_routes_adr.md
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 14m
     volumes:
       - vllm_cache:/root/.cache/huggingface
     networks:
@@ -267,6 +276,254 @@ services:
         - traefik.http.services.vllm-gemma4.loadbalancer.healthcheck.path=/health
         - traefik.http.services.vllm-gemma4.loadbalancer.healthcheck.interval=30s
         - traefik.http.services.vllm-gemma4.loadbalancer.healthcheck.timeout=5s
+        - traefik.swarm.network=traefik
+        - traefik.swarm.lbswarm=true
+  vllm-gemma4-models:
+    # Static model list so reads never need the scale-to-zero engine; see docs/adr/vllm_gemma4_read_routes_adr.md
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    networks:
+      - traefik
+    configs:
+      - source: vllm_gemma4_models_nginx
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.platform.os == linux
+          - node.labels.node.ephemeral != true
+      resources:
+        limits:
+          memory: 64M
+        reservations:
+          memory: 16M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 120s
+      update_config:
+        order: start-first
+        failure_action: rollback
+        monitor: ${UPDATE_MONITOR_STANDARD}
+        max_failure_ratio: 0.3
+      rollback_config:
+        order: stop-first
+        monitor: ${ROLLBACK_MONITOR_STANDARD}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.vllm-gemma4-models.entrypoints=websecure
+        - traefik.http.routers.vllm-gemma4-models.rule=Host(`vllm-gemma4.${LOCAL_DOMAIN}`) && (Method(`GET`) || Method(`HEAD`)) && (Path(`/v1/models`) || PathPrefix(`/v1/models/`))
+        - traefik.http.routers.vllm-gemma4-models.tls=true
+        - traefik.http.routers.vllm-gemma4-models.tls.certresolver=le-dns
+        - traefik.http.routers.vllm-gemma4-models.priority=200
+        - traefik.http.routers.vllm-gemma4-models.service=vllm-gemma4-models
+        - traefik.http.services.vllm-gemma4-models.loadbalancer.server.port=8080
+        - traefik.swarm.network=traefik
+        - traefik.swarm.lbswarm=true
+  # Qwen4 35B-A3B (abliterated GGUF) on llama.cpp, scale-to-zero through Sablier.
+  # Decision record: docs/adr/llamacpp_qwen4_abliterated_adr.md
+  llamacpp-qwen4:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda13@sha256:bb863d9de7a67804746f148f89d834dc8b37de258ea6b8f0075ab601c84381a7
+    command:
+      - --model
+      - /models/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf
+      - --alias
+      - qwen4-35b-a3b-abliterated
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --jinja
+      - --ctx-size
+      - "65536"
+      - --n-gpu-layers
+      - "99"
+      - --n-cpu-moe
+      - "22"
+      - --flash-attn
+      - "on"
+      - --parallel
+      - "1"
+      # Engram table stays on disk and is read lazily; MTP head speeds decoding (Unsloth Qwen4 guide).
+      - --load-mode
+      - mmap
+      - --lazy-mode
+      - "on"
+      - -ot
+      - per_layer_token_embd=CPU
+      - --spec-type
+      - draft-mtp
+      - --spec-draft-n-max
+      - "2"
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    volumes:
+      - llamacpp_qwen4_models:/models:ro
+    networks:
+      - traefik
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 480s
+    deploy:
+      replicas: 0
+      placement:
+        constraints:
+          - node.labels.gpu == true
+          - node.labels.gpu.model == rtx5090
+      resources:
+        limits:
+          memory: 8G
+        reservations:
+          memory: 2G
+      restart_policy:
+        condition: on-failure
+        delay: 30s
+        max_attempts: 3
+        window: ${RESTART_WINDOW_COMPLEX:-300s}
+      update_config:
+        order: stop-first
+        failure_action: rollback
+        monitor: ${UPDATE_MONITOR_COMPLEX}
+        max_failure_ratio: 0.3
+      rollback_config:
+        order: stop-first
+        monitor: ${ROLLBACK_MONITOR_COMPLEX}
+      labels:
+        - sablier.enable=true
+        - sablier.group=llamacpp-qwen4
+        - traefik.enable=true
+        # Sablier blocking middleware defined here so the Traefik static config stays untouched.
+        - traefik.http.middlewares.load-llamacpp-qwen4.plugin.sablier.sablierUrl=http://sablier-app:10000
+        - traefik.http.middlewares.load-llamacpp-qwen4.plugin.sablier.sessionDuration=10m
+        - traefik.http.middlewares.load-llamacpp-qwen4.plugin.sablier.group=llamacpp-qwen4
+        - traefik.http.middlewares.load-llamacpp-qwen4.plugin.sablier.blocking.timeout=10m
+        - traefik.http.routers.llamacpp-qwen4.entrypoints=websecure
+        - traefik.http.routers.llamacpp-qwen4.rule=Host(`llamacpp-qwen4.${LOCAL_DOMAIN}`)
+        - traefik.http.routers.llamacpp-qwen4.tls=true
+        - traefik.http.routers.llamacpp-qwen4.tls.certresolver=le-dns
+        - traefik.http.routers.llamacpp-qwen4.middlewares=load-llamacpp-qwen4
+        - traefik.http.routers.llamacpp-qwen4.service=llamacpp-qwen4
+        - traefik.http.routers.llamacpp-qwen4.priority=10
+        # Reads never wake the scale-to-zero engine, same method split as vllm-gemma4.
+        - traefik.http.routers.llamacpp-qwen4-read.entrypoints=websecure
+        - traefik.http.routers.llamacpp-qwen4-read.rule=Host(`llamacpp-qwen4.${LOCAL_DOMAIN}`) && (Method(`GET`) || Method(`HEAD`))
+        - traefik.http.routers.llamacpp-qwen4-read.tls=true
+        - traefik.http.routers.llamacpp-qwen4-read.tls.certresolver=le-dns
+        - traefik.http.routers.llamacpp-qwen4-read.service=llamacpp-qwen4
+        - traefik.http.routers.llamacpp-qwen4-read.priority=100
+        - traefik.http.services.llamacpp-qwen4.loadbalancer.server.port=8080
+        - traefik.http.services.llamacpp-qwen4.loadbalancer.healthcheck.path=/health
+        - traefik.http.services.llamacpp-qwen4.loadbalancer.healthcheck.interval=30s
+        - traefik.http.services.llamacpp-qwen4.loadbalancer.healthcheck.timeout=5s
+        - traefik.swarm.network=traefik
+        - traefik.swarm.lbswarm=true
+  # Qwen4 35B-A3B (original Unsloth GGUF) on llama.cpp: the comparison partner of llamacpp-qwen4.
+  # Decision record: docs/adr/llamacpp_qwen4_abliterated_adr.md
+  llamacpp-qwen4-unsloth:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda13@sha256:bb863d9de7a67804746f148f89d834dc8b37de258ea6b8f0075ab601c84381a7
+    command:
+      - --model
+      - /models/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf
+      - --alias
+      - qwen4-35b-a3b
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --jinja
+      - --ctx-size
+      - "65536"
+      - --n-gpu-layers
+      - "99"
+      - --n-cpu-moe
+      - "22"
+      - --flash-attn
+      - "on"
+      - --parallel
+      - "1"
+      # Engram table stays on disk and is read lazily; MTP head speeds decoding (Unsloth Qwen4 guide).
+      - --load-mode
+      - mmap
+      - --lazy-mode
+      - "on"
+      - -ot
+      - per_layer_token_embd=CPU
+      - --spec-type
+      - draft-mtp
+      - --spec-draft-n-max
+      - "2"
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    volumes:
+      - llamacpp_qwen4_unsloth_models:/models:ro
+    networks:
+      - traefik
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 480s
+    deploy:
+      replicas: 0
+      placement:
+        constraints:
+          - node.labels.gpu == true
+          - node.labels.gpu.model == rtx5090
+      resources:
+        limits:
+          memory: 8G
+        reservations:
+          memory: 2G
+      restart_policy:
+        condition: on-failure
+        delay: 30s
+        max_attempts: 3
+        window: ${RESTART_WINDOW_COMPLEX:-300s}
+      update_config:
+        order: stop-first
+        failure_action: rollback
+        monitor: ${UPDATE_MONITOR_COMPLEX}
+        max_failure_ratio: 0.3
+      rollback_config:
+        order: stop-first
+        monitor: ${ROLLBACK_MONITOR_COMPLEX}
+      labels:
+        - sablier.enable=true
+        - sablier.group=llamacpp-qwen4-unsloth
+        - traefik.enable=true
+        # Sablier blocking middleware defined here so the Traefik static config stays untouched.
+        - traefik.http.middlewares.load-llamacpp-qwen4-unsloth.plugin.sablier.sablierUrl=http://sablier-app:10000
+        - traefik.http.middlewares.load-llamacpp-qwen4-unsloth.plugin.sablier.sessionDuration=10m
+        - traefik.http.middlewares.load-llamacpp-qwen4-unsloth.plugin.sablier.group=llamacpp-qwen4-unsloth
+        - traefik.http.middlewares.load-llamacpp-qwen4-unsloth.plugin.sablier.blocking.timeout=10m
+        - traefik.http.routers.llamacpp-qwen4-unsloth.entrypoints=websecure
+        - traefik.http.routers.llamacpp-qwen4-unsloth.rule=Host(`llamacpp-qwen4-unsloth.${LOCAL_DOMAIN}`)
+        - traefik.http.routers.llamacpp-qwen4-unsloth.tls=true
+        - traefik.http.routers.llamacpp-qwen4-unsloth.tls.certresolver=le-dns
+        - traefik.http.routers.llamacpp-qwen4-unsloth.middlewares=load-llamacpp-qwen4-unsloth
+        - traefik.http.routers.llamacpp-qwen4-unsloth.service=llamacpp-qwen4-unsloth
+        - traefik.http.routers.llamacpp-qwen4-unsloth.priority=10
+        # Reads never wake the scale-to-zero engine, same method split as vllm-gemma4.
+        - traefik.http.routers.llamacpp-qwen4-unsloth-read.entrypoints=websecure
+        - traefik.http.routers.llamacpp-qwen4-unsloth-read.rule=Host(`llamacpp-qwen4-unsloth.${LOCAL_DOMAIN}`) && (Method(`GET`) || Method(`HEAD`))
+        - traefik.http.routers.llamacpp-qwen4-unsloth-read.tls=true
+        - traefik.http.routers.llamacpp-qwen4-unsloth-read.tls.certresolver=le-dns
+        - traefik.http.routers.llamacpp-qwen4-unsloth-read.service=llamacpp-qwen4-unsloth
+        - traefik.http.routers.llamacpp-qwen4-unsloth-read.priority=100
+        - traefik.http.services.llamacpp-qwen4-unsloth.loadbalancer.server.port=8080
+        - traefik.http.services.llamacpp-qwen4-unsloth.loadbalancer.healthcheck.path=/health
+        - traefik.http.services.llamacpp-qwen4-unsloth.loadbalancer.healthcheck.interval=30s
+        - traefik.http.services.llamacpp-qwen4-unsloth.loadbalancer.healthcheck.timeout=5s
         - traefik.swarm.network=traefik
         - traefik.swarm.lbswarm=true
   anythingllm:
@@ -346,6 +603,18 @@ services:
     command:
       - |
         export MCP_GATEWAY_OIDC_CLIENT_SECRET="$$(cat /run/secrets/litellm_mcp_gateway_oidc_client_secret)"
+        # Fail closed: an unset LM Studio endpoint or token would let LiteLLM fall back to the
+        # default OpenAI base (docs/adr/litellm_lmstudio_delta_flyer_adr.md); refuse to start instead.
+        LMSTUDIO_DELTA_FLYER_API_KEY="$$(cat /run/secrets/litellm_lmstudio_delta_flyer_api_key)" || exit 78
+        case "$$LMSTUDIO_DELTA_FLYER_API_KEY" in
+          ""|*[[:space:]]*) echo "litellm: LM Studio token secret is empty or contains whitespace; refusing to start" >&2; exit 78 ;;
+        esac
+        case "$$LMSTUDIO_DELTA_FLYER_API_BASE" in
+          *[[:space:]]*) echo "litellm: LMSTUDIO_DELTA_FLYER_API_BASE contains whitespace; refusing to start" >&2; exit 78 ;;
+          https://[!/]*/v1) ;;
+          *) echo "litellm: LMSTUDIO_DELTA_FLYER_API_BASE must be an https URL ending in /v1; refusing to start" >&2; exit 78 ;;
+        esac
+        export LMSTUDIO_DELTA_FLYER_API_KEY
         exec docker/prod_entrypoint.sh --config /app/config/config.yaml
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/readiness')"]
@@ -373,6 +642,9 @@ services:
       - OLLAMA_LOWEND_API_BASE=https://ollama-low-end.${LOCAL_DOMAIN?err}
       - OLLAMA_TEXT_FALLBACK_API_BASE=http://llms-governance_ollama-text-fallback:11434
       - VLLM_GEMMA4_API_BASE=https://vllm-gemma4.${LOCAL_DOMAIN?err}/v1
+      - LLAMACPP_QWEN4_API_BASE=https://llamacpp-qwen4.${LOCAL_DOMAIN?err}/v1
+      - LLAMACPP_QWEN4_UNSLOTH_API_BASE=https://llamacpp-qwen4-unsloth.${LOCAL_DOMAIN?err}/v1
+      - LMSTUDIO_DELTA_FLYER_API_BASE=${LMSTUDIO_DELTA_FLYER_API_BASE?err}
       - MCP_CLUSTER_UTILS_URL=https://mcp.${LOCAL_DOMAIN?err}/mcp
       - MCP_GATEWAY_OIDC_TOKEN_URL=https://idp.${LOCAL_DOMAIN?err}/realms/${KEYCLOAK_SIGILCORE_REALM?err}/protocol/openid-connect/token
       - MCP_GRAFANA_URL=https://mcp-grafana.${LOCAL_DOMAIN?err}/mcp
@@ -408,6 +680,8 @@ services:
         target: vertex_ai_credentials
       - source: litellm_mcp_gateway_oidc_client_secret
         target: litellm_mcp_gateway_oidc_client_secret
+      - source: litellm_lmstudio_delta_flyer_api_key
+        target: litellm_lmstudio_delta_flyer_api_key
     deploy:
       # Single proxy avoids Prisma/Redis connection pressure and in-flight AI call loss.
       replicas: 1
@@ -563,8 +837,10 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/ollama/data"
       allow_other: "true"
       vfs_cache_mode: full
-      vfs_cache_max_size: 64G
       vfs_cache_max_age: 168h
+      vfs_cache_max_size: 2G
+      vfs_cache_min_free_space: 6G
+      vfs_cache_poll_interval: 15s
   anythingllm_storage:
     driver: local
   localai_data:
@@ -574,6 +850,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/localai/data"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 64M
+      vfs_cache_min_free_space: 6G
   open_webui_data:
     driver: rclone
     driver_opts:
@@ -581,8 +859,23 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/open_web_ui/data"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 128M
+      vfs_cache_min_free_space: 6G
   vllm_cache:
     driver: local
+  # Weights live on the GPU node's own disk (bind to a host directory), never on a Windows drive.
+  llamacpp_qwen4_models:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/ai-models/qwen4-35b-a3b-abliterated
+  llamacpp_qwen4_unsloth_models:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/ai-models/qwen4-35b-a3b-unsloth
   open_terminal_persistent:
     driver: rclone
     driver_opts:
@@ -590,6 +883,8 @@ volumes:
       remote: "gcs:${GCS_SYNC_STORAGE_BUCKET?err}/open_terminal/persistent"
       allow_other: "true"
       vfs_cache_mode: full
+      vfs_cache_max_size: 64M
+      vfs_cache_min_free_space: 6G
 configs:
   litellm_config:
     name: litellm_config-${CONFIG_VERSION:-0}
@@ -606,6 +901,9 @@ configs:
   ollama_fallback_nginx:
     name: ollama_fallback_nginx-${CONFIG_VERSION:-0}
     file: ./configs/ollama/fallback-nginx.conf
+  vllm_gemma4_models_nginx:
+    name: vllm_gemma4_models_nginx-${CONFIG_VERSION:-0}
+    file: ./configs/vllm/models-nginx.conf
   anythingllm_mcp_config:
     name: anythingllm_mcp_config-${CONFIG_VERSION:-0}
     file: ./configs/anythingllm/plugins/anythingllm_mcp_servers.json
@@ -616,6 +914,9 @@ secrets:
   litellm_mcp_gateway_oidc_client_secret:
     name: litellm_mcp_gateway_oidc_client_secret-${CONFIG_VERSION:-0}
     file: ../../secrets/litellm/mcp_gateway_oidc_client_secret
+  litellm_lmstudio_delta_flyer_api_key:
+    name: litellm_lmstudio_delta_flyer_api_key-${CONFIG_VERSION:-0}
+    file: ../../secrets/litellm/lmstudio_delta_flyer_api_key
   open_terminal_api_key:
     name: open_terminal_api_key-${CONFIG_VERSION:-0}
     file: ../../secrets/open_terminal/api_key

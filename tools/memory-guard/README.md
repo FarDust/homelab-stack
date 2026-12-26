@@ -37,3 +37,7 @@ Non-paged pool (0.5.0): the pool is its own condition (`MEMORY_GUARD_MAX_NONPAGE
 `page reads/s` and the live `File` pool tag count modulo 2³², or `unknown (<reason>)` when a reading is unavailable. The pool alert
 repeats only after 1 GiB of growth or every 6 hours (`MEMORY_GUARD_NONPAGED_GROWTH_GB`, `MEMORY_GUARD_NONPAGED_REMINDER_H`),
 and the low-RAM alert follows that reminder while the pool is active and unchanged.
+
+Codex fan-out (0.7.0): the descendants of `codex.exe` are their own condition. It alerts above 150 descendants or above 8 GB
+of their `node` private bytes (`MEMORY_GUARD_CODEX_MAX_DESCENDANTS`, `MEMORY_GUARD_CODEX_MAX_NODE_GB`), names the counts and
+asks to archive idle Codex threads; `MEMORY_GUARD_CODEX_FANOUT_ENABLED=false` turns it off. It touches no process.

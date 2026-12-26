@@ -13,6 +13,7 @@ and, on Linux, through `setpriv` with every ambient and inheritable capability c
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import shutil
@@ -276,7 +277,7 @@ class GitCustody:
         """Blob id of a regular file; None when it stopped being one or shrank while it was read."""
         # Non-blocking and no-follow: the path may have been swapped for a FIFO or a link since the lstat.
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-        with os.fdopen(os.open(path, flags), "rb") as handle:
+        with os.fdopen(_open_without_atime(path, flags), "rb") as handle:
             st = os.fstat(handle.fileno())
             if not stat.S_ISREG(st.st_mode):
                 return None
@@ -293,6 +294,23 @@ class GitCustody:
     def _check_deadline(self, deadline: float, path: str) -> None:
         if time.monotonic() > deadline:
             raise SourceCustodyUnknownError(f"hashing the work tree exceeded {self._timeout_s:g} s at {path!a}")
+
+
+def _open_without_atime(path: str, flags: int) -> int:
+    """Open with O_NOATIME so hashing the tree does not count as a use of it on the next run.
+
+    O_NOATIME needs the file's owner (or CAP_FOWNER, which the collector does not hold): for another user's file the
+    kernel answers EPERM and the file is opened plainly, which may refresh its atime. That residual is recorded in
+    docs/adr/node_disk_retention_adr.md, "Idle time ignores the collector's own reads".
+    """
+    noatime = getattr(os, "O_NOATIME", 0)
+    if noatime:
+        try:
+            return os.open(path, flags | noatime)
+        except PermissionError as exc:
+            if exc.errno != errno.EPERM:
+                raise
+    return os.open(path, flags)
 
 
 def _blob_hash(oid: str, size: int):

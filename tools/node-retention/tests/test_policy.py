@@ -244,7 +244,7 @@ def test_failed_removal_is_recorded_and_flags_the_run_as_failed(tmp_path: Path) 
 
 
 def test_guard_metrics_omit_run_gauges(tmp_path: Path) -> None:
-    text = render_metrics(make_settings(tmp_path), free_bytes=9 * GIB, now=1000.0)
+    text = render_metrics(make_settings(tmp_path), free_bytes=9 * GIB, now=1000.0, images_ok=True)
     assert "node_retention_root_free_bytes" in text and "last_run" not in text
 
 

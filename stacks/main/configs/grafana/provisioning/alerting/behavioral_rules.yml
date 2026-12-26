@@ -2,6 +2,13 @@ apiVersion: 1
 
 # The tar archive job (loki-backup) was replaced by loki-sync on 2026-10-13; see docs/adr/loki_local_primary_backup_adr.md
 deleteRules:
+  # Drive health 0.1 rules replaced by the plain-Spanish states; see docs/adr/drive_health_monitoring_adr.md
+  - orgId: 1
+    uid: drive_health_failed
+  - orgId: 1
+    uid: drive_health_temperature_high
+  - orgId: 1
+    uid: drive_health_endurance_exhausted
   - orgId: 1
     uid: loki_backup_stale
 
@@ -391,6 +398,132 @@ groups:
           severity: critical
           tier: core
           service: host-resources
+      - uid: docker_data_fs_low_free_bytes
+        title: Docker Data Disk Low Free Space
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (
+                  (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/lib/docker"} < 25e9)
+                  and
+                  (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/lib/docker"} >= 10e9)
+                )
+                * on(instance) group_left(nodename) (max by (instance, nodename) (node_uname_info{job="node-exporter",nodename="frost-fang"}) * 0 + 1)
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ nodename }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        annotations:
+          summary: "Docker data disk of {{ $labels.nodename }} has under 25 GB free"
+          description: "{{ $labels.nodename }} has {{ humanize1024 $values.A.Value }}B free on /var/lib/docker for more than 30 minutes. Images, build cache, databases and the app repository share this disk. Compare node_volume_backup_source_bytes and docker system df to name the consumer before deleting; see docs/adr/node_root_filesystem_alerts_adr.md."
+        labels:
+          severity: warning
+          tier: core
+          service: host-resources
+      - uid: docker_data_fs_critical_free_bytes
+        title: Docker Data Disk Critically Low Free Space
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (
+                  node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/lib/docker"} < 10e9
+                )
+                * on(instance) group_left(nodename) (max by (instance, nodename) (node_uname_info{job="node-exporter",nodename="frost-fang"}) * 0 + 1)
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ nodename }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "Docker data disk of {{ $labels.nodename }} has under 10 GB free"
+          description: "{{ $labels.nodename }} has {{ humanize1024 $values.A.Value }}B free on /var/lib/docker for more than 10 minutes. Databases and app uploads on it will start failing: stop the consumer and free space through the documented image and cache retention; see docs/adr/node_root_filesystem_alerts_adr.md."
+        labels:
+          severity: critical
+          tier: core
+          service: host-resources
       - uid: windows_volume_critical_free_bytes
         title: Windows Host Volume Critically Low Free Space
         condition: C
@@ -581,6 +714,265 @@ groups:
           severity: warning
           tier: core
           service: host-resources
+  # Login and alert-delivery watch. This group reaches the broadcast contact point through Grafana itself, so it works while
+  # the standalone Alertmanager is down; as decided in docs/adr/identity_login_alert_adr.md
+  - orgId: 1
+    name: Identity login alerts
+    folder: Behavioral
+    interval: 30s
+    rules:
+      - uid: identity_login_unavailable
+        title: Keycloak login unavailable
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                identity_login:probe:state
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ probe }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        # No data and query errors mean the check is blind, which must be reported, not read as healthy.
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          summary: "{{ if not $labels.probe }}Login check is blind: Prometheus gave no answer{{ else if lt $values.A.Value 0.0 }}Login check is blind: no result from {{ $labels.probe }}{{ else }}Keycloak login is unavailable ({{ $labels.probe }}){{ end }}"
+          description: "Unavailable means that the login probe through the public entry point has failed for more than 1 minute and applications that sign in through Keycloak are affected. Blind means that nothing is checking login; Keycloak itself may be fine. Check main-identity_keycloak, main-identity_keycloak-db and main-monitoring_blackbox-exporter."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/identity_login_alert_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: identity-login
+      - uid: identity_no_running_task
+        title: Keycloak service has no running task
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                identity_login:tasks:state
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ service_name }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        # No data and query errors mean the check is blind, which must be reported, not read as healthy.
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 2m
+        annotations:
+          summary: "{{ if not $labels.service_name }}Login service state is unknown: Prometheus gave no answer{{ else if lt $values.A.Value 0.0 }}State of {{ $labels.service_name }} is unknown{{ else }}{{ $labels.service_name }} has no running task{{ end }}"
+          description: "Swarm has reported zero running tasks for more than 2 minutes, or the replica snapshot is missing, older than 3 minutes, or cannot tell the state of the node that runs the task. Read docker service ps --no-trunc for the task error."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/identity_login_alert_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: identity-login
+      - uid: identity_redundancy_lost
+        title: Login is running without a spare
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                min by (service_name) (min_over_time(swarm_replica_tasks_running{job="node-exporter",service_name=~"main-identity_keycloak|main-identity-gateway_oauth2-proxy"}[5m]) and on (job, instance) swarm_replica:snapshot_fresh)
+                / on (service_name)
+                max by (service_name) (swarm_replica_tasks_desired{job="node-exporter",service_name=~"main-identity_keycloak|main-identity-gateway_oauth2-proxy"} and on (job, instance) swarm_replica:snapshot_fresh)
+                or
+                label_replace(
+                  sum(max by (url) (traefik_service_server_up{service="keycloak@swarm"}))
+                  / scalar(max(swarm_replica_tasks_desired{job="node-exporter",service_name="main-identity_keycloak"})),
+                  "service_name", "keycloak instances ready behind Traefik", "", "")
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ service_name }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        # Counts running tasks and, for Keycloak, instances Traefik finds ready: a running one can still be cut off.
+        # identity_no_running_task already reports a blind check, so this rule stays quiet without data.
+        noDataState: OK
+        execErrState: OK
+        for: 10m
+        annotations:
+          summary: "{{ $labels.service_name }} runs fewer copies than it should"
+          description: "At least one copy has been missing for more than 10 minutes. If one is left, login still works, but losing it would stop login. Read docker service ps --no-trunc for the task error."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/keycloak_two_instances_adr.md
+        labels:
+          tier: core
+          severity: warning
+          service: identity-login
+      - uid: alert_delivery_broken
+        title: Alert delivery is broken
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                alert_delivery:tasks:state
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ service_name }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        # No data and query errors mean the check is blind, which must be reported, not read as healthy.
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: "{{ if not $labels.service_name }}Alert delivery state is unknown: Prometheus gave no answer{{ else if eq $labels.service_name \"prometheus-to-alertmanager\" }}Alerts are being lost: Prometheus is dropping notifications{{ else if lt $values.A.Value 0.0 }}State of {{ $labels.service_name }} is unknown{{ else }}Alerts may be lost: {{ $labels.service_name }} has no running task{{ end }}"
+          description: "Alertmanager or the blackbox exporter is down or its state is unknown, or Prometheus is dropping notifications. Alerts that only exist in Prometheus may not reach anybody until this is fixed."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/identity_login_alert_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: alert-delivery
   - orgId: 1
     name: Ingress control-plane alerts
     folder: Behavioral
@@ -1398,3 +1790,579 @@ groups:
           severity: warning
           tier: maintenance
           service: postgres-connections
+  - orgId: 1
+    name: Drive health
+    folder: Behavioral
+    interval: 5m
+    rules:
+      - uid: drive_health_replace_now
+        title: Drive health - urgent
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                max by (host, serial, disk, state, reason, action) (drive_health_verdict) == 3
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
+        labels:
+          severity: critical
+          tier: core
+          service: drive-health
+      - uid: drive_health_replace_soon
+        title: Drive health - soon
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                max by (host, serial, disk, state, reason, action) (drive_health_verdict) == 2
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
+        labels:
+          severity: warning
+          tier: core
+          service: drive-health
+      - uid: drive_health_watch
+        title: Drive health - watch
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                max by (host, serial, disk, state, reason, action) (drive_health_verdict) == 1
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        annotations:
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
+        labels:
+          severity: warning
+          tier: maintenance
+          service: drive-health
+      - uid: drive_health_errors_growing
+        title: Drive health - defects growing
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (((clamp_min(max by (host, serial) (drive_health_defects) - min by (host, serial) (min_over_time(drive_health_defects[24h])), 0) > 0)
+                * on (host, serial) group_left (disk) (0 * max by (host, serial, disk) (drive_health_verdict) + 1))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (drive_health_text_info{key="growing",level="2"})) + 1))
+                or
+                (((clamp_min(max by (host, serial) (drive_health_defects) - min by (host, serial) (min_over_time(drive_health_defects[24h])), 0) > 0)
+                * on (host, serial) group_left (disk) (0 * max by (host, serial, disk) (drive_health_verdict) + 1)) unless on () drive_health_text_info{key="growing",level="2"})
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }} (+{{ $values.A.Value }} in 24 h)"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
+        labels:
+          severity: warning
+          tier: core
+          service: drive-health
+      - uid: drive_health_latency_degraded
+        title: Drive health - slower than usual
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (((
+                                  ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.050 and on (host, block_device) drive_health_info{media="hdd"})
+                                  or ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.015 and on (host, block_device) drive_health_info{media!="hdd"})
+                                )
+                                and on (host, block_device) ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 3 * (quantile_over_time(0.5, (max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[1h]) + rate(node_disk_write_time_seconds_total[1h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[1h]) + rate(node_disk_writes_completed_total[1h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[1h]) + rate(drive_health_io_write_seconds_total[1h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[1h]) + rate(drive_health_io_writes_total[1h])) > 0)))[28d:1h]))))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (drive_health_text_info{key="slow",level="1"})) + 1))
+                or
+                (((
+                                  ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.050 and on (host, block_device) drive_health_info{media="hdd"})
+                                  or ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 0.015 and on (host, block_device) drive_health_info{media!="hdd"})
+                                )
+                                and on (host, block_device) ((max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[6h]) + rate(node_disk_write_time_seconds_total[6h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[6h]) + rate(node_disk_writes_completed_total[6h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[6h]) + rate(drive_health_io_write_seconds_total[6h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[6h]) + rate(drive_health_io_writes_total[6h])) > 0))) > 3 * (quantile_over_time(0.5, (max by (host, block_device) (label_replace(label_replace(sum by (nodename, device) ((rate(node_disk_read_time_seconds_total[1h]) + rate(node_disk_write_time_seconds_total[1h])) * on (instance) group_left (nodename) node_uname_info) / (sum by (nodename, device) ((rate(node_disk_reads_completed_total[1h]) + rate(node_disk_writes_completed_total[1h])) * on (instance) group_left (nodename) node_uname_info) > 0), "host", "$1", "nodename", "(.*)"), "block_device", "$1", "device", "(.*)") or sum by (host, block_device) (rate(drive_health_io_read_seconds_total[1h]) + rate(drive_health_io_write_seconds_total[1h])) / (sum by (host, block_device) (rate(drive_health_io_reads_total[1h]) + rate(drive_health_io_writes_total[1h])) > 0)))[28d:1h])))) unless on () drive_health_text_info{key="slow",level="1"})
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 6h
+        annotations:
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.host }} {{ $labels.block_device }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
+        labels:
+          severity: warning
+          tier: maintenance
+          service: drive-health
+      - uid: drive_health_unreadable
+        title: Drive health - no data
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (max by (host, serial, disk, state, reason, action) (drive_health_verdict) == -1)
+                or
+                ((label_join(max by (host, device) (drive_health_collect_success) == 0 unless on (host, device) drive_health_verdict, "disk", " · ", "host", "device"))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (drive_health_text_info{key="unreadable",level="-1"})) + 1))
+                or
+                ((label_join(max by (host, device) (drive_health_collect_success) == 0 unless on (host, device) drive_health_verdict, "disk", " · ", "host", "device")) unless on () drive_health_text_info{key="unreadable",level="-1"})
+                or
+                ((label_replace(time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600, "disk", "$1", "host", "(.*)"))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (drive_health_text_info{key="stale",level="-1"})) + 1))
+                or
+                ((label_replace(time() - max by (host) (drive_health_last_run_timestamp_seconds) > 3600, "disk", "$1", "host", "(.*)")) unless on () drive_health_text_info{key="stale",level="-1"})
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        annotations:
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
+        labels:
+          severity: warning
+          tier: core
+          service: drive-health
+      - uid: drive_health_missing
+        title: Drive health - disk disappeared
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                ((((group by (host, serial) (max_over_time(drive_health_info[7d]))
+                 unless on (host, serial) drive_health_info)
+                and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) < 3600)
+                unless on (host) (max by (host) (drive_health_asleep_drives) > 0))
+                * on (host, serial) group_left (disk)
+                (0 * topk by (host, serial) (1, max_over_time(timestamp(drive_health_verdict)[7d:15m])) + 1))
+                * on () group_left (state, reason, action)
+                (0 * topk(1, max by (state, reason, action) (drive_health_text_info{key="missing",level="-1"})) + 1))
+                or
+                ((((group by (host, serial) (max_over_time(drive_health_info[7d]))
+                 unless on (host, serial) drive_health_info)
+                and on (host) (time() - max by (host) (drive_health_last_run_timestamp_seconds) < 3600)
+                unless on (host) (max by (host) (drive_health_asleep_drives) > 0))
+                * on (host, serial) group_left (disk)
+                (0 * topk by (host, serial) (1, max_over_time(timestamp(drive_health_verdict)[7d:15m])) + 1)) unless on () drive_health_text_info{key="missing",level="-1"})
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - -1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 30m
+        annotations:
+          summary: "{{ or $labels.state \"Drive health\" }}: {{ $labels.disk }}"
+          description: "{{ $labels.reason }}{{ if $labels.action }}. {{ $labels.action }}{{ end }}"
+        labels:
+          severity: critical
+          tier: core
+          service: drive-health
+  - orgId: 1
+    name: Pterodactyl backups
+    folder: Behavioral
+    interval: 5m
+    rules:
+      - uid: pterodactyl_backup_stale
+        title: Minecraft backup older than 30 hours
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (time() - max(pterodactyl_backup_newest_completed_timestamp_seconds)) > bool 108000
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "The newest Minecraft GCS backup is older than 30 hours"
+          description: "The 04:30 America/Santiago schedule did not produce a backup in GCS. Check the Panel schedule, the Wings upload and the backup driver (docs/adr/pterodactyl_gcs_backup_proposal_adr.md)."
+        labels:
+          severity: critical
+          tier: core
+          service: pterodactyl-backups
+      - uid: pterodactyl_backup_retention_failed
+        title: Minecraft backup retention failing or not running
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (time() - max(pterodactyl_backup_retention_last_run_timestamp_seconds) > bool 93600) + (min(pterodactyl_backup_retention_last_run_success) == bool 0)
+              instant: true
+              intervalMs: 60000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "Pterodactyl backup retention has failed or has not run for 26 hours"
+          description: "Run journalctl -u pterodactyl-backup-retention.service on the Swarm manager. Retention deletes nothing unless the newest GCS backup is verified."
+        labels:
+          severity: critical
+          tier: core
+          service: pterodactyl-backups

@@ -158,6 +158,46 @@ scrape_configs:
         type: "A"
         port: 4242
 
+  # Image Review service: verdicts that no relay has confirmed (minecraft-render-review docs/adr/undelivered_verdict_alert_adr.md).
+  - job_name: "image-review"
+    scrape_interval: 30s
+    dns_sd_configs:
+      - names:
+          - "tasks.apps-image-review_api"
+        type: "A"
+        port: 9464
+
+  - job_name: "finance-compass-sync"
+    scrape_interval: 60s
+    dns_sd_configs:
+      - names:
+          - "tasks.apps-finance-compass_sync"
+        type: "A"
+        port: 9464
+
+  # Paused with its service (replicas 0) until the read-only credential exists; no tasks, no targets.
+  # As decided in docs/adr/gcp_egress_guard_adr.md.
+  - job_name: "gcp-egress-exporter"
+    scrape_interval: 60s
+    scrape_timeout: 30s
+    # The exporter keeps re-exporting uncollected delta counters with the same Cloud Monitoring timestamp;
+    # honoring it makes Prometheus reject those samples (its delta guide). Use scrape time instead.
+    honor_timestamps: false
+    dns_sd_configs:
+      - names:
+          - "tasks.gcp-egress-exporter"
+        type: "A"
+        port: 9255
+
+  # The Keycloak database and its standby; as decided in docs/adr/keycloak_db_standby_adr.md
+  - job_name: "keycloak-db-exporter"
+    scrape_interval: 30s
+    dns_sd_configs:
+      - names:
+          - "tasks.main-identity-replica_keycloak-db-exporter"
+        type: "A"
+        port: 9187
+
   - job_name: "postgres-exporter"
     scrape_interval: 15s
     dns_sd_configs:
@@ -199,14 +239,6 @@ scrape_configs:
   #     - source_labels: [component]
   #       regex: controllers
   #       action: keep
-
-  - job_name: "rclone-vfs"
-    scrape_interval: 30s
-    dns_sd_configs:
-      - names:
-          - "tasks.rclone-metrics-proxy"
-        type: "A"
-        port: 5572
 
   - job_name: "mtu-network-exporter"
     scrape_interval: 30s

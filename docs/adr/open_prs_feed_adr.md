@@ -1,6 +1,6 @@
 # Open PR feed for node-retention
 
-Status: accepted, 2026-11-25. Implementation: `tools/open-prs-feed` (0.1.0). Consumer: `tools/node-retention`
+Status: accepted, 2026-11-25. Amended 2026-12-23 (0.2.0). Implementation: `tools/open-prs-feed`. Consumer: `tools/node-retention`
 (`adapters/open_prs.py`, `application/floor_step_down.py`), see [node_disk_retention_adr.md](node_disk_retention_adr.md).
 
 ## Context
@@ -43,10 +43,15 @@ credential decision outside this change.
   pagination, because `gh api --paginate` follows a single `pageInfo` per query.
 - Archived repositories are left out: they run no CI. PRs the owner opens against other owners' repositories are
   covered only when listed in `OPEN_PRS_FEED_REPOS`.
-- Numbers from all repositories form one set. A number open in one repository also protects a same-numbered
-  directory of another, which errs toward keeping. With owner scope the low numbers (old repositories with
-  long-open dependency PRs) are almost all open, so directories named `pr<small n>` are rarely released; a
-  repository-aware consumer would need the repository in the directory name or ledger row, which job dirs lack today.
+- Numbers from all repositories form one set in `open-prs.json`. Since 0.2.0 the detail file also carries
+  `covered_repos`, every repository that answered, including those without an open PR. The consumer needs that list to call
+  a PR closed: a PR of a covered repository that is not in `prs` is closed, a PR of any other repository is unknown.
+  node-retention 0.17.0 matches by repository when a job names one and by number otherwise.
+- The SSH write can use a dedicated key that may do nothing else (0.2.0). `deploy/open-prs-feed-receive.sh` is its forced
+  command: it accepts `open-prs-feed-put <name> <size>` for the two file names, writes to one directory fixed in
+  `authorized_keys`, limits the size to 4 MiB and renames atomically. `OPEN_PRS_FEED_SSH_FORCED_COMMAND=true` selects that
+  protocol. The default stays the old one until the key exists on the node. The key pair is an ordinary OpenSSH
+  authentication key; OpenSSH has no post-quantum signature key type yet, and its default key exchange is already hybrid.
 - Repository names, the target host and the target directory are private settings (`OPEN_PRS_FEED_*` env file
   outside this repository).
 
@@ -81,10 +86,10 @@ credential decision outside this change.
 - Rollback and uninstall: `systemctl --user disable --now open-prs-feed.timer`, or on Windows
   `Unregister-ScheduledTask -TaskName open-prs-feed -Confirm:$false`; the consumer returns to keeping everything
   after 2 hours.
-- Known limitation: numbers merge across repositories, so a `pr2-*` directory stays protected while PR 2 of any
-  repository is open (safe side). Repository-aware matching needs the repository in job directory names; follow-up.
-- The SSH write uses the build node's existing deploy alias and key. A dedicated key restricted to a forced write
-  command would be least privilege; follow-up.
+- A job directory or ledger row that names no covered repository is still matched by number in every repository.
+- The private node now stores the names of all covered repositories in the detail file; the file never leaves that host.
+- Rollout of the restricted key: install the receiver, create the key on the producer, add its `restrict,command=...` line,
+  switch the setting, check that `ssh <alias> id` is refused, then stop using the deploy key for the feed.
 
 ## Verification
 

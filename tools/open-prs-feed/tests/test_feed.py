@@ -96,6 +96,7 @@ def test_publish_writes_the_node_retention_contract_and_the_detail(tmp_path: Pat
     detail = json.loads((tmp_path / "open-prs.detail.json").read_text(encoding="utf-8"))
     assert detail["schema_version"] == 1
     assert detail["repos"] == ["o/app", "o/skills"]
+    assert detail["covered_repos"] == ["o/app", "o/skills"]
     assert detail["prs"][0] == {
         "repo": "o/app",
         "number": 198,
@@ -305,6 +306,8 @@ def test_owner_scope_covers_every_repository_across_pages_and_merges_with_repos(
     assert [(p.repo, p.number) for p in snap.prs] == [("o/a", 2), ("o/b", 2), ("o/b", 9), ("x/extra", 31)]
     assert snap.numbers() == [2, 9, 31]
     assert snap.owners == ("o",)
+    # a repository without an open PR is covered too: its PRs are known to be closed
+    assert snap.covered_repos == ("o/a", "o/b", "o/empty", "x/extra")
     argv = runner.calls[0][0]
     assert argv[:5] == ["gh", "api", "graphql", "--paginate", "--slurp"]
 
@@ -416,3 +419,61 @@ def test_ssh_sink_remote_size_mismatch_keeps_the_last_good_file_and_cleans_up(tm
         sink.write("open-prs.json", b"[1, 2]\n")
     assert (tmp_path / "open-prs.json").read_text(encoding="utf-8") == "[201]\n"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["open-prs.json"]
+
+
+RECEIVER = Path(__file__).parents[1] / "deploy/open-prs-feed-receive.sh"
+
+
+class RestrictedKey:
+    """What sshd does for a key with a forced command: the client's command arrives only as SSH_ORIGINAL_COMMAND."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def run(self, argv: Sequence[str], stdin: bytes | None, timeout_s: float) -> RunResult:
+        import subprocess
+
+        done = subprocess.run(
+            ["sh", str(RECEIVER), str(self.directory)],
+            input=stdin,
+            capture_output=True,
+            timeout=timeout_s,
+            check=False,
+            env={"PATH": os.environ["PATH"], "SSH_ORIGINAL_COMMAND": argv[-1]},
+        )
+        return RunResult(done.returncode, done.stdout, done.stderr)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the receiver runs under POSIX sh on the node")
+def test_forced_command_receiver_accepts_the_two_feed_files(tmp_path: Path) -> None:
+    from pathlib import PurePosixPath
+
+    sink = SshAtomicSink(RestrictedKey(tmp_path), ["ssh"], "node-a", PurePosixPath("/ignored"), 5.0, True)
+    sink.write("open-prs.detail.json", b"{}\n")
+    sink.write("open-prs.json", b"[1, 2]\n")
+    assert (tmp_path / "open-prs.json").read_bytes() == b"[1, 2]\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["open-prs.detail.json", "open-prs.json"]
+    with pytest.raises(SinkError, match="not allowed"):
+        sink.write("other.json", b"x")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the receiver runs under POSIX sh on the node")
+@pytest.mark.parametrize(
+    ("command", "code"),
+    [
+        ("", 2),
+        ("sh -c id", 2),
+        ("open-prs-feed-put ../open-prs.json 2", 2),
+        ("open-prs-feed-put open-prs.json 2; id", 2),
+        ("open-prs-feed-put open-prs.json $(id)", 2),
+        ("open-prs-feed-put open-prs.json -1", 2),
+        ("open-prs-feed-put open-prs.json 9999999", 2),
+        ("open-prs-feed-put open-prs.json 7", 3),
+    ],
+)
+def test_forced_command_receiver_refuses_everything_else(tmp_path: Path, command: str, code: int) -> None:
+    (tmp_path / "open-prs.json").write_text("[201]\n", encoding="utf-8")
+    result = RestrictedKey(tmp_path).run(["ssh", command], b"[]", 5.0)
+    assert result.returncode == code
+    assert (tmp_path / "open-prs.json").read_text(encoding="utf-8") == "[201]\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["open-prs.json"]

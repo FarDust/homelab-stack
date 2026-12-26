@@ -27,7 +27,7 @@ resolves the expression to the text after it (see [the ADR](adr/swarm_interpolat
 | `main/traefik` (Grafana) | `grafana-dashboards/dist/<name>.json` for `cluster-operations-overview`, `ingress-reliability`, `swarm-workload-pressure`, `swarm-service-detail`, `observability-pipeline-health` | Rendered Grafana dashboard JSON whose `uid` equals the file name and that has at least one panel. Provisioned as Swarm configs scoped by `GRAFANA_CONFIG_VERSION`. | `examples/homelab-private/grafana-dashboards/dist/*.json` (one placeholder panel each) |
 | `main/traefik` (Prometheus) | `stacks/main/configs/prometheus/ingress_blackbox_targets.yaml` | Prometheus `file_sd` targets for the ingress control-plane probes (`monitor_group: ingress_control_plane`) using your real domain; the alerts in `alert.rules` and the Grafana alerting rules read those labels. | `.../prometheus/ingress_blackbox_targets.yaml.example` |
 
-The templates live under [`examples/homelab-private/`](../examples/homelab-private/). Copy the tree into your private
+The templates live under [`examples/homelab-private/`](https://github.com/FarDust/homelab-stack/blob/main/examples/homelab-private). Copy the tree into your private
 repository, drop the `.example` suffix and adapt each file. The dashboard placeholders already satisfy the checks, so a newcomer
 can deploy the stack with `cp -r examples/homelab-private/grafana-dashboards "$HOMELAB_PRIVATE_DIR/"` and replace them later.
 

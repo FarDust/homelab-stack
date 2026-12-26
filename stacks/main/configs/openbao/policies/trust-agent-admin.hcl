@@ -49,3 +49,7 @@ path "secret/data/services/zeus-brain/litellm" {
 path "secret/data/services/zeus-cheap/litellm" {
   capabilities = ["create", "update", "read"]
 }
+
+path "secret/data/services/android-signing/*" {
+  capabilities = ["create", "read"]
+}

@@ -2,7 +2,7 @@
 
 Quick reference for AI agents working on this infrastructure.
 
-Documentation index: [docs/README.md](docs/README.md).
+Documentation index: [docs/index.md](docs/index.md).
 
 ## Conventional Commits
 

@@ -74,3 +74,34 @@ tests:
       - eval_time: 15m
         alertname: HostLowSwapAvailable
         exp_alerts: []
+
+  # HostSwapFreeBelowGateFloor: SwapFree under 3 GiB (3221225472 bytes) for 10 minutes, on a host that has swap.
+  - interval: 1m
+    input_series:
+      - series: 'node_memory_SwapTotal_bytes{job="node-exporter",instance="frost-fang:9100"}'
+        values: '17179869184x20'
+      - series: 'node_memory_SwapFree_bytes{job="node-exporter",instance="frost-fang:9100"}'
+        values: '640679936x20'
+      - series: 'node_memory_SwapTotal_bytes{job="node-exporter",instance="enough:9100"}'
+        values: '17179869184x20'
+      - series: 'node_memory_SwapFree_bytes{job="node-exporter",instance="enough:9100"}'
+        values: '3221225472x20'
+      - series: 'node_memory_SwapTotal_bytes{job="node-exporter",instance="noswap:9100"}'
+        values: '0x20'
+      - series: 'node_memory_SwapFree_bytes{job="node-exporter",instance="noswap:9100"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HostSwapFreeBelowGateFloor
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HostSwapFreeBelowGateFloor
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              job: node-exporter
+              instance: frost-fang:9100
+            exp_annotations:
+              summary: Host frost-fang:9100 has under 3 GiB of swap free
+              description: "frost-fang:9100 has had less than 3 GiB of swap free for 10 minutes, the floor below which the CI job gate refuses jobs. Find what holds the swap: per-process VmSwap, and tmpfs pages (/dev/shm used well above Shmem in meminfo means swapped-out tmpfs files). Reclaim finished-lane scratch through node-retention shm-gc; a lock or lower concurrency is not the fix."

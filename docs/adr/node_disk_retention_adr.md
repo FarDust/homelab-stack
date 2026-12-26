@@ -24,7 +24,7 @@ Two measurement pitfalls found while building the tool: following a symlink or l
 
 Retention is a typed tool, `tools/node-retention` (uv, Python 3.13, pydantic-settings, Typer, Rich), with `plan` (dry run), `apply` and `guard` commands.
 
-Candidate-tree size and idle observations must be complete: if a discovered entry disappears or cannot be inspected or listed, return a typed `IncompleteTreeError` instead of silently reporting a partial size or older access time. Planning fails without producing a plan; an apply-time failure marks that candidate failed and does not delete it. This is conservative under concurrent churn, and a later retry can succeed after the tree stabilizes. Stale-file pruning completes its scan before removing any entry, then refreshes process references and rechecks each candidate inode, link count and timestamps immediately before unlink; a later removal failure records a failed operation with the completed paths and their estimated allocated bytes, although earlier removals cannot be undone. A process crash before the manifest update can still lose that partial record. The per-file process scans add overhead. A complete traversal and each use check are still point-in-time observations, not an exclusive lease against changes between checking and unlinking. Version 0.8.0 implements this rule; it does not by itself establish source provenance or authorize restarting a held retention timer.
+Candidate-tree size and idle observations must be complete: if a discovered entry cannot be inspected or listed, return a typed `IncompleteTreeError` instead of silently reporting a partial size or older access time. Since 0.14.5 an entry that disappears between the listing and its stat (or a subdirectory that disappears before it is listed) is evidence of activity, not an incomplete observation: it raises `TreeChangedError` and the tree counts as in use. Either way that one tree is kept for the run and the plan goes on with the other candidates (before 0.14.5 planning failed without producing a plan); a tree that changes during the removal checks is skipped as used, and any other apply-time failure marks that candidate failed and does not delete it. See "Trees that change while they are read (0.14.5)". Stale-file pruning completes its scan before removing any entry, then refreshes process references and rechecks each candidate inode, link count and timestamps immediately before unlink; a later removal failure records a failed operation with the completed paths and their estimated allocated bytes, although earlier removals cannot be undone. A process crash before the manifest update can still lose that partial record. The per-file process scans add overhead. A complete traversal and each use check are still point-in-time observations, not an exclusive lease against changes between checking and unlinking. Version 0.8.0 implements this rule; it does not by itself establish source provenance or authorize restarting a held retention timer.
 
 Mapped paths preserve undecodable filesystem bytes using surrogate escapes. An inaccessible process cwd, executable, descriptor set or mapping is unknown, not an empty reference set; the process scanner raises a typed error and retention fails closed. This does not prove that the observer has visibility into every process namespace. A host-scoped authorized observation and namespace coverage remain necessary before production adoption. Short-lived process disappearance can be skipped. A missing cwd or executable on a verified kernel thread or zombie is expected; the scanner still inspects its remaining references and rechecks its identity. Unknown process state fails closed; later opens and namespace changes remain outside the point-in-time scan.
 
@@ -42,7 +42,7 @@ Thresholds (all `NODE_RETENTION_*` settings):
 - Fail closed: a missing or unreadable ledger, or a malformed row (other than a final row still being appended or an old row, see "Tmpfs job trees"), stops the plan before any candidate exists; during `apply` it fails each remaining entry. The run is reported as failed in the metrics.
 - Path safety: a candidate lies strictly below a configured root (or is a configured cache unit), contains no `..`, and no ancestor is a symlink (`realpath` of the parent equals the parent); a file-by-file cache unit must not be a symlink itself. A tree that holds a mount point (`/proc/self/mountinfo`) or a Unix socket (tmux, ssh-agent, .NET diagnostics: their holders are invisible in `/proc/<pid>/fd`) is never removed. Roots under `/bin`, `/boot`, `/etc`, `/lib`, `/proc`, `/run`, `/sbin`, `/sys`, `/usr`, `/var/lib`, `/dev` (other than `/dev/shm`) or `/` itself are rejected at configuration time.
 - Protected images: `protected_image_refs` maps an image reference to its expected id (generic and empty by default; the node's private settings supply the real mapping, for example a CI cleanup helper that the recorder end-to-end runner starts with `--pull=never`, where a pruned image makes every cleanup fail and leaks root-owned scratch). `plan` and `apply` verify every reference before any image prune, and `apply` verifies again just before the prune. A reference that is missing or resolves to another id refuses the image prune, prints the reference, expected id and observed id, ends `plan` and `apply` with exit 1, and records the run as failed (manifest `protected_image_violations`, ledger `exit=1`, run metric). A lookup that fails for any other reason (daemon error, empty or malformed answer) raises `ImageLookupError` and aborts the run in `plan`, at the start of `apply` and in the per-entry recheck alike: the run ends failed (ledger `exit=1`, run metric) and the error reaches the caller, since an unknown image state is never read as intact. A docker timeout or a missing binary counts as a lookup failure too. The `start` ledger row is written before the first check, so an abort always leaves a `start` and a failed `end` row. An expected id must match `sha256:<64 hex>` (validated when the settings load), and an empty observed id is an error, so an empty answer can never equal an expected id. `verify-images` is the same check as a command so that any other image-pruning script on the node can gate on it. The Docker adapter refuses every argument list that contains `prune` (image, builder, system, container, volume or network) together with `--all` or `--volumes` (with or without `=value`) or any short-flag cluster containing `a` (`-a`, `-af`, `-fa`, `-a=true`); only dangling images and aged build cache are pruned. The legacy node script `docker-safe-prune.sh` (`image prune --filter until=24h`, no `-a`) is not part of this repository: it must call `verify-images` before pruning and must never gain `-a`. Tests: `tools/node-retention/tests/test_protected_images.py`.
-- Checked exception, `stacks/main/maintenance.yml`: its scheduled job runs `docker system prune -f --filter until=72h` and `docker builder prune -af`. Neither can remove a tagged protected image: `system prune` without `-a` removes only dangling images, and `builder prune -a` removes build cache, not images. The stack does not call `verify-images`, so a drifted protected image is not reported there; wiring that call is tracked in a follow-up issue. Adding `-a` to the system prune, or `docker image prune -a`, would break the protection and needs the guard first.
+- Checked exception, `stacks/main/maintenance.yml`: its scheduled job runs `docker system prune -f --filter until=72h` and `docker builder prune -af`. Neither can remove a tagged protected image: `system prune` without `-a` removes only dangling images, and `builder prune -a` removes build cache, not images. Since 2026-12-23 the job also reads the `verify-images` answer (issue 123, amendment 0.17.0) before it releases or prunes anything, so a drifted protected image stops both prune paths. Adding `-a` to the system prune, or `docker image prune -a`, would break the protection; tests in both places reject it.
 - Protected without exception: `journey-rollback`, `jt-dumps`, the job ledger, Pterodactyl data, Olympus staging, the CI queue's `queue-archives`, everything the policy does not name. Unidentified paths are never candidates.
 
 Mechanics:
@@ -104,7 +104,7 @@ Two changes, both in this tool (the gate has no repository of its own and calls 
    - any tree untouched for `shm_idle_hours` (24 h): removed whatever its lane does;
    - any tree untouched for `shm_idle_minutes` (120 min): removed when its lane (longest ledger `who` that prefixes the tree name) has no job running or deferred; a tree no ledger lane owns is kept like an active lane until the 24 h ceiling; a job counts while the last row of its id is not `end`/`refused` and its pid is alive; note rows never end a job;
    - cap: when the directory exceeds `shm_cap_gib` (8 GiB) after those removals, the oldest trees idle for at least `shm_cap_min_idle_minutes` (10 min) go first until it fits, trees whose lane has no running job before trees of active or unknown lanes.
-2. Ledger tolerance: a malformed row is skipped when its own `ts` is older than `ledger_malformed_tolerance_hours` (48 h), because an old row cannot describe a running job; the run prints the skipped line numbers. A recent row, or one without a readable `ts`, still fails closed. The ledger file is append-only and is not edited.
+2. Ledger tolerance: a malformed row is skipped when its own `ts` is older than `ledger_malformed_tolerance_hours` (48 h), because an old row cannot describe a running job (superseded: age alone is no proof, see amendment 0.17.0); the run prints the skipped line numbers. A recent row, or one without a readable `ts`, still fails closed. The ledger file is append-only and is not edited.
 
 Entry points: `node-retention shm-gc [--dry-run] [--json]` plans and applies only the tmpfs rules; the gate's end hook runs it after every job (detached, bounded), and `node-retention guard` runs it on every 10-minute timer tick (no new timer: the existing guard unit covers it). `apply` includes the same rules in its six-hourly run. Every run that removes trees writes the manifest to the state directory before deleting and one ledger note row (`kind: tree-gc`, `gc_removed` with tree, MB, age and reason, `manifest`) so lanes read what disappeared and why. Thresholds are `NODE_RETENTION_SHM_*` settings (`deploy/node-retention.env.example`).
 
@@ -453,6 +453,35 @@ including the value never appearing in the message, a missing `pid` that still p
 rows with and without the age tolerance, a complete final row without newline, and R16b through the planner and the
 applier).
 
+**Amendment 0.17.0 (2026-12-23): proof for old malformed rows, PRs by repository, the image answer as a metric.**
+
+1. *Old malformed rows (issue 169).* The tolerance skipped every malformed row older than 48 h. A job may run for longer,
+   so skipping its `start` row removed the only protection of its directory. An old row is now skipped only with a proof
+   that it hides no job: the row itself is an `end` or `refused` row, or a later valid `end` or `refused` row names its id.
+   A line that is not JSON may hold several torn rows, and each needs its own proof (since 0.17.1 they are counted by `{`,
+   because a row can be torn before its `ts`). Without proof the read fails closed as for a recent row. Recovery: append an `end` row with the id of the malformed row once the job is known to have ended;
+   for a row whose id is lost, move the line to a side file after checking the node's processes. Replayed on the build
+   node's ledger (70,600 lines) the rule skips the same three rows as before, all torn `end` rows. Alternatives: a longer
+   tolerance (moves the limit, keeps the bug); treating the row's path as running for ever (a torn row may have no path).
+2. *PRs by repository (issue 142).* A PR number protected directories of every repository. The feed's detail file now lists
+   the repositories it covers (see [open_prs_feed_adr.md](open_prs_feed_adr.md)), and a reference is matched exactly when
+   its repository is known: the ledger row's new optional `repo` field (`owner/name`), `owner/name#12` in the text, or a
+   name whose part before the number is exactly a covered repository (`<repo>-pr12-<sha>`). Anything else, a repository
+   the feed does not cover, rows that disagree, or a missing, stale or malformed detail file falls back to the number
+   alone, the keeping side. Since 0.17.1 this also holds when the directory name matches a covered repository. Free text
+   in front of a number is not read as a repository, because a wrong guess would release a directory whose PR is open. Gate runners get the benefit by writing `repo` in their start rows.
+3. *Image answer (issue 123).* `guard` publishes the `verify-images` result as `node_retention_protected_images_ok` (0 on
+   a violation or a failed lookup) every 10 minutes. The maintenance stack's `image-retention.sh` reads it before it
+   releases or prunes images and stops when the value is not 1, the gauge is missing or the check is older than an hour.
+   A node without the file has no node-retention and no protected images, so the job runs there as before. Alternatives:
+   running the tool inside the maintenance container (it needs Python and the node's private settings there); a second
+   copy of the protected list in the stack (two lists drift). Rollout order: node-retention 0.17.0 first, then the
+   `disk-cleanup` service; the other way round the job refuses to prune until the gauge appears.
+
+Verification: `tests/test_ledger_schema.py` (planner and applier with an old malformed start row, each torn shape),
+`tests/test_root_floor.py` (one number in two repositories, unknown prefixes, disagreeing rows, a degraded detail file),
+`tests/test_protected_images.py` (the gauge) and the repository's `tests/test_image_retention_script.py` (the gate).
+
 **Verification.** `tests/test_ci_job_custody.py` (decision-inbox as a job root, trees without custody reported once and
 never candidates, unpreserved or unknown custody kept, no adapter takes nothing, write during the check, apply
 re-checks, notices in the manifest, ledger row and metrics, the empty step list, the 3 and 1 day defaults, and
@@ -487,3 +516,356 @@ unreadable `/proc` entries: rejected, an unobserved process may hold a job dir o
 
 **Verification.** `tests/test_deploy_units.py`; on the node the guard run exits 0, `node_retention_last_run_success`
 is 1 and `node_retention_root_free_bytes` stays at or above the floor over 24 hours of CI bursts.
+
+## Stray tmpfs entries (0.13.0)
+
+Context: the tmpfs rules judged only the job trees. Entries that jobs wrote directly under `/dev/shm` were never
+collected and stayed in RAM and swap for days.
+
+Decision: `shm-gc` judges directories directly under `/dev/shm` that belong wholly to the service user: removed after
+48 h without a read or write (longer than the `relatime` update interval), behind the same open-file, container-mount, socket, running-job and Git custody gates as the job trees.
+Job trees, lane temp roots, semaphores, other rules' roots, symlinks, plain files (possibly the only copy of an archive) and trees holding other users' files
+are excluded. An empty `NODE_RETENTION_SHM_STRAY_ROOT` disables the rule.
+
+Alternatives: asking every job to clean up (already the rule, and the leftovers are what remains of it); a size cap
+only (leaves small leftovers forever). Consequence: a directory used as storage under `/dev/shm` disappears after two days.
+Verification: `tools/node-retention/tests/test_guard_backoff_and_strays.py`.
+
+## Idle time ignores the collector's own reads (0.14.0)
+
+Context: on a build worker a timer run of `shm-gc` reported 0 candidates and 78 skipped while about 40 tmpfs trees had
+seen no write for more than 48 h, held no open file, cwd or mount, and named no running job; a manual cleanup then
+returned about 1.9 GB of swap. The skipped trees read as "used N h ago". Reproduced on the node: a tree whose every
+timestamp was 72 h old read as 0.0 h idle right after one `GitCustody.unpreserved_work` call. The check hashed each
+tracked file with a plain `open`, and git itself read `.git/{config,HEAD,index,refs,objects}` and every `.gitignore`;
+on a `relatime` mount each first read refreshes the atime, and `TreeStats.newest_ts` counts file atimes. The section
+"Tmpfs collection apart from the root hold" had handled this within one run (`activity_baseline_ts`), but not across
+runs: whenever a run judged a tree without removing it (a dry run or `plan`, a tree kept by custody, an interrupted
+apply), the next runs saw a fresh read and kept it for another full 24 h or 48 h window, and the check then repeated.
+
+Decision: the collector's reads do not move the idle clock. (1) Custody hashing opens with `O_NOATIME`, like
+`read_record` already did; for another user's file the kernel refuses it (EPERM, the collector holds no `CAP_FOWNER`)
+and the file is opened plainly; any other error stays an error and the custody is unknown. (2) `LocalFileSystem.stats`
+counts Git metadata (files below a `.git` directory, the `.git` file of a linked worktree or submodule, `.gitignore`,
+`.gitattributes`, `.gitmodules`) by mtime only,
+because git reads it on every command and offers no way to read without updating atimes. (3) Each run prints its skip
+reasons grouped by rule with a count and an example path (the ten largest groups, then an "N more groups" line), so
+the journal shows why entries were kept. The new output is a backward-compatible addition, so the release is 0.14.0.
+
+Alternatives: restoring atimes with `utime` after the check (needs ownership too, changes ctime, and would erase a
+genuine read made during the check); persisting a per-tree record of the atime the collector caused (state that can go
+stale and that hides a genuine read within the `relatime` interval); judging idle by mtime only (drops the read signal
+that protects a tree used read-only, such as a venv); granting `CAP_FOWNER` (write power over every file's metadata).
+
+Consequences: every keep rule is unchanged (open file or cwd, container mount, socket, running job of the ledger, a
+write anywhere or a read of a work-tree file, Git custody). A read-only git command run by a job (`git log`) no longer
+counts as a use on its own; a job still running is protected by the process scan and the ledger. Residual: tracked
+files that belong to another user (written by a root container) are still opened plainly. Under `relatime` a plain
+read refreshes an atime only when it is older than the mtime or older than 24 h, so the rules with short idle windows
+(dead pid 1 h, finished lane 120 min, the cap) are unaffected: the first check refreshes the atime and the next ones
+within 24 h do not. The 24 h ceiling (rule 2) is affected: its gate opens exactly when the atime turns 24 h old, the
+custody check then reads the foreign-owned file and refreshes it, and the tree is kept for another 24 h, repeatedly.
+Such a job tree is therefore collected only by the shorter rules or the cap, never by the ceiling alone; it shows in
+the grouped skip reasons as "used N h ago, gate 24 h". Stray trees are not affected because the stray rule only takes
+trees owned throughout by the collector user.
+
+Verification: `tools/node-retention/tests/test_self_read_idle.py` (O_NOATIME and the EPERM-only fallback; Git metadata, including the `.git` file of a linked worktree and a submodule,
+by mtime only; a real custody check leaves the idle clock where it was on a filesystem that records reads; a tree
+judged by one run is still a candidate on the next; and with the real filesystem and custody adapters an idle tree
+stays kept for a live process, a container mount, a recent write or work-tree read, a running job's ledger row and
+unpushed work). On the node: the grouped skip reasons of the timer runs no longer list idle trees as "used 0.0 h ago".
+
+## Container mount scan races (0.14.1, wording and hardening 0.14.2)
+
+Context: the mount scan ran `docker ps -aq` and then one `docker inspect` over every id. On a build worker where short
+job containers start and stop all the time, a container removed between the two calls made the daemon answer
+`error: no such object: <id>` and the whole inspect exit 1, although it still printed the other containers' mounts.
+The scan raised, the apply entry failed and the guard unit failed on consecutive runs; nothing was deleted, but nothing
+was collected either.
+
+Decision: a removed container mounts nothing, so that one answer is tolerated, and nothing else. When `docker inspect`
+exits non-zero and every stderr line is "no such object/container" for an id the scan asked about (current and older
+CLI wordings), those ids are dropped and the remaining ids are inspected again on their own; the output of the failed
+call is not used. The scan then lists containers again and inspects any id it has not seen, until a listing brings
+nothing new, so a container created during the scan is read too. The inspect runs with `--type container`, so an id
+can never resolve to an image, network or volume. `MountScanError` is raised, and the run fails closed as before, for:
+an inspect that exits non-zero with any other stderr line, with empty stderr, or naming an id the scan did not ask
+about; a listing (`docker ps -aq`) that exits non-zero; a listing or inspect that times out or cannot be started; and
+a listing that still brings new ids after 5 rounds. (In 0.14.1 a failing or timed-out listing still raised the raw
+`CalledProcessError` or `TimeoutExpired`; it failed closed, but not with this type. 0.14.2 wraps it.)
+
+Alternatives: ignoring the exit status and using whatever stdout printed (a daemon error would read as "no mounts",
+which would make mounted paths deletable); inspecting one container per call (one process per container on every run,
+and the same error handling is still needed); `docker events` to follow changes (a long-lived subscription for a
+10-minute timer).
+
+Consequences: the guard and apply runs no longer fail because a job container finished during the scan. A container
+removed during the scan is not protected, which is correct because its mounts no longer exist. Verification:
+`tools/node-retention/tests/test_docker_mount_scan.py` (removal before the inspect in three CLI wordings, removal
+between retries, creation during the scan, another daemon error, a mixed error, an unknown id, an inspect exit with
+empty stderr, a listing that never settles, an inspect timeout, a listing that exits non-zero, times out or cannot be
+started, and `--type container` on every inspect); on the node, the guard unit result after the deploy. Known gap,
+unchanged: the mount snapshot is taken before removal, so a container created between the scan and the removal is not
+seen. The running-job ledger check and the open-file scan run before the mount scan, so they protect at their own
+point in time and do not close that window; the race is unchanged by 0.14.1 and 0.14.2.
+
+## Process scan races (0.14.3)
+
+Context: the process scan reads `/proc/<pid>/{cwd,exe,fd,maps}` for every pid. For a pid with no cwd or exe link (a
+kernel thread or a zombie) it recorded `(state, start time)` from `/proc/<pid>/stat` as the identity and failed the run
+with `IncompleteProcessScanError: process identity changed during scan` when the second read differed. A kernel worker
+is a live task whose scheduler state moves between idle, running and uninterruptible from one read to the next, so on a
+busy build worker about a third of the tmpfs collections and some guard runs failed on kernel worker pids (low pids and
+dynamically created `kworker` pids alike). A zombie reaped during the scan failed too ("cannot verify process state"),
+and a task in the middle of exiting (links already gone, not yet a zombie) failed with "process reference vanished".
+Nothing was deleted, but nothing was collected either, and tmpfs pressure stayed up.
+
+Decision: the identity of a process is its start time (clock ticks since boot), which only pid reuse changes. The
+scheduler state is not identity, and neither is the command name: a kernel worker's name carries the workqueue it is
+serving (`kworker/1:1H-kblockd`), so it changes for the same task. Each pid is read in one pass that records the start
+time first and checks it again whenever a reference is missing and at the end:
+
+- the stat file answering ENOENT or ESRCH means the process exited: what the pass saw is kept (a dead process's paths
+  can only protect more) and the scan moves on;
+- a different start time means the pid was reused: the pass is discarded and the pid is read again from the start, so
+  the new process is read rather than assumed gone;
+- a missing link on a live task that is neither a kernel thread nor a zombie (an exit in progress) is read again too;
+- after 3 passes on one pid that never settle, the scan raises `IncompleteProcessScanError` and fails closed as before.
+
+Permission errors and an unreadable or malformed stat file still fail closed at once; they are not races.
+`ProcProcesses` moved to its own module, `adapters/proc_processes.py`.
+
+Alternatives: retry the whole run (the guard unit would still report failure, and a busy node may never produce a
+stable full pass); drop the identity check (a reused pid would mix two processes' references and could hide the new
+one's); compare the command name as well (rejected for the kernel worker renaming above); retry without a bound
+(a pid that keeps changing would stall the timer).
+
+Consequences: tmpfs collection and the guard no longer fail on ordinary kernel thread activity and process exits. The
+scan still observes each process at a point in time, and an unreadable `/proc` still fails closed. Verification:
+`tools/node-retention/tests/test_proc_process_scan.py` (a kernel thread changing state during one pass, an exit during
+the scan, a pid gone before it is read, a zombie reaped during the scan, an exit in progress settling on the second
+pass, pid reuse reading the new process and dropping the old one's paths, a pid that never settles failing closed after
+the bound, a live user task without links failing closed, stat parsing including a non-ASCII command name); on the
+node, the shm-gc and guard unit results after the deploy.
+
+## Zombie thread-group leaders (0.14.4, thread retry bound and known limits 0.14.5)
+
+Context: when a process's main thread calls `pthread_exit` while other threads keep running, the leader's
+`/proc/<pid>/stat` reads `Z`. Its cwd and exe links are gone, its `fd` directory lists nothing and its `maps` is empty,
+because the leader released its own file table, filesystem context and address space; the threads still hold theirs.
+The scan accepted such a leader as a linkless zombie and returned no paths for the whole process, so a tree held open
+only by a surviving thread looked unused and could be removed while in use. This predates the 0.14.3 change; the 0.14.3
+review found it.
+
+Decision: when a pid's last read in a pass shows a zombie (not a kernel thread), the scan lists `/proc/<pid>/task` and
+reads every thread's cwd, exe, descriptors and mappings with the same rules as a process: a thread that is gone or a
+zombie holds nothing, and a live thread whose references cannot be read is unsettled. An unreadable `task` directory
+fails closed at once. The check uses the last read, so a leader that exits while its own references are being read
+still has its threads read. A whole zombie process (every task `Z`) holds nothing, as before.
+
+Since 0.14.5 each thread has its own retry bound (3 reads, like a pid): a thread caught between running and gone, which
+a busy thread pool produces all the time, is read again on its own instead of restarting the whole pid, so thread churn
+in one process cannot use up the pid's bound. A thread still unsettled after its bound fails the scan closed, naming the
+thread (`/proc/<pid>/task/<tid>`).
+
+Alternatives: read `/proc/<pid>/task/*` for every process (it would also cover the limitation below, but the process
+scan runs again before every single stale-file removal, and on a build worker with thousands of threads that multiplies
+its cost); treat a zombie leader as unknown and fail closed (correct but would fail every run while such a process
+exists, which some runtimes do on purpose); one bound for the pid and its threads together (0.14.4: thread churn in a
+large pool could fail the scan with nothing wrong).
+
+Known limitation: for a process whose leader is alive, only the leader's view is read. A thread that called
+`unshare(CLONE_FILES)` or `unshare(CLONE_FS)`, or was created by `clone` without `CLONE_FILES` or `CLONE_FS`, can hold a
+descriptor or a working directory that the leader's `fd` and `cwd` do not show. Ordinary thread libraries (pthreads,
+language runtimes) share both, so this needs a process that unshares on purpose; the running-job ledger check and the
+idle-time rule (a tree written or read recently is kept) still apply to such a tree, and `inspect-handles` (lsof) is
+available to check one by hand. A zombie leader's threads are read one by
+one, so the limitation does not apply there.
+
+Consequences: a process whose leader exited keeps its trees protected through its threads. Verification:
+`tools/node-retention/tests/test_proc_process_scan.py`: a zombie leader with a live thread holding a path, a leader that
+exits during its own read, a whole zombie process, an unreadable `task` directory, a live thread whose references cannot
+be read (fails closed naming the thread), a thread caught exiting and read again without rereading the process, a thread
+that exits during the read, and a real-kernel test (Linux) where a probe's main thread calls `pthread_exit` while a second
+thread holds a file open in a scratch tree: the zombie leader's threads must report the file, and the whole-process
+scan must either report the tree in use (with the unit's capabilities or as root) or fail closed (unprivileged: the
+zombie leader's own `fd` directory is unreadable), never report it unused.
+
+On-node probe, 2026-12-08, build worker, the same probe scanned with `systemd-run` under the unit's own security
+settings (`User=` the unit user, `AmbientCapabilities=` and `CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH`,
+`NoNewPrivileges=yes`), the 0.14.3 code taken from its release tag:
+
+```text
+probe: leader Z, tasks Z S
+leader fd entries visible with the unit's capabilities: 0
+live thread fd entries pointing into the tree: 1
+0.14.3 (tag source) (no thread read): tree in use = False
+0.14.4 (deployed) (reads threads): tree in use = True
+```
+
+## Trees that change while they are read (0.14.5)
+
+Context: the tree walk lists a directory and then stats each entry. A job that renames or removes a temporary file
+between the two (for example a peak-memory sampler rewriting its `.cpeak.n` file) made the stat answer ENOENT. The walk
+raised `IncompleteTreeError`, planning aborted, `shm-gc` failed, and the guard unit failed with it although the root
+filesystem was above its floor: six times on one build worker between 2026-12-04 and 2026-12-08, across versions. No
+tree was deleted, but no tmpfs was collected on those runs either.
+
+Decision: a vanished entry is evidence that something is working in the tree, not an unknown. Below the tree's root, an
+entry that answers ENOENT to its stat, or a subdirectory that answers ENOENT when it is listed, raises
+`TreeChangedError` (a subclass of `IncompleteTreeError`), and the tree is recorded as "changed while it was read, in
+use" and kept for the run. Every other error (EACCES, EIO, the tree's root itself missing) still leaves the tree
+unknown: it is recorded as "unreadable while judged, kept" and also kept. In both cases only that tree is affected: the
+tmpfs job trees, strays, pytest scratch runs and every path judged by the planner's gate go on with the other
+candidates, so one tree cannot fail `shm-gc` or the guard. At apply time a tree that changes during the removal checks
+is skipped as used (`skipped_recent`), not failed; a removal that fails for any other reason after it was planned is
+still a failed entry and fails the run, because an action that was decided did not happen.
+
+Alternatives: retry the walk (a busy job keeps changing its tree, and a retry only moves the race); ignore the vanished
+entry and finish the walk (the newest timestamps could then come from older files and make an active tree look idle);
+keep failing the run (the previous behaviour: correct but it stopped all collection whenever any job was busy).
+
+Consequences: a busy job keeps its tree, as it should, and the rest of tmpfs is collected on the same run. An
+unreadable tree no longer stops the run; it is visible in the skip list instead of as a failed unit. Verification:
+`tools/node-retention/tests/test_tree_changes_while_read.py`: an entry removed between listing and stat and a
+subdirectory removed before it is listed raise `TreeChangedError` on the real filesystem, a missing root stays an
+unknown, a changed or unreadable job tree is kept while another is collected, a tree that changes during the removal
+checks is skipped without failing, and the guard succeeds above the floor with one changing tree.
+
+## Guard back-off (0.13.0)
+
+Context: with the root floor violated and nothing to free on that filesystem, the 10-minute guard repeated a full
+plan, including Docker's disk usage report, with no possible effect.
+
+Decision: after such a successful run the guard waits 6 h or until free space drops another 512 MiB, and never waits
+below 2 GiB free. The scheduled `apply` is
+unchanged, and the free-space metric and its alert still publish every 10 minutes. Alternative: lowering the floor,
+which would silence the alert that reports the real condition. Verification: the same test file.
+
+## Build output in non-git job dirs (0.15.0, 2026-12-08, review 2026-12-22)
+
+Context: CI job trees unpacked without `.git` are kept whole by the custody rules, so their Flutter build output
+(`build`, `.dart_tool`) accumulated for more than a week and the root filesystem fell under its floor while the guard
+planned nothing.
+
+Decision: a `build-output` rule, active by default, below the CI job roots and non-kept scratch roots. A candidate is a
+directory holding `pubspec.yaml` and `pubspec.lock` with no `.git` at it, above it up to the root, or inside its output.
+Nothing in the project may have been written for 48 h or read for the idle window, and at least 32 MiB must be
+removable. A running ledger job, a mount point, an open file, or a process or container mount at the project or one of
+its folders below the root keeps it. Only `build` and `.dart_tool` content goes; `build/app/outputs` (APK, AAB, R8
+mapping, in any module) and any `*.apk`, `*.aab`, `*.apk.idsig`, `*.ipa`, `*.symbols`, `mapping.txt` or
+obfuscation map JSON stay. Folder times are restored after each removal so the other age rules are not reset, and a job
+dir the floor step-down takes whole (existing rule) replaces the build-output entries inside it. A folder that cannot
+be listed is reported and passed over. A bare Git repository in the output keeps the project, and protected paths inside
+it stay. The ledger and activity checks repeat after the apply-time scans. The manifest lists every removal and kept artifact before
+anything is deleted, `plan` and the journal show the same list, and `apply` repeats the checks, removes only the listed
+paths and verifies the kept artifacts afterwards. The rule runs on every `apply`, above or below the floor, because the
+output is rebuildable and idle; it does not need pressure to justify it.
+
+Alternatives: removing the whole job dir (rejected: sources there have no custody); only under the floor (rejected:
+the floor was already violated when this was found, and idle output has no value); also `node_modules`, `.venv` and
+`target` (not taken: some are deployed runtimes used in place; add a kind when evidence shows it accumulating); `git
+clean` or `flutter clean` (the trees have no Git, and `flutter clean` deletes the artifacts and needs the SDK).
+
+Consequences: a later build in such a tree starts cold. A project written by nothing but still wanted for its web
+output loses it after 48 h; release web bundles belong in an artifact store. `NODE_RETENTION_BUILD_OUTPUT_ENABLED=false`
+turns the rule off. Verification: `tools/node-retention/tests/test_build_outputs.py`; on the node, `plan` and the
+apply manifest after deployment.
+
+## Framing retention writes (0.15.1, 2026-12-20)
+
+Context: Retention and JRA publish to the same local append-only ledger. A previous partial append could join the next
+retention event into one malformed line. Recent corrupt rows block guarded cleanup because they may carry evidence of an
+active job. The reader accepts empty framing lines and keeps physical line numbers when diagnosing corrupt records.
+
+Decision: Emit the leading newline, the unchanged JSON object and the trailing newline with one write on a local
+`O_APPEND` descriptor. Preserve the existing record schema and configured ledger. An unsuccessful or partial write
+raises a typed error and the next writer supplies its own boundary. Keep the original fragment so the retention reader
+continues applying its existing malformed-row policy. No second repair write races with another writer.
+
+Alternatives: The existing JRA CLI validates admission events and bounds their payload. Retention's `io-light` start
+describes a cleanup run without claiming a JRA admission envelope. Its tree GC note can carry multiple removal
+diagnostics. Reusing the admission command would require a new compatible observer interface or lose evidence. Use the
+same framing protocol through the standard native file API until there is a compatible publisher interface. Inspecting
+the tail before appending races with another writer. A lock or replacing the file disturbs independent writers.
+
+Consequences: Framing adds blank lines. Retention's reader already skips them, but older JRA readers take fixed physical
+tails of 12,000 lines for live jobs, 400 for free-core estimation and 4,000 for reports. Those readers can lose recent
+records sooner even when the JSON still parses. The compatible JRA reader uses logical records and fails closed when
+its bounded scan cannot establish the window. This change preserves retention's manifest, event data and read policy.
+
+Rollout: Deploy the JRA reader with logical windows and fail-closed admission first. Before enabling framed writes,
+verify it on isolated legacy, framed and mixed ledgers, including recovery from extra blank lines and admission
+refusal when the bounded scan is insufficient. Roll out the compatible writer release to both Retention installations
+(the apply/guard runtime and the dedicated tmpfs collector) and verify each unit and its ledger events independently.
+Full protection requires every remaining writer of the shared ledger to use the new framing. If either writer needs
+a rollback, keep the compatible JRA reader installed. Earlier framed rows remain readable only with the correct
+logical horizon, even after a writer rolls back.
+
+Verification: `tools/node-retention/tests/test_ledger_schema.py` covers a torn legacy/JRA row before a retention
+append, a short retention append before a framed successor, physical line diagnostics and failed writes.
+
+## Regenerable subtrees and finished-lane directories (0.16.0, 2026-12-22)
+
+Context: on a CI build node swap sat at 15.7 of 16 GB and the job gate refused a declared 5 GB job after its whole
+admission window (`SwapFree 611 MB < 3072 MB`, exit 75). About 4.8 GB of that swap was tmpfs pages: files under
+`/dev/shm` are swap-backed, and memory pressure pushed finished lanes' scratch there, where it sat cold. Two gaps in
+`shm-gc` explained why the hourly collector left it: (1) a tree holding a bare Git repository or unpushed refs is kept
+whole by source custody, although most of its bytes were a regenerable `.venv` or test scratch; (2) directories
+directly under `/dev/shm` followed only the 48 h stray window, however clearly their lane had ended, and the stray
+rule also kept the custody-guarded ones whole. The gate itself behaved as designed (`gate_admission_rules_adr.md`).
+
+Decision. (1) A tree kept because source custody found work kept nowhere else (not one whose custody is unknown)
+gives up its regenerable subtrees: directories named in `shm_regenerable_names` (`.venv`, `node_modules`,
+`.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `pytest-of-*`; runner-specific names such as a test base temp are added
+through `NODE_RETENTION_SHM_REGENERABLE_NAMES`), found by the `FileSystem.find_dirs` port at most six levels down,
+outermost only, never inside `.git`, through a link or onto another filesystem mounted in the tree, and at least
+16 MiB; the names are validated (no path, `.git` or catch-all glob). The cap pass never reclaims parts: a tree it
+reaches for size goes whole or stays. Each subtree goes through the planner's gate
+again (idle window of the rule that reached the tree, open file, container mount, running job, socket) and through its
+own custody check, so a repository nested in it keeps it, and the applier repeats both just before removal. Bare
+repositories, refs, bundles, receipts and evidence beside the subtree stay. A tree held open by a process, of a running
+lane, or with unknown custody gives up nothing. (2) A directory directly under `/dev/shm` whose name starts with a
+finished lane of the job ledger uses the job-tree window (`shm_idle_minutes`, 120), and one whose name carries a pid
+(`<label>-<pid>` or `<label>-<pid>-<suffix>`, the pid directly after the label, 5 to 7 digits up to `pid_max`) that no longer exists uses `shm_dead_idle_hours` (1). Every
+other directory keeps the 48 h window. Ownership, symlink, socket, running-job and custody checks are those of the
+stray rule. (3) The `HostSwapFreeBelowGateFloor` alert fires when `SwapFree` stays under 3 GiB for 10 minutes, the
+floor the gate itself uses; it reads the node exporter, so no exporter or metric code was added (library-first).
+
+Alternatives: deleting a whole custody-kept tree after pushing or bundling its refs elsewhere (the commits were on no
+remote; the evidence is not ours to discard); matching `.venv` by name without a custody check of the subtree (a
+repository nested in a dependency directory is already a tested custody case); a shorter stray window for every
+directory (a read refreshes an atime only once per day under `relatime`, so a reader could be missed; the lane and pid
+signals are exact); a `tmpfs` size cap on `/dev/shm` itself (changes every job's behavior and fails writes instead of
+reclaiming cold pages); an alert on tmpfs share inside the rule (the node exporter has no per-tree share, the
+description names the check).
+
+Consequences: a custody-kept tree stays on tmpfs with its repositories and evidence, and its next run recreates the
+venv with `uv sync`. A directory named `<lane>-<anything>` of a finished lane loses its window from 48 h to 2 h, so jobs
+that park results there must write them elsewhere; the ledger lane must be known for the shortcut, and an active lane
+keeps the 48 h window. A pid-like number in a name (5 to 7 digits) reads as a dead creator: the 1 h window still needs
+no open file, mount or running job, and custody keeps any repository work.
+
+Verification: `tools/node-retention/tests/test_shm_regenerable_and_lane_dirs.py` (the cases above, the real
+`LocalFileSystem.find_dirs` and `GitCustody` on a bare repository), `tests/prometheus/low-swap-alerts.test.yml` (promtool).
+On the node after deployment: `node-retention shm-gc --dry-run` lists the subtrees with reason "regenerable subtree of a
+tree kept for source custody"; SwapFree is recorded over 24 h before and after.
+
+## Repeated scans (0.16.2, 2026-12-23)
+
+Context: the CI gate refused jobs on I/O pressure. A process sampler caught `guard` reading `/tmp/frost-shm-relocated-*`,
+on the hard disk, at up to 9.8 MB/s while that volume was busy for the whole sample. Two causes were found. A cache owned
+by another user failed to prune on each run, and any failed entry cleared the back-off of 0.13.0, so the full plan ran
+about every 12 minutes. The custody check followed links in the tmpfs job root into trees that had been moved to disk.
+
+Decision: a failed entry does not clear the back-off; a failure large enough to move the floor is already counted as
+reclaimable. Files of another user are not proposed unless this user owns their directory and can remove
+them. A link in the job root is reported as skipped and never read.
+
+Alternatives: caching custody results (rejected: a stale result could cover a tree that changed); a longer timer
+(rejected: it hides the cause and delays tmpfs collection).
+
+Consequences: relocated trees and the links to them need their own review, because no rule collects them. A failed entry
+of 64 MiB or more on the root filesystem still repeats the scan, because removing it could move the floor. Not explained by this change: a burst
+at 20:43Z the same day came from a user session, not from these units. Verification: `test_repeated_scans.py`, and the
+guard journal and I/O pressure on the node after deployment.

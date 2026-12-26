@@ -27,3 +27,11 @@ def test_graphify_key_cache_read_is_exact_and_broad_service_path_stays_write_onl
         "read",
     )
     assert capabilities["secret/data/services/*"] == ("create", "update")
+
+def test_android_signing_custody_only_grants_create_and_read() -> None:
+    capabilities = _policy_capabilities()
+
+    assert POLICY_PATH.read_text().count('path "secret/data/services/android-signing/*"') == 1
+    assert capabilities["secret/data/services/android-signing/*"] == ("create", "read")
+    assert capabilities["secret/data/services/*"] == ("create", "update")
+    assert capabilities["secret/data/services/postgres/*"] == ("create", "update", "read")

@@ -1,0 +1,58 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 1m
+tests:
+  # Replicating and close behind: nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'pg_replication_slot_slot_is_active{job="keycloak-db-exporter",slot_name="keycloak_standby"}'
+        values: '1x30'
+      - series: 'pg_replication_slots_pg_wal_lsn_diff{job="keycloak-db-exporter",slot_name="keycloak_standby"}'
+        values: '250000x30'
+    alert_rule_test: &quiet
+      - {eval_time: 25m, alertname: KeycloakDbStandbyNotStreaming, exp_alerts: []}
+      - {eval_time: 25m, alertname: KeycloakDbReplicationLagHigh, exp_alerts: []}
+      - {eval_time: 25m, alertname: KeycloakDbReplicationUnknown, exp_alerts: []}
+
+  # Standby gone for 5 minutes, for example a redeploy: nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'pg_replication_slot_slot_is_active{job="keycloak-db-exporter",slot_name="keycloak_standby"}'
+        values: '1x5 0x5 1x20'
+      - series: 'pg_replication_slots_pg_wal_lsn_diff{job="keycloak-db-exporter",slot_name="keycloak_standby"}'
+        values: '250000x30'
+    alert_rule_test: *quiet
+
+  # Standby gone and WAL piling up.
+  - interval: 1m
+    input_series:
+      - series: 'pg_replication_slot_slot_is_active{job="keycloak-db-exporter",slot_name="keycloak_standby"}'
+        values: '0x30'
+      - series: 'pg_replication_slots_pg_wal_lsn_diff{job="keycloak-db-exporter",slot_name="keycloak_standby"}'
+        values: '134217728x30'
+    promql_expr_test:
+      - expr: count by (alertname, alertstate, slot_name) (ALERTS{alertname=~"KeycloakDb.*"})
+        eval_time: 15m
+        exp_samples:
+          - {labels: '{alertname="KeycloakDbStandbyNotStreaming",alertstate="firing",slot_name="keycloak_standby"}', value: 1}
+          - {labels: '{alertname="KeycloakDbReplicationLagHigh",alertstate="firing",slot_name="keycloak_standby"}', value: 1}
+
+  # The exporter stopped publishing the lag.
+  - interval: 1m
+    input_series:
+      - series: 'pg_replication_slot_slot_is_active{job="keycloak-db-exporter",slot_name="keycloak_standby"}'
+        values: '1x30'
+    promql_expr_test:
+      - expr: count by (alertname, alertstate) (ALERTS{alertname=~"KeycloakDb.*"})
+        eval_time: 15m
+        exp_samples:
+          - {labels: '{alertname="KeycloakDbReplicationUnknown",alertstate="firing"}', value: 1}
+
+  # No data at all is not good news.
+  - interval: 1m
+    input_series: []
+    promql_expr_test:
+      - expr: count by (alertname, alertstate) (ALERTS{alertname=~"KeycloakDb.*"})
+        eval_time: 15m
+        exp_samples:
+          - {labels: '{alertname="KeycloakDbReplicationUnknown",alertstate="firing"}', value: 1}

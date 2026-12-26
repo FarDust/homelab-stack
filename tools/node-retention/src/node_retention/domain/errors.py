@@ -23,8 +23,16 @@ class LedgerRowInvalidError(LedgerUnreadableError):
         self.field = field
 
 
+class LedgerWriteError(RetentionError):
+    """The ledger did not acknowledge a complete append. A later writer separates any partial record."""
+
+
 class IncompleteTreeError(RetentionError):
     """A candidate tree could not be completely observed; its age and size are unknown."""
+
+
+class TreeChangedError(IncompleteTreeError):
+    """An entry below the tree vanished while it was read: something is working in the tree, so it is in use."""
 
 
 class PartialPruneError(IncompleteTreeError):
@@ -34,6 +42,7 @@ class PartialPruneError(IncompleteTreeError):
         super().__init__(f"cannot remove stale candidate entry: {path!a}" + (f": {reason}" if reason else ""))
         self.freed_bytes = freed_bytes
         self.removed_path_bytes_hex = tuple(removed_path_bytes_hex)
+
 
 class SourceCustodyUnknownError(RetentionError):
     """Whether a tree holds source work kept nowhere else could not be determined: keep the tree."""
@@ -53,6 +62,10 @@ class ProtectedImageError(RetentionError):
 
 class ImageLookupError(RetentionError):
     """The state of an image could not be determined (daemon error, empty or malformed answer): fail closed."""
+
+
+class MountScanError(RetentionError):
+    """The container mounts could not be read completely (daemon error, or containers kept changing): fail closed."""
 
 
 class UnsafeRootError(RetentionError, ValueError):

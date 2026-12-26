@@ -7,6 +7,13 @@ version: '3.9'
 # Environment (.env): DECISION_INBOX_IMAGE (image with digest), LOCAL_DOMAIN.
 # Swarm secrets: decision_inbox_db_dsn_v<N> (secrets/decision-inbox/postgres_dsn, cluster-utils db write-dsn),
 #                decision_inbox_flags_token_v<N> (Unleash frontend token, secrets/decision-inbox/flags_frontend_token).
+#                decision_inbox_ntfy_token_v<N> and decision_inbox_push_topic_key_v<N> (instant push, written by the
+#                application repository's deploy/ntfy_provision.py; the ntfy server itself is stacks/apps/ntfy.yml).
+# Instant push stays off until DECISION_INBOX_PUSH_RECIPIENTS in .env (JSON list of OIDC subjects) names a recipient,
+# and each recipient needs the per-user flag decision-inbox-phone-push.
+# Encrypted help requests need the five decision_inbox_family_help_* secrets and FAMILY_HELP_MAILBOX_URL,
+# FAMILY_HELP_READER_KEY_ID, FAMILY_HELP_OWNER_SUBJECT, FAMILY_HELP_TEAM_ACCOUNT (<issuer>#<subject>),
+# FAMILY_HELP_TEAM_AGENT and FAMILY_HELP_REPLY_TO in .env.
 services:
   api:
     image: ${DECISION_INBOX_IMAGE?err}
@@ -28,6 +35,34 @@ services:
         target: decision_inbox_flags_token
         uid: '10001'
         mode: 0400
+      - source: decision_inbox_ntfy_token
+        target: decision_inbox_ntfy_token
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_push_topic_key
+        target: decision_inbox_push_topic_key
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_family_help_mailbox_token
+        target: decision_inbox_family_help_mailbox_token
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_family_help_device_es256
+        target: decision_inbox_family_help_device_es256
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_family_help_device_mldsa65
+        target: decision_inbox_family_help_device_mldsa65
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_family_help_signing_es256
+        target: decision_inbox_family_help_signing_es256
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_family_help_signing_mldsa65
+        target: decision_inbox_family_help_signing_mldsa65
+        uid: '10001'
+        mode: 0400
     environment:
       DECISION_INBOX_DATABASE_DSN_FILE: /run/secrets/decision_inbox_db_dsn
       DECISION_INBOX_ISSUERS: >-
@@ -41,6 +76,24 @@ services:
       DECISION_INBOX_CLIENT_LABELS: '{"decision-inbox-agent": "Decision Inbox agent"}'
       DECISION_INBOX_FLAGS_URL: https://flags.${LOCAL_DOMAIN?err}
       DECISION_INBOX_FLAGS_TOKEN_FILE: /run/secrets/decision_inbox_flags_token
+      # Instant push through ntfy: publish over the cluster network, the phone subscribes on the tailnet host.
+      DECISION_INBOX_NTFY_URL: http://apps-ntfy_ntfy:8080
+      DECISION_INBOX_NTFY_PUBLIC_URL: https://ntfy.${LOCAL_DOMAIN?err}
+      DECISION_INBOX_NTFY_TOKEN_FILE: /run/secrets/decision_inbox_ntfy_token
+      DECISION_INBOX_PUSH_TOPIC_KEY_FILE: /run/secrets/decision_inbox_push_topic_key
+      DECISION_INBOX_PUSH_RECIPIENTS: ${DECISION_INBOX_PUSH_RECIPIENTS:-[]}
+      # Encrypted help requests. The server refuses a partial set, so every value below is required.
+      DECISION_INBOX_FAMILY_HELP_MAILBOX_URL: ${FAMILY_HELP_MAILBOX_URL?err}
+      DECISION_INBOX_FAMILY_HELP_MAILBOX_TOKEN_FILE: /run/secrets/decision_inbox_family_help_mailbox_token
+      DECISION_INBOX_FAMILY_HELP_DEVICE_ES256_FILE: /run/secrets/decision_inbox_family_help_device_es256
+      DECISION_INBOX_FAMILY_HELP_DEVICE_MLDSA65_FILE: /run/secrets/decision_inbox_family_help_device_mldsa65
+      DECISION_INBOX_FAMILY_HELP_SIGNING_ES256_FILE: /run/secrets/decision_inbox_family_help_signing_es256
+      DECISION_INBOX_FAMILY_HELP_SIGNING_MLDSA65_FILE: /run/secrets/decision_inbox_family_help_signing_mldsa65
+      DECISION_INBOX_FAMILY_HELP_READER_KEY_ID: ${FAMILY_HELP_READER_KEY_ID?err}
+      DECISION_INBOX_FAMILY_HELP_OWNER_SUBJECT: ${FAMILY_HELP_OWNER_SUBJECT?err}
+      DECISION_INBOX_FAMILY_HELP_TEAM_ACCOUNT: ${FAMILY_HELP_TEAM_ACCOUNT?err}
+      DECISION_INBOX_FAMILY_HELP_TEAM_AGENT: ${FAMILY_HELP_TEAM_AGENT?err}
+      DECISION_INBOX_FAMILY_HELP_REPLY_TO: ${FAMILY_HELP_REPLY_TO?err}
     deploy:
       replicas: 1
       placement:
@@ -54,8 +107,10 @@ services:
           memory: 384M
           cpus: '0.5'
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 5s
+        max_attempts: 10
+        window: 300s
       update_config:
         order: stop-first
         failure_action: rollback
@@ -86,3 +141,24 @@ secrets:
   decision_inbox_flags_token:
     external: true
     name: decision_inbox_flags_token_v${DECISION_INBOX_FLAGS_SECRET_VERSION:-1}
+  decision_inbox_ntfy_token:
+    external: true
+    name: decision_inbox_ntfy_token_v${DECISION_INBOX_NTFY_SECRET_VERSION:-1}
+  decision_inbox_push_topic_key:
+    external: true
+    name: decision_inbox_push_topic_key_v${DECISION_INBOX_PUSH_SECRET_VERSION:-1}
+  decision_inbox_family_help_mailbox_token:
+    external: true
+    name: decision_inbox_family_help_mailbox_token_v${FAMILY_HELP_MAILBOX_TOKEN_SECRET_VERSION:-1}
+  decision_inbox_family_help_device_es256:
+    external: true
+    name: decision_inbox_family_help_device_es256_v${FAMILY_HELP_DEVICE_ES256_SECRET_VERSION:-1}
+  decision_inbox_family_help_device_mldsa65:
+    external: true
+    name: decision_inbox_family_help_device_mldsa65_v${FAMILY_HELP_DEVICE_MLDSA65_SECRET_VERSION:-1}
+  decision_inbox_family_help_signing_es256:
+    external: true
+    name: decision_inbox_family_help_signing_es256_v${FAMILY_HELP_SIGNING_ES256_SECRET_VERSION:-1}
+  decision_inbox_family_help_signing_mldsa65:
+    external: true
+    name: decision_inbox_family_help_signing_mldsa65_v${FAMILY_HELP_SIGNING_MLDSA65_SECRET_VERSION:-1}

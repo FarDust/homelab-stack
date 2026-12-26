@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.12"
 # dependencies = ["typer", "rich", "pydantic-settings"]
 # ///
 """Pre-commit guard: reject staged changes that carry private deployment indicators.

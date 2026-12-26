@@ -1,0 +1,50 @@
+name: Check pterodactyl-backup-retention
+
+on:
+  pull_request:
+    paths:
+      - 'tools/pterodactyl-backup-retention/**'
+      - 'stacks/main/configs/grafana/provisioning/alerting/behavioral_rules.yml'
+      - 'tests/grafana/test_minecraft_backup_rules.py'
+      - '.github/workflows/check-pterodactyl-backup-retention.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'tools/pterodactyl-backup-retention/**'
+      - 'stacks/main/configs/grafana/provisioning/alerting/behavioral_rules.yml'
+      - 'tests/grafana/test_minecraft_backup_rules.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pterodactyl-backup-retention tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: tools/pterodactyl-backup-retention
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          version: '0.12.5'
+          python-version: '3.13'
+          enable-cache: true
+          cache-dependency-glob: tools/pterodactyl-backup-retention/uv.lock
+      - run: uv sync --frozen
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen ruff format --check .
+      - run: uv run --frozen pytest -q
+      - name: Alert rules
+        working-directory: .
+        run: uv run --no-project --python 3.13 --with pytest==8.4.2 --with pyyaml==6.0.3 pytest -q tests/grafana/test_minecraft_backup_rules.py

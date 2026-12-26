@@ -1,0 +1,84 @@
+version: '3.9'
+# Inpainter web client (FarDust/inpainter-launcher app/, docs/adr/web_build_adr.md).
+# Copied to the compose repo as stacks/apps/inpainter-web.yml (stack apps-inpainter-web).
+# Static Flutter web build behind nginx. Tailnet only: private host inpainter-app.${LOCAL_DOMAIN}. The browser calls ComfyUI
+# (comfy.${LOCAL_DOMAIN}), Image Review, the flag service (flags.${LOCAL_DOMAIN}), Keycloak and the Inpainter Data API
+# (inpainter-data.${LOCAL_DOMAIN}) directly. The versioned headers config extends the image CSP for hybrid sync.
+#
+# Environment (.env): INPAINTER_WEB_IMAGE (image with digest), INPAINTER_COMFY_USER (ComfyUI user profile id), LOCAL_DOMAIN.
+# Swarm secret: inpainter_web_flags_token_v1 from secrets/inpainter-launcher/flags_frontend_token (Unleash frontend token,
+#   browser-grade and low privilege; written by deploy/inpainter_flag.py). The entrypoint puts it in /config.json.
+# Runtime config: the container writes /config.json from the IL_* variables at start, so one image runs anywhere.
+services:
+  web:
+    image: ${INPAINTER_WEB_IMAGE?err}
+    networks: [traefik-public]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 16777216
+    configs:
+      - source: inpainter_web_headers
+        target: /etc/il/headers.conf.template
+    secrets:
+      - source: inpainter_web_flags_token
+        target: inpainter_web_flags_token
+    environment:
+      IL_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore
+      IL_CLIENT_ID: inpainter-launcher-web
+      IL_COMFY_BASE: https://comfy.${LOCAL_DOMAIN?err}
+      IL_COMFY_USER: ${INPAINTER_COMFY_USER?err}
+      IL_REVIEW_BASE: https://review.${LOCAL_DOMAIN?err}/api/v1
+      IL_FLAGS_BASE: https://flags.${LOCAL_DOMAIN?err}
+      IL_FLAGS_TOKEN_FILE: /run/secrets/inpainter_web_flags_token
+      IL_WEB_ORIGIN: https://inpainter-app.${LOCAL_DOMAIN?err}
+      IL_SYNC_ORIGIN: https://inpainter-data.${LOCAL_DOMAIN:?LOCAL_DOMAIN is required}
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.load.tier == light
+          - node.labels.node.ephemeral != true
+      resources:
+        reservations:
+          memory: 16M
+        limits:
+          memory: 64M
+          cpus: '0.25'
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 10
+        window: 300s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.swarm.lbswarm=true
+        - traefik.http.services.inpainter-web.loadbalancer.server.port=8080
+        - traefik.http.routers.inpainter-web.rule=Host(`inpainter-app.${LOCAL_DOMAIN?err}`)
+        - traefik.http.routers.inpainter-web.entrypoints=websecure
+        - traefik.http.routers.inpainter-web.tls=true
+        - traefik.http.routers.inpainter-web.tls.certresolver=le-dns
+        - traefik.http.routers.inpainter-web.service=inpainter-web
+networks:
+  traefik-public:
+    external: true
+secrets:
+  inpainter_web_flags_token:
+    external: true
+    name: inpainter_web_flags_token_v1
+
+configs:
+  inpainter_web_headers:
+    file: ./configs/inpainter-web/headers.conf.template
+    name: inpainter_web_headers-v1-${CONFIG_VERSION:-0}
+    template_driver: golang

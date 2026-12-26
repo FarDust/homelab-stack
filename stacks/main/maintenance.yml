@@ -182,31 +182,6 @@ services:
           # The rollout never covered the ephemeral node (image not cached, plugin installed disabled);
           # a task there fails and rolls back every update: docs/adr/rclone_fixer_cache_scan_budget_adr.md
           - node.labels.node.ephemeral != true
-  rclone-metrics-proxy:
-    image: caddy:2
-    networks:
-      - prometheus
-    entrypoint: /bin/sh
-    command:
-      - -c
-      - |
-        GWIP=$$(ip route | awk '/default/{print $$3}')
-        cat > /etc/caddy/Caddyfile <<CADDYEOF
-        :5572 {
-          handle /metrics {
-            reverse_proxy $${GWIP}:5572
-          }
-          respond 403
-        }
-        CADDYEOF
-        exec caddy run --config /etc/caddy/Caddyfile
-    deploy:
-      mode: global
-      restart_policy:
-        condition: on-failure
-      placement:
-        constraints:
-          - node.platform.os == linux
   postgres-backup:
     image: kartoza/pg-backup:17-3.5
     entrypoint: ["/bin/bash", "/maintenance/postgres-backup.sh"]
@@ -456,6 +431,8 @@ services:
     image: docker:cli
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # node-retention's verify-images answer gates the prunes: docs/adr/node_disk_retention_adr.md
+      - /var/lib/node_exporter/textfile_collector:/metrics:ro
     # Hourly: tag images to retain (service-spec digests, newest per repository) so no prune on the node
     # deletes them; daily: Docker's own prunes. docs/adr/deploy_source_binding_and_image_retention_adr.md
     configs:
@@ -600,7 +577,7 @@ secrets:
     file: ../../secrets/vault-sync/litellm_api_key
 configs:
   image-retention-script:
-    name: image-retention-script-${CONFIG_VERSION:-0}
+    name: image-retention-script-v2-${CONFIG_VERSION:-0}
     file: ./configs/maintenance/image-retention.sh
   postgres-backup-script:
     name: postgres-backup-script-${CONFIG_VERSION:-0}

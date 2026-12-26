@@ -27,3 +27,20 @@
     monitor_group: ingress_control_plane
     expected_status: "401"
     module: http_status_401
+
+# Login probes read by the identity_login alerts (docs/adr/identity_login_alert_adr.md). Replace the realm and host.
+- targets:
+  - https://idp.example.com/realms/example/.well-known/openid-configuration
+  labels:
+    probe: identity_discovery
+    service: keycloak
+    monitor_group: identity_login
+    module: oidc_discovery
+
+- targets:
+  - https://idp.example.com/realms/example/protocol/openid-connect/token
+  labels:
+    probe: identity_token_endpoint
+    service: keycloak
+    monitor_group: identity_login
+    module: oidc_token_endpoint

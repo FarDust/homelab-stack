@@ -36,7 +36,7 @@ dashboard_artifacts=(
   swarm-service-detail
   observability-pipeline-health
 )
-expected_scoped_config_count=21
+expected_scoped_config_count=22
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -136,7 +136,7 @@ if not isinstance(payload, dict) or payload.get('uid') != expected_uid or not pa
 PY
 done
 
-owned_names=("${baseline_migrated[@]}" grafana_dashboard_gpu_history)
+owned_names=("${baseline_migrated[@]}" grafana_dashboard_gpu_history grafana_dashboard_drive_health)
 for artifact in "${dashboard_artifacts[@]}"; do
   owned_names+=("grafana_dashboard_${artifact//-/_}")
 done

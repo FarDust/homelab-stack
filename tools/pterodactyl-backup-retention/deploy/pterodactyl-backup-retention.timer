@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly Pterodactyl backup archive and retention
+
+[Timer]
+# Off the 04:30 America/Santiago backup, and soon after it.
+OnCalendar=*-*-* *:00:00
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

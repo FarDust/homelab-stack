@@ -67,3 +67,45 @@ def test_japan_trip_backend_refills_its_slot_after_a_clean_exit() -> None:
     assert backend["image"] == "${JT_BACKEND_IMAGE?err}"  # the digest-pinned reference comes from the env contract, never a literal tag
     constraints = backend["deploy"]["placement"]["constraints"]
     assert not any("node.hostname" in c for c in constraints)
+
+def test_apps_dist_web_refills_its_slot_after_a_clean_exit() -> None:
+    """2026-12-23: a clean exit under `on-failure` left apps-dist_web at 0/1 and the public route at 502."""
+    web = _service("stacks/apps/dist.yml", "web")
+    deploy = web["deploy"]
+    assert deploy["replicas"] == 1
+    assert deploy["restart_policy"] == {"condition": "any", "delay": "5s", "max_attempts": 10, "window": "300s"}
+    assert "@sha256:" in web["image"]
+    assert "node.labels.storage.manager == true" in deploy["placement"]["constraints"]
+    assert not any("node.hostname" in c for c in deploy["placement"]["constraints"])
+
+
+def test_interactive_app_daemons_refill_slots_after_clean_exit() -> None:
+    for stack, name, image in (
+        ("stacks/apps/decision-inbox.yml", "api", "${DECISION_INBOX_IMAGE?err}"),
+        ("stacks/apps/image-review.yml", "api", "${IMAGE_REVIEW_IMAGE?err}"),
+        ("stacks/apps/japan-trip-assistant.yml", "assistant", "${JT_ASSISTANT_IMAGE?err}"),
+        ("stacks/apps/japan-trip-mcp.yml", "mcp", "${JT_MCP_IMAGE?err}"),
+    ):
+        service = _service(stack, name)
+        deploy = service["deploy"]
+        assert service["image"] == image
+        assert deploy["replicas"] == 1
+        assert deploy["placement"]["constraints"] == [
+            "node.labels.load.tier == light",
+            "node.labels.node.ephemeral != true",
+        ]
+        assert deploy["restart_policy"] == {
+            "condition": "any",
+            "delay": "5s",
+            "max_attempts": 10,
+            "window": "300s",
+        }
+
+
+def test_gaming_panel_refills_its_slot_after_a_clean_exit() -> None:
+    """2026-12-23: a clean exit under `on-failure` left hobby-gaming_panel at 0/1. The old policy had no attempt limit."""
+    deploy = _service("stacks/hobby/gaming.yml", "panel")["deploy"]
+    policy = deploy["restart_policy"]
+    assert deploy["replicas"] == 1
+    assert policy["condition"] == "any"
+    assert int(policy["delay"].rstrip("s")) * policy["max_attempts"] > int(policy["window"].rstrip("s"))

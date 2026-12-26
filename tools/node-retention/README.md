@@ -30,6 +30,10 @@ remove both unit files and run `sudo systemctl daemon-reload`.
 
 ## Deploy and upgrade
 
+For 0.15.1 and newer, first verify the JRA reader that uses logical ledger windows and refuses incomplete scans.
+Upgrade and verify both deployed Retention copies. Keep that reader active if either writer rolls back, since old
+framed records remain in the ledger. See [framing rollout](../../docs/adr/node_disk_retention_adr.md#framing-retention-writes-0151-2026-12-20).
+
 After installing each reviewed release at the project's deployed directory, rebuild its
 environment with copies, including on upgrades. A plain sync may retain existing symlinks:
 
@@ -45,10 +49,14 @@ reinstall that release with the same command before starting its units.
 Protected images: `NODE_RETENTION_PROTECTED_IMAGE_REFS` is a JSON object of image reference to expected image id
 (empty by default; the node's private settings file supplies the real value, nothing node-specific is committed).
 Every image prune is refused, and the command exits 1, when a reference is missing or resolves to another id. Any
-other script that prunes images on the node must call `verify-images` first and must never pass `-a` or `--all`.
+other script that prunes images on the node must call `verify-images` first, or read
+`node_retention_protected_images_ok` from the textfile directory, and must never pass `-a` or `--all`.
 
 Layout: `domain` (types, ports, rules; no I/O), `application` (planner, applier, metrics), `adapters` (local
 filesystem, `/proc`, Docker CLI, JSONL ledger, textfile publisher), `cli` (composition root).
+
+`apply` also removes `build` and `.dart_tool` of idle Dart/Flutter projects in job dirs without Git, keeping APK/AAB
+(`NODE_RETENTION_BUILD_OUTPUT_{ENABLED,IDLE_HOURS,MIN_MIB,DEPTH}`; ADR "Build output in non-git job dirs").
 
 Run the tests with `uv run --project tools/node-retention pytest`.
 

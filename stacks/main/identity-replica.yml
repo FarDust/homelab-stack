@@ -1,0 +1,112 @@
+version: "3.9"
+
+# A separate stack, so that adding or changing the standby never touches the primary database or OpenBao in identity.yml;
+# as decided in docs/adr/keycloak_db_standby_adr.md
+networks:
+  keycloak-internal:
+    external: true
+    name: main-identity_keycloak-internal
+  traefik:
+    external: true
+
+services:
+  # Streaming standby of keycloak-db. It becomes the primary only by hand, with the runbook in the ADR.
+  keycloak-db-standby:
+    # Same image as keycloak-db: a standby needs the same major version and the same collation library.
+    image: postgres:17.7
+    entrypoint: ["/bin/bash", "/usr/local/bin/standby-entrypoint.sh"]
+    networks:
+      keycloak-internal:
+        aliases:
+          - keycloak-db-standby
+    configs:
+      - source: standby_entrypoint
+        target: /usr/local/bin/standby-entrypoint.sh
+        mode: 0555
+    secrets:
+      - keycloak_db_primary_password
+      - keycloak_db_replication_password
+    volumes:
+      - keycloak_db_standby_data:/var/lib/postgresql/data
+    environment:
+      - PGDATA=/var/lib/postgresql/data/pgdata
+      - PRIMARY_HOST=keycloak-db
+      - PRIMARY_DB=keycloak
+      - PRIMARY_SUPERUSER=keycloak
+      - PRIMARY_PASSWORD_FILE=/run/secrets/keycloak_db_primary_password
+      - REPLICATION_USER=keycloak_replicator
+      - REPLICATION_PASSWORD_FILE=/run/secrets/keycloak_db_replication_password
+      - REPLICATION_SLOT=keycloak_standby
+      - MAX_SLOT_WAL_KEEP_SIZE=1GB
+    stop_grace_period: 60s
+    deploy:
+      mode: replicated
+      replicas: 1
+      restart_policy:
+        condition: any
+        delay: 10s
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          cpus: "0.05"
+          memory: 96M
+      update_config:
+        order: stop-first
+        failure_action: pause
+        monitor: ${UPDATE_MONITOR_STANDARD}
+      placement:
+        # The stable node that does not hold keycloak-db (load.tier heavy).
+        constraints:
+          - node.labels.storage.manager == true
+          - node.labels.node.ephemeral != true
+          - node.labels.load.tier == light
+
+  # Reads the primary: it knows whether the standby is connected and how far behind it is.
+  keycloak-db-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.18.0
+    networks:
+      - keycloak-internal
+      - traefik
+    command:
+      - --collector.replication_slot
+      - --web.listen-address=:9187
+    secrets:
+      - keycloak_db_replication_password
+    environment:
+      - DATA_SOURCE_URI=keycloak-db:5432/keycloak?sslmode=disable
+      - DATA_SOURCE_USER=keycloak_replicator
+      - DATA_SOURCE_PASS_FILE=/run/secrets/keycloak_db_replication_password
+    deploy:
+      mode: replicated
+      replicas: 1
+      restart_policy:
+        condition: any
+        delay: 10s
+      resources:
+        limits:
+          memory: 64M
+      placement:
+        constraints:
+          - node.labels.storage.manager == true
+          - node.labels.node.ephemeral != true
+          - node.labels.load.tier == light
+      labels:
+        - "traefik.enable=false"
+
+volumes:
+  keycloak_db_standby_data:
+    driver: local
+
+secrets:
+  keycloak_db_primary_password:
+    name: keycloak_db_primary_password-${CONFIG_VERSION:-0}
+    file: ../../secrets/keycloak/postgres_password
+  keycloak_db_replication_password:
+    name: keycloak_db_replication_password-${CONFIG_VERSION:-0}
+    file: ../../secrets/keycloak/postgres_replication_password
+
+configs:
+  standby_entrypoint:
+    name: keycloak_db_standby_entrypoint-${CONFIG_VERSION:-0}
+    file: ./configs/postgres/standby-entrypoint.sh

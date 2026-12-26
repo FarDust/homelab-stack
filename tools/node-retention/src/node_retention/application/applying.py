@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
+from node_retention.application.build_outputs import prune_build_output
 from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
 from node_retention.application.planning import Ports
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.config import Settings
-from node_retention.domain.errors import ImageLookupError, PartialPruneError, SourceCustodyUnknownError
+from node_retention.domain.errors import (
+    ImageLookupError,
+    PartialPruneError,
+    SourceCustodyUnknownError,
+    TreeChangedError,
+)
 from node_retention.domain.models import (
     Candidate,
     Category,
@@ -70,7 +77,15 @@ class Applier:
         failed = bool(manifest.protected_image_violations) or any(e.outcome is Outcome.FAILED for e in manifest.entries)
         self._ledger.append(self._row("end", run_id, pid, manifest, failed=failed))
         self._note_tree_gc(run_id, pid, manifest)
-        self._pub.publish(CHECK_FILE, render_metrics(s, free_bytes=manifest.root_free_after, now=manifest.finished_at))
+        self._pub.publish(
+            CHECK_FILE,
+            render_metrics(
+                s,
+                free_bytes=manifest.root_free_after,
+                now=manifest.finished_at,
+                images_ok=not manifest.protected_image_violations,
+            ),
+        )
         self._pub.publish(
             RUN_FILE,
             render_run_metrics(
@@ -138,6 +153,10 @@ class Applier:
                 cutoff = self._p.clock.now() - c.min_idle_seconds
                 entry.freed_bytes = self._p.fs.prune_stale_files(c.path, cutoff, self._p.procs.open_paths)
                 entry.outcome = Outcome.DELETED
+            elif c.action == "prune_build_output":
+                unsafe = partial(self._unsafe, entry, c, whole_path_resolves=True)
+                if not unsafe():
+                    prune_build_output(self._s, self._p, entry, unsafe)
             elif c.action == "docker_builder_prune":
                 entry.freed_bytes = self._p.docker.prune_build_cache(self._s.docker_build_cache_days * 24)
                 entry.outcome = Outcome.DELETED
@@ -145,6 +164,9 @@ class Applier:
                 self._remove_path(entry, c)
         except ImageLookupError:
             raise
+        except TreeChangedError as exc:
+            # An entry vanished while the tree was re-read before removal: it is in use, so it stays.
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, f"changed during the removal checks: {exc}"
         except PartialPruneError as exc:
             entry.outcome = Outcome.FAILED
             entry.freed_bytes = exc.freed_bytes

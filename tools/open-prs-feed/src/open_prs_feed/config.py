@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     output_dir: str = Field(min_length=1)
     # When set, files are written on this host through OpenSSH (`ssh_command`) instead of locally.
     ssh_host: str | None = None
+    # The key on `ssh_host` is restricted to `deploy/open-prs-feed-receive.sh` (dedicated least-privilege key).
+    ssh_forced_command: bool = False
     numbers_file: str = "open-prs.json"
     detail_file: str = "open-prs.detail.json"
     gh_command: list[str] = Field(default_factory=lambda: ["gh"], min_length=1)
@@ -76,6 +78,8 @@ class Settings(BaseSettings):
             raise ValueError("numbers_file and detail_file must differ")
         if self.ssh_host is not None and (not self.ssh_host or self.ssh_host.startswith("-")):
             raise ValueError("ssh_host must be a host or ~/.ssh/config alias, not empty or an option")
+        if self.ssh_forced_command and self.ssh_host is None:
+            raise ValueError("ssh_forced_command needs ssh_host")
         if self.ssh_host is not None and not PurePosixPath(self.output_dir).is_absolute():
             raise ValueError("output_dir must be an absolute POSIX path when ssh_host is set")
         return self

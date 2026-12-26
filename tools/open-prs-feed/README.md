@@ -14,12 +14,13 @@ uv run --project tools/open-prs-feed open-prs-feed publish --env-file <env>   # 
 - `open-prs.json` (consumer contract): a JSON array of positive PR numbers, for example `[198, 201, 405]`.
   node-retention treats a missing file, a file older than `NODE_RETENTION_OPEN_PRS_MAX_AGE_HOURS` (2 h) or any
   other shape as unknown and then keeps every PR-tied directory.
-- `open-prs.detail.json`: `schema_version`, `generated_at`, `owners`, `repos` and one row per PR with `repo`,
-  `number`, `head_sha8`, `branch` and `updated_at`. It is written first and is informational: after a failed
-  second write it can be one generation newer than `open-prs.json`.
+- `open-prs.detail.json`: `schema_version`, `generated_at`, `owners`, `repos`, `covered_repos` (every repository that
+  answered, also without an open PR) and one row per PR with `repo`, `number`, `head_sha8`, `branch` and `updated_at`.
+  node-retention 0.17.0 reads it to match a PR by repository. It is written first: after a failed second write it can be
+  one generation newer than `open-prs.json`.
 
-Numbers from several repositories are merged into one set, so a number open in any repository protects matching
-directories of all of them (the conservative direction).
+Numbers from several repositories are merged into one set in `open-prs.json`. A number open in any repository protects
+matching directories that name no covered repository (the conservative direction).
 
 ## Failure rules
 
@@ -38,6 +39,17 @@ logins; every non-archived repository they own, through one paginated GraphQL qu
 `owner/name`, through `gh pr list`). Prefer `OWNERS`: a directory tied to a PR of a repository the feed does not
 cover would look closed and could be released while its PR is still open. Set `MIN_OWNER_REPOS` a little below the
 owner's current non-archived repository count. With `SSH_HOST` set, `OUTPUT_DIR` is an absolute path on that host and the files are written over OpenSSH.
+
+## Restricted SSH key
+
+With `SSH_FORCED_COMMAND=true` the client sends only `open-prs-feed-put <name> <size>`. Install
+`deploy/open-prs-feed-receive.sh` on the host and give a dedicated key this `authorized_keys` line:
+
+```text
+restrict,command="/usr/local/bin/open-prs-feed-receive.sh /srv/ci-user/ci-fallback" ssh-ed25519 AAAA... open-prs-feed
+```
+
+The key can then replace the two feed files in that directory and do nothing else.
 
 ## Deploy
 

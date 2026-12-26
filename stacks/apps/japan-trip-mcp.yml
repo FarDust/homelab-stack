@@ -56,8 +56,10 @@ services:
           memory: 256M
           cpus: '0.25'
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 5s
+        max_attempts: 10
+        window: 300s
       update_config:
         order: start-first
         failure_action: rollback

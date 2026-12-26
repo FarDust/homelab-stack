@@ -104,6 +104,20 @@ services:
         - traefik.http.routers.feature-flags-api.tls.certresolver=le-dns
         - traefik.http.routers.feature-flags-api.service=feature-flags
         - traefik.http.routers.feature-flags-api.middlewares=feature-flags-rate@swarm
+        # Preflight for the Inpainter web client (token requests are answered by Unleash itself with its own CORS headers; the
+        # browser's credential-less OPTIONS would otherwise hit oauth2-proxy and be redirected). One origin, GET only.
+        - traefik.http.routers.feature-flags-preflight.rule=Host(`flags.${LOCAL_DOMAIN?err}`) && Method(`OPTIONS`) && PathPrefix(`/api/frontend`)
+        - traefik.http.routers.feature-flags-preflight.priority=250
+        - traefik.http.routers.feature-flags-preflight.entrypoints=websecure
+        - traefik.http.routers.feature-flags-preflight.tls=true
+        - traefik.http.routers.feature-flags-preflight.tls.certresolver=le-dns
+        - traefik.http.routers.feature-flags-preflight.service=feature-flags
+        - traefik.http.routers.feature-flags-preflight.middlewares=feature-flags-preflight-cors@swarm
+        - traefik.http.middlewares.feature-flags-preflight-cors.headers.accesscontrolalloworiginlist=https://inpainter-app.${LOCAL_DOMAIN?err}
+        - traefik.http.middlewares.feature-flags-preflight-cors.headers.accesscontrolallowmethods=GET,OPTIONS
+        - traefik.http.middlewares.feature-flags-preflight-cors.headers.accesscontrolallowheaders=authorization,content-type
+        - traefik.http.middlewares.feature-flags-preflight-cors.headers.accesscontrolmaxage=600
+        - traefik.http.middlewares.feature-flags-preflight-cors.headers.addvaryheader=true
         # Same-origin frontend evaluation for an application: /flags/api/frontend -> /api/frontend, token added here.
         - traefik.http.routers.feature-flags-frontend.rule=Host(`${FLAGS_FRONTEND_HOSTNAME?err}`) && PathPrefix(`/flags/api/frontend`)
         - traefik.http.routers.feature-flags-frontend.priority=150

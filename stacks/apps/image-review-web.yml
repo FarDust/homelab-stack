@@ -1,0 +1,61 @@
+version: '3.9'
+# Image Review web client (FarDust/minecraft-render-review app/, docs/adr/flutter_app_adr.md section Web).
+# Copied to the compose repo as stacks/apps/image-review-web.yml (stack apps-image-review-web).
+# Static Flutter web build behind nginx. Tailnet only: private host review-app.${LOCAL_DOMAIN}. The browser calls the
+# Image Review API (review.${LOCAL_DOMAIN}) and Keycloak directly; the CSP of the image allows only those origins.
+#
+# Environment (.env): IMAGE_REVIEW_WEB_IMAGE (image with digest), LOCAL_DOMAIN.
+# Runtime config: the container writes /config.json from the RR_* variables at start, so one image runs anywhere.
+services:
+  web:
+    image: ${IMAGE_REVIEW_WEB_IMAGE?err}
+    networks: [traefik-public]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 16777216
+    environment:
+      RR_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore
+      RR_CLIENT_ID: render-review-web
+      RR_REVIEW_BASE: https://review.${LOCAL_DOMAIN?err}/api/v1
+      RR_API_BASE: https://decision-inbox.${LOCAL_DOMAIN?err}
+      RR_WEB_ORIGIN: https://review-app.${LOCAL_DOMAIN?err}
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.load.tier == light
+          - node.labels.node.ephemeral != true
+      resources:
+        reservations:
+          memory: 16M
+        limits:
+          memory: 64M
+          cpus: '0.25'
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 10
+        window: 300s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.swarm.lbswarm=true
+        - traefik.http.services.image-review-web.loadbalancer.server.port=8080
+        - traefik.http.routers.image-review-web.rule=Host(`review-app.${LOCAL_DOMAIN?err}`)
+        - traefik.http.routers.image-review-web.entrypoints=websecure
+        - traefik.http.routers.image-review-web.tls=true
+        - traefik.http.routers.image-review-web.tls.certresolver=le-dns
+        - traefik.http.routers.image-review-web.service=image-review-web
+networks:
+  traefik-public:
+    external: true
