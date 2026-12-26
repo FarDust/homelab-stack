@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: keep Traefik access telemetry path-only by redacting URL queries before persistent queue and Loki ingestion, preserving ordinary access evidence. See [the logging ADR](docs/adr/traefik_oauth_log_redaction_adr.md).
+
 - Fix: make the Decision Inbox startup migration argument explicit so an old compatible image can roll back without attempting an unknown schema revision. See [the rollback ADR](docs/adr/decision_inbox_migration_rollback_adr.md).
 
 - Add an optional IPv4 client-path probe for managed desktop tunnel health, using the existing ingress alert route and private target configuration. See [the tunnel health ADR](docs/adr/desktop_tunnel_health_adr.md).

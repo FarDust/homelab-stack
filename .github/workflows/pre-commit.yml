@@ -76,7 +76,15 @@ jobs:
           uv tool run --from pre-commit==4.5.1 pre-commit validate-config
 
       - name: Test the rclone cache and Loki sync budgets
-        run: uv run --python 3.13 --no-project --with pytest==8.4.2 --with pydantic==2.12.5 --with pyyaml==6.0.3 --with typer==0.20.0 --with rich==14.2.0 --with httpx==0.28.1 pytest -q tests/test_rclone_cache_budget.py tests/test_loki_sync_memory_budget.py
+        run: uv run --python 3.13 --no-project --with pytest==8.4.2 --with pydantic==2.12.5 --with pyyaml==6.0.3 --with typer==0.20.0 --with rich==14.2.0 --with httpx==0.28.1 pytest -q tests/test_rclone_cache_budget.py tests/test_loki_sync_memory_budget.py tests/test_traefik_oauth_log_redaction.py
+
+      - name: Verify native Collector query-redaction contract
+        run: |
+          asset=otelcol-contrib_0.140.0_linux_amd64.tar.gz
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$asset" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.140.0/$asset"
+          printf '%s  %s\n' '4bacc689cadffd5b4d468a6ac67c7c3cb4ff07000533fe1cb8f5d8b5d557ac79' "$RUNNER_TEMP/$asset" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP" otelcol-contrib
+          OTELCOL_CONTRIB_BIN="$RUNNER_TEMP/otelcol-contrib" uv run --python 3.13 --no-project --with pytest==8.4.2 --with pyyaml==6.0.3 pytest -q tests/test_traefik_oauth_log_redaction.py
 
       - name: Test quota failure boundaries
         run: uv run --python 3.12 --no-project --with pytest==8.4.2 --with pydantic==2.12.5 --with pyyaml==6.0.3 pytest -q tests/test_secret_scan_guard.py tests/test_secret_scan_ci.py tests/test_gpu_node_staggered_start.py tests/test_comfyui_local_model_storage.py tests/test_comfyui_input_durability.py tests/test_local_secret_hooks.py tests/test_secret_scan_credentials.py tests/test_check_private_indicators.py tests/test_minecraft_chat_gateway.py tests/test_litellm_local_text_fallback.py tests/test_stack_interpolation_messages.py tests/test_inpainter_web_sync_csp.py tests/test_image_review_owner_runtime.py tests/test_zero_replica_service_recovery.py tests/test_marquez_lineage_gate.py tests/test_vllm_gemma4_read_routes.py tests/test_gatus_config.py tests/test_image_retention_script.py tests/test_node_backup_scripts.py tests/test_backup_verify_tags.py tests/test_apps_dist_stack.py tests/grafana/test_docker_data_disk_rules.py tests/grafana/test_ingress_probe_rule.py

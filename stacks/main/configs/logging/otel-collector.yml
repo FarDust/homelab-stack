@@ -42,6 +42,34 @@ processors:
       - context: datapoint
         statements:
           - keep_keys(datapoint.attributes, ["execution_class", "experiment_kind", "platform", "worker_role", "worker_slot", "host", "phase", "outcome", "work_unit"])
+  # Keep route, method, status and timing; remove HTTP URL query data before
+  # the persistent exporter queue. See docs/adr/traefik_oauth_log_redaction_adr.md.
+  transform/traefik_oauth_query:
+    error_mode: propagate
+    log_statements:
+      - context: log
+        statements:
+          - >-
+            replace_pattern(body, "\\?[^\\s\"'<>#]+", "?[REDACTED]")
+            where resource.attributes["service.name"] == "traefik" and IsString(attributes["RequestMethod"]) and IsString(body)
+          - >-
+            replace_pattern(attributes["RequestPath"], "\\?[^\\s\"'<>#]+", "?[REDACTED]")
+            where resource.attributes["service.name"] == "traefik" and IsString(attributes["RequestPath"])
+          - >-
+            replace_pattern(attributes["RequestURI"], "\\?[^\\s\"'<>#]+", "?[REDACTED]")
+            where resource.attributes["service.name"] == "traefik" and IsString(attributes["RequestURI"])
+          - >-
+            replace_pattern(attributes["request_Referer"], "\\?[^\\s\"'<>#]+", "?[REDACTED]")
+            where resource.attributes["service.name"] == "traefik" and IsString(attributes["request_Referer"])
+          - >-
+            replace_pattern(attributes["RequestReferer"], "\\?[^\\s\"'<>#]+", "?[REDACTED]")
+            where resource.attributes["service.name"] == "traefik" and IsString(attributes["RequestReferer"])
+          - >-
+            replace_pattern(attributes["url.full"], "\\?[^\\s\"'<>#]+", "?[REDACTED]")
+            where resource.attributes["service.name"] == "traefik" and IsString(attributes["url.full"])
+          - >-
+            set(attributes["url.query"], "[REDACTED]")
+            where resource.attributes["service.name"] == "traefik" and IsString(attributes["url.query"]) and attributes["url.query"] != ""
   batch:
     send_batch_size: 1024
     timeout: 1s
@@ -69,7 +97,7 @@ service:
   pipelines:
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, transform/traefik_oauth_query, batch]
       exporters: [otlphttp/loki]
     metrics/gpu_idle_lab:
       receivers: [otlp]
