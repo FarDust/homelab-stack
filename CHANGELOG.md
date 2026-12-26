@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tools/node-retention` 0.18.0: inspect Linux procfs references and mount aliases for a specific target. Negative results require a trusted PID namespace and complete observations; they do not authorize deletion. See `docs/adr/node_namespace_handle_inspection_adr.md`.
 - Add the dark-by-default Image Review owner publication runtime and the exact existing Inpainter web CORS origin. See [the owner runtime ADR](docs/adr/image_review_owner_runtime_adr.md).
 
 - Docs: add the runbook [Add a worker node](docs/runbooks/add-a-worker-node.md): host setup, network check, rclone plugin, join, labels and verification.
