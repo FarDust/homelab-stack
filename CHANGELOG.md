@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an optional IPv4 client-path probe for managed desktop tunnel health, using the existing ingress alert route and private target configuration. See [the tunnel health ADR](docs/adr/desktop_tunnel_health_adr.md).
+
 - Fix: preserve ComfyUI uploaded input references across same-node task replacement on a dedicated local persistent volume. See [the input durability ADR](docs/adr/comfyui_input_durability_adr.md).
 
 - Keep `disk-cleanup`, `cadvisor`, `crowdsec`, `authelia-users` and `mcp-playwright` off roaming nodes, and `factorio` on the worker that holds its world. `factorio` in the file now matches the live service (one replica on a worker, same image digest). See `docs/adr/roaming_node_placement_adr.md`.

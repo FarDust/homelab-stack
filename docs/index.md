@@ -2,6 +2,7 @@
 
 ## Speech and model serving
 
+- [Managed desktop tunnel health](adr/desktop_tunnel_health_adr.md): external backend readiness, stable IPv4 probing and local connector diagnostics.
 - [Blackbox Exporter placement and zero-replica escalation](adr/blackbox_exporter_placement_adr.md): why the exporter stayed 0/1 for 13 h (ephemeral node, empty image cache, exhausted restart policy), the placement and restart fix, and the `SwarmServiceNoRunningReplicas` alert
 - [Recovery of services left at 0/1](adr/zero_replica_service_recovery_adr.md): why MinIO, MLflow, Firecrawl Playwright and the Firefly upload backup stayed at 0/1, the Chainguard MinIO image, `condition: any` restart policies and the recovery runbook (tests in `tests/test_zero_replica_service_recovery.py`).
 - [Health check tolerance](adr/health_check_tolerance_adr.md): why Firefly, the Olympus bridge, the Ollama text fallback and the Pterodactyl panel need ten failed checks before Swarm replaces them (tests in `tests/test_health_check_tolerance.py`).

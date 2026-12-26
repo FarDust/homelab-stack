@@ -992,7 +992,13 @@ groups:
                 type: prometheus
                 uid: PBFA97CFB590B2093
               editorMode: code
-              expr: probe_success{job="blackbox",monitor_group="ingress_control_plane"}
+              expr: |-
+                (
+                  probe_success{job="blackbox",monitor_group="ingress_control_plane"}
+                  unless on (job, instance, probe)
+                    (up{job="blackbox",monitor_group="ingress_control_plane",probe="desktop_tunnel_health"} == 0)
+                )
+                or (up{job="blackbox",monitor_group="ingress_control_plane",probe="desktop_tunnel_health"} == 0)
               instant: true
               interval: ""
               intervalMs: 15000

@@ -19,6 +19,21 @@ modules:
       valid_status_codes: [400]
       fail_if_body_not_matches_regexp:
         - '"invalid_request"'
+  # Managed desktop tunnel health is a client-path check, distinct from connector readiness.
+  desktop_tunnel_health:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      valid_status_codes: [200]
+      follow_redirects: false
+      fail_if_not_ssl: true
+      fail_if_body_not_matches_regexp:
+        - '"status"\s*:\s*"ok"'
+        - '"runtime"\s*:\s*"desktop"'
+        - '"openCodeRunning"\s*:\s*true'
+        - '"isOpenCodeReady"\s*:\s*true'
   http_2xx:
     prober: http
     timeout: 10s
