@@ -1,5 +1,9 @@
 # Cluster documentation
 
+## Monitoring and logging
+
+- [Traefik OAuth query credential redaction](adr/traefik_oauth_log_redaction_adr.md): sanitize access telemetry before persistent queues and Loki ingestion.
+
 ## Speech and model serving
 
 - [Managed desktop tunnel health](adr/desktop_tunnel_health_adr.md): external backend readiness, stable IPv4 probing and local connector diagnostics.
