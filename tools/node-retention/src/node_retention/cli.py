@@ -30,7 +30,14 @@ from node_retention.adapters.tree_provenance import WalkTreeProvenance
 from node_retention.application import guard_backoff, skip_summary
 from node_retention.application.applying import Applier
 from node_retention.application.handle_scan import HandleScanner, HandleStatus
-from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
+from node_retention.application.metrics import (
+    CHECK_FILE,
+    RUN_FILE,
+    SHM_RUN_FILE,
+    SHM_SCOPE,
+    render_metrics,
+    render_run_metrics,
+)
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.safety import protected_image_violations
 from node_retention.config import Settings
@@ -146,27 +153,53 @@ def plan(as_json: JsonFlag = False) -> None:
         raise typer.Exit(code=1)
 
 
+def _publish_shm_result(settings: Settings, ports: Ports, publisher: TextfilePublisher, *, success: bool) -> None:
+    text = render_run_metrics(
+        settings, now=ports.clock.now(), freed_bytes=0, success=success, planned_bytes=0, scope=SHM_SCOPE
+    )
+    publisher.publish(SHM_RUN_FILE, text)
+
+
 def _shm_gc(settings: Settings, *, dry_run: bool, as_json: bool) -> None:
+    if dry_run:
+        _collect_shm(settings, _ports(settings), None, as_json=as_json)
+        return
     ports = _ports(settings)
+    publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
+    try:
+        failed = _collect_shm(settings, ports, publisher, as_json=as_json)
+    except Exception:
+        # Same rule as `_apply`: a run that aborts is a failed run, and the alert must see it.
+        _publish_shm_result(settings, ports, publisher, success=False)
+        raise
+    if failed:
+        raise typer.Exit(code=1)
+
+
+def _collect_shm(settings: Settings, ports: Ports, publisher: TextfilePublisher | None, *, as_json: bool) -> bool:
+    """Plan and, with a publisher, remove; True when an entry failed. Without a publisher it is a dry run."""
     result = Planner(settings, ports).build_shm()
     _warn_skipped_rows(ports.jobs)
     _render(result)
-    if dry_run:
+    if publisher is None:
         err.print("[bold]dry run: nothing removed[/]")
         if as_json:
             sys.stdout.write(result.model_dump_json(indent=2) + "\n")
-        return
+        return False
     if not result.candidates:
-        return
-    publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
+        # Nothing to collect clears an earlier failure. Otherwise it writes nothing: this also runs after every gate
+        # job, and a publish may cost a helper container.
+        published = publisher.published(SHM_RUN_FILE)
+        if published is not None and f'node_retention_last_run_success{{host="{settings.host}",scope="{SHM_SCOPE}"}} 0' in published:
+            _publish_shm_result(settings, ports, publisher, success=True)
+        return False
     run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{os.getpid()}"
     applier = Applier(settings, ports, JsonlLedger(settings.ledger_path), publisher)
-    manifest = applier.apply(result, run_id, os.getpid(), what="retention-shm-gc")
+    manifest = applier.apply(result, run_id, os.getpid(), what="retention-shm-gc", shm_only=True)
     err.print(f"freed {_gib(manifest.freed_bytes)} of tmpfs; manifest {applier.manifest_path(run_id)}")
     if as_json:
         sys.stdout.write(manifest.model_dump_json(indent=2) + "\n")
-    if any(e.outcome and e.outcome.value == "failed" for e in manifest.entries):
-        raise typer.Exit(code=1)
+    return any(e.outcome and e.outcome.value == "failed" for e in manifest.entries)
 
 
 @app.command()

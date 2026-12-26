@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: `tools/node-retention` 0.17.2. A ledger note no longer removes the protection of a running job, one unreadable cache no longer stops the whole plan, `shm-gc` no longer overwrites the result of a failed `apply` (which cleared `NodeRetentionRunFailed`), stale files are pruned without a process scan per file, and only build cache old enough to be pruned counts as reclaimable. See `docs/adr/node_disk_retention_adr.md`, "One result per kind of run".
 - Docs: add the runbook [Add a worker node](docs/runbooks/add-a-worker-node.md): host setup, network check, rclone plugin, join, labels and verification.
 - Fix (safety): `tools/node-retention` 0.17.0 no longer skips an old malformed `start` row of the job ledger unless a later row proves that its job ended, and matches PR-tied directories by repository when the feed knows it (`tools/open-prs-feed` 0.2.0 publishes `covered_repos`, and can write through a dedicated SSH key restricted to `deploy/open-prs-feed-receive.sh`). See `docs/adr/node_disk_retention_adr.md`, amendment 0.17.0, and `docs/adr/open_prs_feed_adr.md`.
 - Fix: `disk-cleanup` releases and prunes images only while node-retention's protected-image check on the node is fresh and clean (`node_retention_protected_images_ok`). Deploy node-retention 0.17.0 before this service.

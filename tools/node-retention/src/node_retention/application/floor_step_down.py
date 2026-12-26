@@ -37,8 +37,9 @@ from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
-from node_retention.domain.errors import SourceCustodyUnknownError
+from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
 from node_retention.domain.models import Candidate, Category, OwnerNotice, Skipped
 from node_retention.domain.rules import FINISHED_EVENTS, OpenPrs, is_within, pr_refs
 
@@ -209,8 +210,12 @@ class FloorStepDown:
                     self._skipped.append(Skipped(path=child, size_bytes=0, reason=f"root floor step-down: {why}"))
                     continue
                 for pick in self._allowed(child, history, reserved):
-                    if not already(pick) and all(c.path != pick for c in chosen) and pick not in self._kept:
+                    if already(pick) or any(c.path == pick for c in chosen) or pick in self._kept:
+                        continue
+                    try:
                         pool.append((p.fs.stats(pick).newest_ts, pick))
+                    except IncompleteTreeError as exc:
+                        self._keep_unread(pick, exc)
             for _, pick in sorted(pool):
                 if gained >= shortfall:
                     break
@@ -242,7 +247,11 @@ class FloorStepDown:
             return None
         # The checks read the tree and may refresh atimes; a write during them keeps the dir, and apply then compares
         # against what was seen after them instead of the idle window.
-        after = p.fs.stats(path)
+        try:
+            after = p.fs.stats(path)
+        except IncompleteTreeError as exc:
+            self._keep_unread(path, exc)
+            return None
         if after.newest_mtime > self._now - cand.age_seconds + 1.0:
             self._keep(path, cand, "written during the source custody check")
             return None
@@ -295,7 +304,10 @@ class FloorStepDown:
         """`child` is not taken whole: keep it and tell its owner which named paths did not qualify."""
         if any(n.path == child for n in self._notices):
             return
-        size = self._p.fs.stats(child).size_bytes
+        try:
+            size = self._p.fs.stats(child).size_bytes
+        except IncompleteTreeError:
+            size = 0  # unknown: the dir is kept and its owner is told either way
         faults = "; ".join(f"{posixpath.relpath(k, child)}: {v}" for k, v in sorted(why.items())[:5])
         more = len(why) - 5
         reason = (
@@ -315,6 +327,10 @@ class FloorStepDown:
                 reason=reason,
             )
         )
+
+    def _keep_unread(self, path: str, exc: IncompleteTreeError) -> None:
+        self._kept[path] = unobserved_skip(path, exc)
+        self._skipped.append(self._kept[path])
 
     def _keep(self, child: str, cand: Candidate, reason: str) -> None:
         kept = Skipped(path=child, size_bytes=cand.size_bytes, reason=reason)

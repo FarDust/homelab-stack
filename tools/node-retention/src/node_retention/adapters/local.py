@@ -33,7 +33,15 @@ _ROW_TS = re.compile(r'^\{"ts":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"')
 GIT_METADATA_FILES = frozenset({".git", ".gitignore", ".gitattributes", ".gitmodules"})
 
 
+# How old the open-file scan may be when `prune_stale_files` unlinks a file. A scan reads all of /proc, so one per file
+# made a prune take hours; see docs/adr/node_disk_retention_adr.md, "One process scan for many stale files".
+OPEN_FILES_MAX_AGE_S = 5.0
+
+
 class LocalFileSystem:
+    def __init__(self, open_files_max_age_s: float = OPEN_FILES_MAX_AGE_S) -> None:
+        self._open_files_max_age_s = open_files_max_age_s
+
     def children(self, path: str) -> list[str]:
         try:
             with os.scandir(path) as it:
@@ -191,7 +199,8 @@ class LocalFileSystem:
     def _stale_paths(self, path: str, cutoff_ts: float, open_paths: set[str]) -> Iterator[tuple[str, os.stat_result]]:
         """Yield (file, stat) for regular singly linked files not read or written since the cutoff.
 
-        Another user's file inside another user's directory is left out: its unlink would fail on every run.
+        Another user's file inside another user's directory is left out: its unlink would fail on every run. Files are
+        judged one by one, so an entry that vanishes below the root is simply no longer a stale file.
         """
         uid = os.getuid()
         stack = [path]
@@ -202,11 +211,15 @@ class LocalFileSystem:
                 with os.scandir(current) as it:
                     entries = list(it)
             except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
+                if isinstance(exc, FileNotFoundError) and current != path:
+                    continue
                 raise IncompleteTreeError(f"cannot list stale candidate directory: {current}") from exc
             for entry in entries:
                 try:
                     st = entry.stat(follow_symlinks=False)
-                except (FileNotFoundError, PermissionError) as exc:
+                except FileNotFoundError:
+                    continue
+                except PermissionError as exc:
                     raise IncompleteTreeError(f"cannot stat stale candidate entry: {entry.path}") from exc
                 if stat.S_ISDIR(st.st_mode):
                     stack.append(entry.path)
@@ -230,10 +243,17 @@ class LocalFileSystem:
         freed = 0
         removed_path_bytes_hex: list[str] = []
         candidates = list(self._stale_paths(path, cutoff_ts, set()))
+        references: set[str] = set()
+        scanned_at: float | None = None
         for file_path, st in candidates:
             try:
-                references = open_paths()
-                current = os.lstat(file_path)
+                if scanned_at is None or time.monotonic() - scanned_at >= self._open_files_max_age_s:
+                    references = open_paths()
+                    scanned_at = time.monotonic()
+                try:
+                    current = os.lstat(file_path)
+                except FileNotFoundError:
+                    continue  # its owner removed it first
                 unchanged = (current.st_dev, current.st_ino, current.st_mtime_ns, current.st_atime_ns) == (
                     st.st_dev, st.st_ino, st.st_mtime_ns, st.st_atime_ns
                 )

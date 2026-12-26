@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.17.2
+
+- Fix (safety): a `note` row with the id of a running job no longer removes the protection of that job's paths. Only state
+  rows (`start`, `deferred`, `end`, `refused`) decide whether a job runs.
+- Fix: a cache, stale-file unit or CI job dir that changes or cannot be read while it is measured is kept and reported as
+  skipped. Before, one of them aborted the whole plan, so nothing was pruned.
+- Fix: `shm-gc` publishes its result in `node_retention_shm_run.prom` with `scope="shm"`, also when it aborts. Before, its
+  success overwrote the result of a failed `apply` within ten minutes and cleared `NodeRetentionRunFailed`.
+- Fix: `prune_stale_files` reuses one scan of open files for up to five seconds instead of reading all of `/proc` for every
+  file. Each file is still checked for a change right before its removal. A file that vanishes meanwhile is passed over.
+- Fix: the build cache counts as reclaimable only for records the prune can remove: unused for `docker_build_cache_days`,
+  not shared, not in use. Before, all of it counted, which could hide an unmet root floor.
+
 ## 0.17.1
 
 - Fix (safety): torn rows on one ledger line are counted by their opening brace, so a second row torn before its `ts` needs
