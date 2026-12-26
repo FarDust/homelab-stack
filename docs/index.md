@@ -59,6 +59,7 @@
 - [Rsyslog retention schedule](adr/rsyslog_retention_schedule_adr.md): restore daily/weekly rotation alongside the 5 GiB size limit, native debug regression checks, diagnostic preservation and activation/rollback requirements; source candidate only.
 - [Memory and swap budgeting](adr/2026-10-11-memory-swap-budgeting.md): every memory budget states its swap budget.
 - [Node-local state pinning](adr/node_local_state_pinning_adr.md): which volumes are node-local and how consumers are pinned.
+- [Roaming node placement](adr/roaming_node_placement_adr.md): which services stay off a roaming node (tests in `tests/test_roaming_node_placement.py`).
 - [Ephemeral rebalance Rust rollout](adr/ephemeral_rebalance_rust_rollout_adr.md): controller rollout and gates.
 - [rclone cache disk budget](adr/rclone_cache_disk_budget_adr.md): size caps and one free-space floor for every rclone volume of the GPU node, and the check for limits the plugin never applied (`scripts/rclone_volume_limits.py`, tests in `tests/test_rclone_cache_budget.py`).
 - [rclone-fixer cache scan budget](adr/rclone_fixer_cache_scan_budget_adr.md): the per-cycle VFS cache walk never finished and thrashed the controller's 64M cgroup and the root disk; scan bounded to one entry, memory budget unchanged (tests in `tests/test_rclone_fixer_scan_budget.py`).
