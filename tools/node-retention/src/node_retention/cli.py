@@ -6,7 +6,6 @@ import json
 import os
 import sys
 import time
-from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -73,7 +72,8 @@ def inspect_handles(
     observation = None if result.namespace is None else {**result.namespace.model_dump(mode="json"),
                                                         "complete": result.namespace.complete}
     sys.stdout.write(json.dumps({"status": result.status.value, "reason": result.reason,
-                                "lsof_references": [asdict(reference) for reference in result.lsof_references],
+                                "lsof_references": [],
+                                "lsof_details_withheld": bool(result.lsof_references),
                                 "namespace_observation": observation}) + "\n")
     if result.status is not HandleStatus.CLEAR:
         raise typer.Exit(code=1 if result.status is HandleStatus.IN_USE else 2)

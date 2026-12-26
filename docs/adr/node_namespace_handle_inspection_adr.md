@@ -48,6 +48,10 @@ The JSON scope is `procfs-visible-processes-and-per-root-mountinfo`. `complete`
 describes observation coverage, not a negative result. Positive lsof or procfs
 evidence yields `in_use`; a negative requires both successful empty lsof and
 complete namespace evidence. Expected failures produce `unknown`, not `clear`.
+Because pathname-based lsof can observe a substituted ancestor, its positive
+result remains a conservative veto, not attribution. The CLI keeps the
+`lsof_references` array empty and sets `lsof_details_withheld` on positives.
+Only the descriptor-anchored namespace observer supplies detailed evidence.
 
 ## Libraries and upstream contracts
 

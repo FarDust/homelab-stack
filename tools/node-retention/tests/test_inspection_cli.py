@@ -66,6 +66,31 @@ def test_cli_wires_real_inspector_without_destructive_retention_settings(
     assert calls == (["target", "procfs", "target"] if scope is not None else [])
 
 
+@pytest.mark.parametrize("scope", [[], ["--expected-pid-namespace", "pid:[30]"]])
+def test_lsof_ancestor_swap_vetoes_without_attribution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: list[str],
+) -> None:
+    parent = tmp_path / "parent"
+    target = parent / "tree"
+    target.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (outside / "tree").mkdir(parents=True)
+
+    def swap(self: LsofCommand, path: Path) -> LsofObservation:
+        parent.rename(tmp_path / "original")
+        outside.rename(parent)
+        return LsofObservation(0, f"p98123\nf44\nn{path}/foreign-file\n", "")
+
+    monkeypatch.setattr(LsofCommand, "inspect", swap)
+    result = CliRunner().invoke(app, ["inspect-handles", str(target), *scope])
+    assert result.exit_code == 1, result.output
+    value = json.loads(result.stdout)
+    assert value["status"] == "in_use"
+    assert value["lsof_references"] == []
+    assert value["lsof_details_withheld"] is True
+    assert "98123" not in result.output and "foreign-file" not in result.output
+
+
 def test_invalid_namespace_scope_is_a_usage_error_not_a_success(tmp_path: Path) -> None:
     result = CliRunner().invoke(app, ["inspect-handles", str(tmp_path), "--expected-pid-namespace", "guess"])
     assert result.exit_code == 2
