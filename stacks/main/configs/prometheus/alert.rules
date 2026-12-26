@@ -633,6 +633,15 @@ groups:
         or label_replace(vector(-1), "service_name", "main-identity_keycloak-db", "", "")
         or label_replace(vector(-1), "service_name", "main-identity-gateway_oauth2-proxy", "", "")
       )
+  # 1: every instance sees both members; 0: one is alone or they disagree; -1: no metrics. Readiness cannot tell a split, and it
+  # may keep the instance whose cache is broken; see docs/adr/keycloak_split_detection_adr.md.
+  - record: identity_login:cluster:state
+    expr: min(vendor_cluster_size{job="keycloak"}) >= bool 2 or vector(-1)
+  # Server errors of the token endpoint in 10 minutes, as state: 1 healthy, 0 three or more.
+  - record: identity_login:token_errors:state
+    expr: |
+      sum(increase(http_server_requests_seconds_count{job="keycloak",outcome="SERVER_ERROR",uri=~"/realms/.+/token"}[10m])) < bool 3
+        or vector(1)
   - record: alert_delivery:tasks:state
     expr: |
       min by (service_name) (

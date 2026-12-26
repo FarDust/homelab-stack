@@ -22,7 +22,8 @@ def _rules() -> dict[str, dict]:
 
 
 def test_grafana_group_covers_login_tasks_and_alert_delivery() -> None:
-    assert set(_rules()) == {"identity_login_unavailable", "identity_no_running_task", "alert_delivery_broken", "identity_redundancy_lost"}
+    assert set(_rules()) == {"identity_login_unavailable", "identity_no_running_task", "alert_delivery_broken", "identity_redundancy_lost",
+                           "identity_cluster_split", "identity_token_server_errors"}
 
 
 def test_grafana_reads_the_states_that_promtool_tests() -> None:
@@ -36,6 +37,8 @@ def test_grafana_reads_the_states_that_promtool_tests() -> None:
         "identity_login_unavailable": ("identity_login:probe:state", "1m"),
         "identity_no_running_task": ("identity_login:tasks:state", "2m"),
         "alert_delivery_broken": ("alert_delivery:tasks:state", "5m"),
+        "identity_cluster_split": ("identity_login:cluster:state", "3m"),
+        "identity_token_server_errors": ("identity_login:token_errors:state", "1m"),
     }
     for uid in expected:
         rule = _rules()[uid]
@@ -97,3 +100,10 @@ def test_paused_egress_exporter_does_not_block_the_stack() -> None:
     default = source.removeprefix("${GCP_EGRESS_CREDENTIALS_FILE:-").removesuffix("}")
     assert (MAIN / default).read_text(encoding="utf-8").strip() == "{}"
     assert f"GCP_EGRESS_CREDENTIALS_FILE={default}" in (ROOT / ".env.example").read_text(encoding="utf-8")
+
+
+def test_the_spare_copy_warning_does_not_claim_that_login_works() -> None:
+    # During the split of 2026-12-24 this warning fired while signed-key logins failed.
+    description = _rules()["identity_redundancy_lost"]["annotations"]["description"]
+    assert "login still works" not in description
+    assert "Test a login" in description
