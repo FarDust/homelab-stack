@@ -1253,7 +1253,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "sum(rate(container_cpu_system_seconds_total[1m]))",
+          "expr": "sum(rate(container_cpu_system_seconds_total[2m]))",
           "hide": true,
           "intervalFactor": 2,
           "legendFormat": "a",
@@ -1265,7 +1265,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "sum(rate(container_cpu_system_seconds_total{name=~\".+\"}[1m]))",
+          "expr": "sum(rate(container_cpu_system_seconds_total{name=~\".+\"}[2m]))",
           "hide": true,
           "interval": "",
           "intervalFactor": 2,
@@ -1278,7 +1278,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "sum(rate(container_cpu_system_seconds_total{id=\"/\"}[1m]))",
+          "expr": "sum(rate(container_cpu_system_seconds_total{id=\"/\"}[2m]))",
           "hide": true,
           "interval": "",
           "intervalFactor": 2,
@@ -1308,7 +1308,7 @@
             "type": "prometheus",
             "uid": "PBFA97CFB590B2093"
           },
-          "expr": "sum(rate(container_cpu_system_seconds_total{name=~\".+\"}[1m])) + sum(rate(container_cpu_system_seconds_total{id=\"/\"}[1m])) + sum(rate(process_cpu_seconds_total[1m]))",
+          "expr": "sum(rate(container_cpu_system_seconds_total{name=~\".+\"}[2m])) + sum(rate(container_cpu_system_seconds_total{id=\"/\"}[2m])) + sum(rate(process_cpu_seconds_total[2m]))",
           "hide": true,
           "intervalFactor": 2,
           "legendFormat": "",
@@ -3238,7 +3238,7 @@
       {
         "auto": true,
         "auto_count": 50,
-        "auto_min": "50s",
+        "auto_min": "2m",
         "current": {
           "text": "$__auto",
           "value": "$__auto"
@@ -3246,16 +3246,6 @@
         "label": "Interval",
         "name": "interval",
         "options": [
-          {
-            "selected": false,
-            "text": "30s",
-            "value": "30s"
-          },
-          {
-            "selected": false,
-            "text": "1m",
-            "value": "1m"
-          },
           {
             "selected": false,
             "text": "2m",
@@ -3322,7 +3312,7 @@
             "value": "30d"
           }
         ],
-        "query": "30s,1m,2m,3m,5m,7m,10m,30m,1h,6h,12h,1d,7d,14d,30d",
+        "query": "2m,3m,5m,7m,10m,30m,1h,6h,12h,1d,7d,14d,30d",
         "refresh": 2,
         "type": "interval"
       },
