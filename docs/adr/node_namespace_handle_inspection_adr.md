@@ -106,6 +106,26 @@ fixtures exercise an ancestor bind and an orphaned namespace pin when host
 policy permits them. Skips are recorded explicitly rather than accepted as
 executed coverage. Bounds and partial reads are tested through injected failures.
 
+The orphan-pin fixture needs a filesystem with no pre-existing mount alias.
+An alias of its parent can legitimately produce `IN_USE` before the unverified
+pin would produce `UNKNOWN`. From `tools/node-retention` on Linux, use a fresh
+tmpfs in a disposable user and mount namespace so only the fixture creates
+aliases. The mount disappears when the namespace exits.
+
+```sh
+uv sync --frozen --python 3.13 --group dev
+unshare --user --map-root-user --mount --propagation private sh -ec '
+  mount -t tmpfs -o size=32m tmpfs /tmp
+  export TMPDIR=/tmp
+  .venv/bin/python -m pytest -v -rs tests/test_linux_namespace_scan.py \
+    -k "ancestor_bind or orphan_namespace"
+'
+```
+
+Keep the checkout and interpreter outside `/tmp` for this invocation. Require
+two passes and no skips. If the host denies user mapping, use a compatible
+worker rather than changing host policy or weakening the assertions.
+
 Local tests and source review are separate from Linux validation, reviewed release,
 installation and live acceptance. Deploy only the reviewed immutable release
 through the existing node-retention install procedure; retain its predecessor
