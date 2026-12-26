@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.3
+
+- Fix: a process that is exiting no longer ends the whole run. It loses its `exe` link before it becomes a zombie, and on a busy
+  node that lasts longer than the three reads of the scan. Its open files and its live threads still protect a tree.
+
 ## 0.17.1
 
 - Fix (safety): torn rows on one ledger line are counted by their opening brace, so a second row torn before its `ts` needs
