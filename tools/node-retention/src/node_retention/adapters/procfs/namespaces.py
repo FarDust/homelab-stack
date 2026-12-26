@@ -108,7 +108,8 @@ class LinuxNamespaces:
             found, incomplete = self._references.inspect(thread, target_identities, deadline,
                                                         visible_mount_namespaces=visible_namespaces,
                                                         inspect_mappings=thread.pid not in mapped_pids)
-            mapped_pids.add(thread.pid)
+            if not thread.linkless and not incomplete:
+                mapped_pids.add(thread.pid)
             references.extend(found)
             issues.extend(incomplete)
         for view, thread in representatives.items():

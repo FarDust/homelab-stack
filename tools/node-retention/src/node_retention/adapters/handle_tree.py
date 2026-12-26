@@ -49,7 +49,12 @@ class LinuxTargetInventory:
                 raise ValueError("target inventory exceeded its entry limit")
             if stat.S_ISDIR(value.st_mode):
                 with os.scandir(path) as children:
-                    pending.extend(Path(child.path) for child in children)
+                    for child in children:
+                        if self._clock() > deadline:
+                            raise TimeoutError("target inventory exceeded its observation budget")
+                        if len(records) + len(pending) >= self._max:
+                            raise ValueError("target inventory exceeded its entry limit")
+                        pending.append(Path(child.path))
         if identity(target.stat()) != root:
             raise ValueError("target root changed while its inventory was read")
         fingerprint = hashlib.sha256(json.dumps(sorted(records), ensure_ascii=True).encode()).hexdigest()

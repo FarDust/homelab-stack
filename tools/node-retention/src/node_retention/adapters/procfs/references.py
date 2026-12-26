@@ -86,7 +86,7 @@ class ThreadReferences:
                     pinned = _PINNED_MOUNT.fullmatch(namespace)
                     if pinned is not None and (int(pinned[1]) != key.inode or namespace not in visible_mount_namespaces):
                         issues.append(f"thread {thread.tid}: pinned mount namespace {namespace} has no verified thread view")
-                    if "io_uring" in observed:
+                    if observed in {"anon_inode:[io_uring]", "anon_inode:io_uring"}:
                         issues.append(f"thread {thread.tid}: io_uring registered-file coverage is not established")
                 except FileNotFoundError:
                     # An fd closed during observation no longer supplies a live reference at that read.

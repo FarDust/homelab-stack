@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import chdir, contextmanager
+from contextlib import ExitStack, chdir, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,7 +48,7 @@ def test_native_descriptor_alias_is_matched_by_identity_not_name(tmp_path: Path)
     target.mkdir()
     item = target / "file"
     item.write_bytes(b"payload")
-    alias = tmp_path / "different-name"
+    alias = tmp_path / "io_uring.c"
     os.link(item, alias)
     observed = tree(target)
     thread = own_thread()
@@ -62,6 +62,24 @@ def test_native_descriptor_alias_is_matched_by_identity_not_name(tmp_path: Path)
         assert issues == []
 
 
+def test_inventory_stops_before_queuing_excess_children(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("first", "second"):
+        (tmp_path / name).touch()
+    scan = os.scandir
+
+    @contextmanager
+    def bounded(path):
+        with scan(path) as children:
+            def entries():
+                yield next(children)
+                pytest.fail("read beyond the first excess entry")
+            yield entries()
+
+    monkeypatch.setattr(os, "scandir", bounded)
+    with pytest.raises(ValueError, match="entry limit"):
+        LinuxTargetInventory(clock=time.monotonic, max_entries=1).snapshot(tmp_path, time.monotonic() + 5)
+
+
 def test_native_mapping_is_observed_after_its_fd_has_closed(tmp_path: Path) -> None:
     target = tmp_path / "tree"
     target.mkdir()
@@ -69,7 +87,11 @@ def test_native_mapping_is_observed_after_its_fd_has_closed(tmp_path: Path) -> N
     item.write_bytes(b"payload")
     descriptor = os.open(item, os.O_RDONLY)
     try:
-        mapping = mmap.mmap(descriptor, 0, access=mmap.ACCESS_READ, trackfd=False)
+        if sys.version_info >= (3, 13):
+            mapping = mmap.mmap(descriptor, 0, access=mmap.ACCESS_READ, trackfd=False)
+        else:
+            # Python 3.12 retains an internal duplicate of the caller's descriptor.
+            mapping = mmap.mmap(descriptor, 0, access=mmap.ACCESS_READ)
     finally:
         os.close(descriptor)
     try:
@@ -81,7 +103,8 @@ def test_native_mapping_is_observed_after_its_fd_has_closed(tmp_path: Path) -> N
             visible_mount_namespaces=frozenset({thread.mount_namespace}),
         )
         assert any(reference.kind == "mmap" and reference.identity == identity(item.stat()) for reference in references)
-        assert not any(reference.kind == "fd" and reference.identity == identity(item.stat()) for reference in references)
+        if sys.version_info >= (3, 13):
+            assert not any(reference.kind == "fd" and reference.identity == identity(item.stat()) for reference in references)
         assert issues == []
     finally:
         mapping.close()
@@ -279,16 +302,12 @@ def test_native_orphan_namespace_pin_is_unknown_not_clear(tmp_path: Path, monkey
     target.mkdir()
     alias = tmp_path / "alias"
     alias.mkdir()
-    with namespace_fixture(target, alias) as child:
-        descriptor = os.open(f"/proc/{child.ready.pid}/ns/mnt", os.O_RDONLY | os.O_CLOEXEC)
-        process = child.process
-        process.communicate(input="\n", timeout=5)
-        assert process.returncode == 0
-        try:
-            coverage = reduced_inspector(monkeypatch, [os.getpid()])
-            result = HandleScanner(NegativeLsof(), coverage).inspect(target)
-            assert result.status is HandleStatus.UNKNOWN
-            assert result.namespace is not None
-            assert any("pinned mount namespace" in issue for issue in result.namespace.issues)
-        finally:
-            os.close(descriptor)
+    with ExitStack() as pin:
+        with namespace_fixture(target, alias) as child:
+            descriptor = os.open(f"/proc/{child.ready.pid}/ns/mnt", os.O_RDONLY | os.O_CLOEXEC)
+            pin.callback(os.close, descriptor)
+        coverage = reduced_inspector(monkeypatch, [os.getpid()])
+        result = HandleScanner(NegativeLsof(), coverage).inspect(target)
+        assert result.status is HandleStatus.UNKNOWN
+        assert result.namespace is not None
+        assert any("pinned mount namespace" in issue for issue in result.namespace.issues)
