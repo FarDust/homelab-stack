@@ -25,6 +25,8 @@
 
 ## Placement and operations
 
+- [Decision Inbox migration-safe rollback](adr/decision_inbox_migration_rollback_adr.md): preserve an additive schema and the verified previous startup command across a schema-changing release.
+
 - [Swarm replica deficit monitoring](adr/swarm_replica_deficit_monitoring_adr.md): single-manager replica metrics, alert behavior and recovery checks.
 - [Manager admission guard](adr/manager_admission_guard_adr.md): login-slice CPU weight, ad-hoc container admission and caps on the Swarm manager, and the manager saturation alert ([tool](https://github.com/FarDust/homelab-stack/blob/main/tools/manager-admission-guard/README.md)).
 - [Manager build refusal](adr/manager_build_refusal_adr.md): Docker authorization plugin that refuses image builds on the Swarm manager and points to the build node ([tool](https://github.com/FarDust/homelab-stack/blob/main/tools/manager-admission-guard/README.md)).

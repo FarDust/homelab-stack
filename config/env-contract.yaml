@@ -452,6 +452,15 @@ variables:
   default: '1'
   description: Version suffix of the Swarm secret decision_inbox_push_topic_key_v<N> (HMAC key of the push topics).
   example: '1'
+- name: DECISION_INBOX_STARTUP_MIGRATION
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: --migrate
+  description: Startup migration argument; use --no-migrate for the verified previous image before its replacement.
+  example: --migrate
 - name: DOMAIN_NAME
   kind: literal
   owner: main/traefik
