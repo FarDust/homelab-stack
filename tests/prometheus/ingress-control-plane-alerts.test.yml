@@ -89,3 +89,72 @@ tests:
             exp_annotations:
               summary: Ingress probe ingress_mcp_grafana_tcp is slow
               description: mcp-grafana.local.example.com:443 for service mcp-grafana has blackbox duration above 3 seconds for more than 5 minutes.
+
+  - name: configured desktop tunnel scrape fails with no probe sample
+    interval: 1m
+    input_series:
+      - series: 'up{job="blackbox",instance="https://desktop-tunnel.example.com/health",probe="desktop_tunnel_health",service="desktop-tunnel",monitor_group="ingress_control_plane",expected_status="200",module="desktop_tunnel_health"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: IngressControlPlaneProbeDown
+        exp_alerts: &desktop_tunnel_down
+          - exp_labels:
+              severity: warning
+              tier: core
+              job: blackbox
+              instance: https://desktop-tunnel.example.com/health
+              probe: desktop_tunnel_health
+              service: desktop-tunnel
+              monitor_group: ingress_control_plane
+              expected_status: "200"
+              module: desktop_tunnel_health
+            exp_annotations:
+              summary: Ingress probe desktop_tunnel_health failed
+              description: https://desktop-tunnel.example.com/health for service desktop-tunnel failed its blackbox probe for more than 2 minutes. Expected status is 200.
+
+  - name: failed scrape overrides retained healthy probe result
+    interval: 1m
+    input_series:
+      - series: 'up{job="blackbox",instance="https://desktop-tunnel.example.com/health",probe="desktop_tunnel_health",service="desktop-tunnel",monitor_group="ingress_control_plane",expected_status="200",module="desktop_tunnel_health"}'
+        values: '0x5'
+      - series: 'probe_success{job="blackbox",instance="https://desktop-tunnel.example.com/health",probe="desktop_tunnel_health",service="desktop-tunnel",monitor_group="ingress_control_plane",expected_status="200",module="desktop_tunnel_health"}'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: IngressControlPlaneProbeDown
+        exp_alerts: *desktop_tunnel_down
+
+  - name: healthy scrape with unsuccessful backend probe alerts
+    interval: 1m
+    input_series:
+      - series: 'up{job="blackbox",instance="https://desktop-tunnel.example.com/health",probe="desktop_tunnel_health",service="desktop-tunnel",monitor_group="ingress_control_plane",expected_status="200",module="desktop_tunnel_health"}'
+        values: '1x5'
+      - series: 'probe_success{job="blackbox",instance="https://desktop-tunnel.example.com/health",probe="desktop_tunnel_health",service="desktop-tunnel",monitor_group="ingress_control_plane",expected_status="200",module="desktop_tunnel_health"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: IngressControlPlaneProbeDown
+        exp_alerts: *desktop_tunnel_down
+
+  - name: healthy configured tunnel does not fire
+    interval: 1m
+    input_series:
+      - series: 'up{job="blackbox",instance="https://desktop-tunnel.example.com/health",probe="desktop_tunnel_health",service="desktop-tunnel",monitor_group="ingress_control_plane",expected_status="200",module="desktop_tunnel_health"}'
+        values: '1x5'
+      - series: 'probe_success{job="blackbox",instance="https://desktop-tunnel.example.com/health",probe="desktop_tunnel_health",service="desktop-tunnel",monitor_group="ingress_control_plane",expected_status="200",module="desktop_tunnel_health"}'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: IngressControlPlaneProbeDown
+        exp_alerts: []
+
+  - name: no optional tunnel target and unrelated scrape failure does not change existing behavior
+    interval: 1m
+    input_series:
+      - series: 'up{job="blackbox",instance="https://auth.example.com/",probe="ingress_auth",service="auth",monitor_group="ingress_control_plane",expected_status="200",module="http_2xx"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: IngressControlPlaneProbeDown
+        exp_alerts: []

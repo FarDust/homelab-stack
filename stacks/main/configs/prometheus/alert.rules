@@ -578,7 +578,15 @@ groups:
 - name: ingress-control-plane
   rules:
   - alert: IngressControlPlaneProbeDown
-    expr: probe_success{job="blackbox",monitor_group="ingress_control_plane"} == 0
+    expr: |
+      (
+        (
+          probe_success{job="blackbox",monitor_group="ingress_control_plane"}
+          unless on (job, instance, probe)
+            (up{job="blackbox",monitor_group="ingress_control_plane",probe="desktop_tunnel_health"} == 0)
+        )
+        or (up{job="blackbox",monitor_group="ingress_control_plane",probe="desktop_tunnel_health"} == 0)
+      ) == 0
     for: 2m
     labels:
       severity: warning
