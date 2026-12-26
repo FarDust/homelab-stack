@@ -69,6 +69,7 @@ services:
         constraints:
          - node.platform.os == linux
          - node.platform.arch != aarch64
+         - node.labels.site.name != roaming  # docs/adr/roaming_node_placement_adr.md
       labels:
         - "traefik.enable=true"
         - "traefik.swarm.network=traefik"

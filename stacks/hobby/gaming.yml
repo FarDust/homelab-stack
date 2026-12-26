@@ -171,16 +171,16 @@ services:
         delay: 5m
         window: 10m
   factorio:
-    image:  factoriotools/factorio:stable
+    image: factoriotools/factorio:stable@sha256:0e29784309f2bef8e4d63647ce2e64b29a83149e60c8a5b45f1292fc1d970fe1
     networks:
       - traefik-public
     volumes:
       - "factorio-data:/factorio"
     deploy:
-      mode: global
+      replicas: 1
       labels:
         - "traefik.enable=true"
-        - "traefik.swarm.network=traefik"
+        - "traefik.swarm.network=traefik-public"
         - "traefik.udp.routers.factorio.entrypoints=gameserver-udp"
         - "traefik.udp.routers.factorio.service=factorio@swarm"
         - "traefik.udp.services.factorio.loadbalancer.server.port=34197/udp"
@@ -190,7 +190,11 @@ services:
         - "traefik.tcp.services.factorio.loadbalancer.server.port=27015"
       placement:
         constraints:
-          - node.role == manager
+          - node.role != manager
+          # The world is a node-local volume; docs/adr/roaming_node_placement_adr.md
+          - node.labels.node.ephemeral != true
+          - node.labels.storage.manager == true
+          - node.labels.swarm.leader != true
       restart_policy:
         condition: on-failure
 networks:
