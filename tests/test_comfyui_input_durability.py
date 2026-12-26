@@ -32,7 +32,7 @@ def test_existing_input_consumer_contract_remains() -> None:
     assert "comfyui_output:/stable-diffusion/output" in SERVICE["volumes"]
     assert "comfyui_config:/stable-diffusion/user" in SERVICE["volumes"]
     assert "comfyui_models:/stable-diffusion/models" in SERVICE["volumes"]
-    assert SERVICE["networks"] == ["traefik"]
+    assert SERVICE["networks"] == ["traefik", "comfy-region-internal"]
     assert SERVICE["deploy"]["replicas"] == 1
     assert SERVICE["deploy"]["placement"]["constraints"] == [
         "node.labels.gpu == true",
