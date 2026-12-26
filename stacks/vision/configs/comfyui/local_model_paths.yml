@@ -1,0 +1,3 @@
+local_checkpoints:
+  base_path: /local-comfy-models
+  checkpoints: checkpoints
