@@ -311,7 +311,8 @@ def namespace_fixture(target: Path, alias: Path) -> Iterator[NamespaceChild]:
         finally:
             if child.poll() is None:
                 try:
-                    child.communicate(input="\n", timeout=5)
+                    # The EOF diagnostic may already have started communicate().
+                    child.communicate(input="\n" if became_ready else None, timeout=5)
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.communicate(timeout=5)
