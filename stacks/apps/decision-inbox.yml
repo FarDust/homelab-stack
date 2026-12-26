@@ -17,6 +17,8 @@ version: '3.9'
 services:
   api:
     image: ${DECISION_INBOX_IMAGE?err}
+    # Preserve an old-image rollback after an additive migration; see docs/adr/decision_inbox_migration_rollback_adr.md.
+    command: ["decision-inbox", "serve", "${DECISION_INBOX_STARTUP_MIGRATION:---migrate}"]
     networks: [traefik, traefik-public]
     read_only: true
     cap_drop: [ALL]

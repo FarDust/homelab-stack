@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: make the Decision Inbox startup migration argument explicit so an old compatible image can roll back without attempting an unknown schema revision. See [the rollback ADR](docs/adr/decision_inbox_migration_rollback_adr.md).
+
 - Add an optional IPv4 client-path probe for managed desktop tunnel health, using the existing ingress alert route and private target configuration. See [the tunnel health ADR](docs/adr/desktop_tunnel_health_adr.md).
 
 - Fix: preserve ComfyUI uploaded input references across same-node task replacement on a dedicated local persistent volume. See [the input durability ADR](docs/adr/comfyui_input_durability_adr.md).
