@@ -2,8 +2,9 @@ services:
   studio:
     image: supabase/studio:2026.02.02-sha-b0b7db6
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3000/api/platform/profile').then((r) => {if (r.status !== 200) throw new Error(r.status)})\""]
-      interval: 10s
+      # Bash instead of an interpreter: 3 ms of CPU, not hundreds; see docs/adr/light_health_checks_adr.md
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3000 && printf 'GET /api/platform/profile HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [ \"$$status\" = 200 ]"]
+      interval: 30s
       timeout: 10s
       retries: 6
       start_period: 60s
@@ -152,6 +153,14 @@ services:
         - com.centurylinklabs.watchtower.enable=false
   meta:
     image: supabase/postgres-meta:v0.95.2
+    # The image's own check starts Node every 5 s.
+    healthcheck:
+      # Bash instead of an interpreter: 3 ms of CPU, not hundreds; see docs/adr/light_health_checks_adr.md
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [ \"$$status\" = 200 ]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     environment:
       PG_META_PORT: 8080
       PG_META_DB_HOST: ${SUPABASE_POSTGRES_INTERNAL_HOST}

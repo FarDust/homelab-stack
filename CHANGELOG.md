@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Health checks of nine services no longer start Python or Node for one HTTP request (2 to 3 ms of CPU instead of 86 to 406 ms) and run every 30 s; RabbitMQ and the queue worker are checked every 60 s. See `docs/adr/light_health_checks_adr.md`. Rollback: revert and redeploy the service.
 - Docs: add the runbook [Add a worker node](docs/runbooks/add-a-worker-node.md): host setup, network check, rclone plugin, join, labels and verification.
 - Fix (safety): `tools/node-retention` 0.17.0 no longer skips an old malformed `start` row of the job ledger unless a later row proves that its job ended, and matches PR-tied directories by repository when the feed knows it (`tools/open-prs-feed` 0.2.0 publishes `covered_repos`, and can write through a dedicated SSH key restricted to `deploy/open-prs-feed-receive.sh`). See `docs/adr/node_disk_retention_adr.md`, amendment 0.17.0, and `docs/adr/open_prs_feed_adr.md`.
 - Fix: `disk-cleanup` releases and prunes images only while node-retention's protected-image check on the node is fresh and clean (`node_retention_protected_images_ok`). Deploy node-retention 0.17.0 before this service.

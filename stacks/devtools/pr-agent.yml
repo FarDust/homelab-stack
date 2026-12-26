@@ -28,7 +28,8 @@ services:
         target: /app/pr_agent/settings/.secrets.toml
         mode: 0444
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:9000/.well-known/agent-card.json', timeout=5)\""]
+      # Bash instead of an interpreter: 3 ms of CPU, not hundreds; see docs/adr/light_health_checks_adr.md
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /.well-known/agent-card.json HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [ \"$$status\" = 200 ]"]
       interval: 30s
       timeout: 10s
       retries: 5
