@@ -62,6 +62,27 @@ def test_native_descriptor_alias_is_matched_by_identity_not_name(tmp_path: Path)
         assert issues == []
 
 
+def test_inventory_rejects_swapped_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "tree"
+    branch = target / "branch"
+    branch.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "foreign").touch()
+    original = os.open
+
+    def swap(name, flags, *args, **kwargs):
+        if name == "branch" and kwargs.get("dir_fd") is not None:
+            branch.rename(tmp_path / "old")
+            branch.symlink_to(outside, target_is_directory=True)
+        return original(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swap)
+    with pytest.raises((NotADirectoryError, PermissionError)):
+        tree(target)
+    assert branch.is_symlink()
+
+
 def test_inventory_stops_before_queuing_excess_children(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("first", "second"):
         (tmp_path / name).touch()

@@ -1196,6 +1196,24 @@ variables:
   required: true
   description: Image Review service image (tag and digest), built and pushed by the application's release script.
   example: your_image_review_image_reference
+- name: IMAGE_REVIEW_OWNER_PUBLICATION_CLIENTS
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: '[]'
+  description: JSON array of exact approved Inpainter client IDs; empty keeps the client allowlist closed.
+  example: '[]'
+- name: IMAGE_REVIEW_OWNER_PUBLICATION_ENABLED
+  kind: literal
+  owner: apps/image-review
+  used_by:
+  - apps/image-review
+  required: false
+  default: 'false'
+  description: Enable only after the scoped human entitlement and exact approved client have been verified.
+  example: 'false'
 - name: IMAGE_REVIEW_S3_SECRET_VERSION
   kind: literal
   owner: apps/image-review
