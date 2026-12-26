@@ -42,7 +42,7 @@ These global services stay, because they make the node observable: `node-exporte
 
 ## Verification
 
-`tests/test_roaming_node_placement.py` holds the constraints. After deployment: `docker service ls` shows the global services at their expected count, and the task history of the other nodes shows no lost `disk-cleanup`. 
+`tests/test_roaming_node_placement.py` holds the constraints. After deployment: `docker service ls` shows the global services at their expected count, and the task history of the other nodes shows no lost `disk-cleanup`.
 `disk-cleanup` prunes images only on nodes that publish `node_retention_protected_images_ok`, so deploy node-retention 0.17.0 first.
 
 **`factorio` is not deployed with the rest.** Two workers hold different worlds in a volume of the same name, and the owner has to choose. Before the deploy, copy both saves elsewhere. Afterwards the log must load the same file name, and the map must open. A checksum does not prove anything, because the server saves the map when it stops.

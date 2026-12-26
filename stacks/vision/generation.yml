@@ -28,6 +28,8 @@ services:
         "INFO",
         "--front-end-version",
         "Comfy-Org/ComfyUI_frontend@latest",
+        "--extra-model-paths-config",
+        "/run/comfy-local-model-paths.yml",
         "--gpu-only",
         "--fast",
         "fp16_accumulation",
@@ -41,6 +43,11 @@ services:
       - comfyui_cache:/root/.cache
       - comfyui_config:/stable-diffusion/user
       - comfyui_models:/stable-diffusion/models
+      - comfyui_local_models:/local-comfy-models:ro
+    configs:
+      - source: vision-generation_comfy_local_model_paths
+        target: /run/comfy-local-model-paths.yml
+        mode: 0444
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       - STARTUP_GATE_SLOT_S=660
@@ -131,6 +138,9 @@ services:
         - traefik.enable=false
 
 configs:
+  vision-generation_comfy_local_model_paths:
+    name: vision-generation_comfy_local_model_paths-${CONFIG_VERSION:-0}
+    file: ./configs/comfyui/local_model_paths.yml
   vision-generation_comfy_idle_release:
     name: vision-generation_comfy_idle_release-${CONFIG_VERSION:-0}
     file: ./configs/comfyui/idle_release.py
@@ -191,5 +201,8 @@ volumes:
       vfs_cache_max_age: 168h
       vfs_cache_max_size: 128M
       vfs_cache_min_free_space: 6G
+  # Optional node-local checkpoint store; the service only reads it.
+  comfyui_local_models:
+    driver: local
   comfyui_cache:
     driver: local

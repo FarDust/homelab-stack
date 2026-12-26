@@ -49,6 +49,11 @@ services:
       # Agents may read and take over each other's reviews; needs service 0.10.0 and the realm role image-review-team.
       # Decision: docs/adr/team_access_adr.md of the application repository. Rollback: false and redeploy.
       IMAGE_REVIEW_TEAM_ACCESS_ENABLED: ${IMAGE_REVIEW_TEAM_ACCESS_ENABLED:-false}
+      # Owner publication remains dark until the one human entitlement and exact client allowlist are verified.
+      # Decision: docs/adr/image_review_owner_runtime_adr.md.
+      IMAGE_REVIEW_OWNER_PUBLICATION_ENABLED: ${IMAGE_REVIEW_OWNER_PUBLICATION_ENABLED:-false}
+      IMAGE_REVIEW_OWNER_PUBLICATION_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore
+      IMAGE_REVIEW_OWNER_PUBLICATION_CLIENTS: '${IMAGE_REVIEW_OWNER_PUBLICATION_CLIENTS:-[]}'
       # Undelivered-verdict metrics (service 0.11.0), internal port only; alerts ImageReviewVerdict* are in
       # stacks/main/configs/prometheus/alert.rules.
       IMAGE_REVIEW_METRICS_PORT: '9464'
@@ -86,8 +91,8 @@ services:
         - traefik.http.routers.image-review.tls.certresolver=le-dns
         - traefik.http.routers.image-review.service=image-review
         - traefik.http.routers.image-review.middlewares=image-review-cors@swarm,image-review-rate@swarm
-        # CORS for the web client (stacks/apps/image-review-web.yml): exactly one origin; Traefik answers the preflight.
-        - traefik.http.middlewares.image-review-cors.headers.accesscontrolalloworiginlist=https://review-app.${LOCAL_DOMAIN?err}
+        # Exact origins of the existing review and Inpainter web clients; Traefik answers preflight.
+        - traefik.http.middlewares.image-review-cors.headers.accesscontrolalloworiginlist=https://review-app.${LOCAL_DOMAIN?err},https://inpainter-app.${LOCAL_DOMAIN?err}
         - traefik.http.middlewares.image-review-cors.headers.accesscontrolallowmethods=GET,POST,PUT,DELETE,OPTIONS
         - traefik.http.middlewares.image-review-cors.headers.accesscontrolallowheaders=authorization,content-type,x-sha256,if-none-match
         - traefik.http.middlewares.image-review-cors.headers.accesscontrolexposeheaders=etag,x-request-id

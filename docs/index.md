@@ -18,6 +18,7 @@
 
 - [Inpainter data API deployment](adr/inpainter_data_stack_adr.md)
 - [Inpainter Web sync connection policy](adr/inpainter_web_sync_csp_adr.md)
+- [Image Review owner publication runtime](adr/image_review_owner_runtime_adr.md)
 
 - [Internal app-distribution origin](adr/app_distribution_internal_adr.md): circle 0 origin of the distribution circles, a signed F-Droid-style repository on a read-only host with Range/ETag and an add-only WebDAV publish host, rollback by republishing, no deletion by the publisher, index-key custody (tests in `tests/test_apps_dist_stack.py`).
 
@@ -66,9 +67,11 @@
 - [Open WebUI memory limit](adr/open_webui_memory_limit_adr.md): why Open WebUI is limited to 3 GiB with a 768 MiB reservation, the 7-day measurements, the swap statement and the rollback (config in `stacks/llms/governance.yml`).
 - [llama.cpp Qwen4 35B-A3B abliterated service](adr/llamacpp_qwen4_abliterated_adr.md): official llama.cpp CUDA server on the RTX 5090 node, scale-to-zero through Sablier, GGUF weights on the node's own disk, direct OpenAI-compatible route for OpenChamber (tests in `tests/test_llamacpp_qwen4.py`).
 - [LiteLLM route to LM Studio on delta-flyer](adr/litellm_lmstudio_delta_flyer_adr.md): `qwen4-35b-a3b-lmstudio` model entry endpoint from the environment, token as a Swarm secret fetched from trust-agent federated custody, entrypoint fails closed when either is missing (tests in `tests/test_litellm_lmstudio_delta_flyer.py`).
+- [ComfyUI local model storage](adr/comfyui_local_model_storage_adr.md): optional node-local read-only checkpoints alongside the existing shared store, model selection and rollback.
 - [ComfyUI idle model release](adr/comfyui_idle_release_adr.md): why ComfyUI unloads its models after 10 idle minutes, the commit measurements behind it and the whisper restart policy (tests in `tests/test_comfyui_idle_release.py`).
 - [Staggered start of GPU and AI services](adr/gpu_node_staggered_start_adr.md): uptime-slot startup gate and ordered restart delays so the ephemeral node's services come up one at a time after a VM start (tests in `tests/test_gpu_node_staggered_start.py`).
 - [Node disk retention policy](adr/node_disk_retention_adr.md): source custody for CI job dirs (owner notices), thresholds, protected set, the `tools/node-retention` planner and applier, timers, ledger row and textfile alert for a CI/build worker whose root filesystem fills with caches and job scratch; plus the measured state of dangling Docker volumes and a conservative rule for them.
+- [Read-only namespace handle inspection](adr/node_namespace_handle_inspection_adr.md): inode-matched references, per-process-root mount views, trusted PID scope, partial evidence and native validation; separate from deletion authority.
 - [Open PR feed for node-retention](adr/open_prs_feed_adr.md): `tools/open-prs-feed` writes the open pull request list that node-retention reads, fail-closed (any repository failure, malformed row or empty answer keeps the last good file), atomic over SSH from a host with an authenticated `gh`, every 15 minutes (tests in `tools/open-prs-feed/tests`).
 - [Memory guard for the Windows desktop](adr/memory_guard_adr.md): `tools/memory-guard` is a Task Scheduler watchdog that touches no process (every 5 minutes, BelowNormal) that alerts through agent-bridge when free virtual memory is under 8 GiB or free RAM under 1 GiB in two samples, with the top 10 private-bytes processes and the non-paged pool (tests in `tools/memory-guard/tests`). Addendum 2026-11-25 (0.2.0): opt-in WSL page-cache drop under sustained pressure, 6 per hour, kill switch `MEMORY_GUARD_RECLAIM_ENABLED=false`, `.wslconfig` untouched. Addendum 2026-11-27 (0.5.0): `available RAM (free + standby)` label, kernel non-paged pool above 20 % of physical RAM as its own condition, page reads/s and `File` pool tag count in every alert (`unknown (<reason>)` when unreadable), one alert per state change plus a 6 hour reminder.
 - [Bucket egress guard](adr/gcp_egress_guard_adr.md): Prometheus alerts on daily and hourly internet egress of one bucket from Cloud Monitoring (community Stackdriver exporter, read-only, deployed paused until its credential exists), why registry egress has no byte metric, activation steps and rollback (config in `stacks/main/monitoring.yml`, rules in `stacks/main/configs/prometheus/alert.rules`, tests in `tests/prometheus/gcp-egress-alerts.test.yml` and `tests/test_gcp_egress_guard.py`).
@@ -122,6 +125,7 @@
 - [Loki stores chunks and index natively in GCS](adr/loki_gcs_native_storage_adr.md)
 - [Loki primary store is local; GCS is a write-only backup; a second node holds a warm copy](adr/loki_local_primary_backup_adr.md)
 - [Loki is pinned to the storage-manager nodes](adr/loki_pinned_placement_adr.md)
+- [Loki sync concurrent transfer memory budget](adr/loki_sync_memory_budget_adr.md)
 - [MLflow authentication through the mlflow-oidc-auth plugin](adr/mlflow_oidc_auth_adr.md)
 - [Pooler orphan connections and role connection limits](adr/pooler_orphan_connection_limits_adr.md)
 - [Portainer data on a local volume on the Swarm leader](adr/portainer_local_storage_adr.md)

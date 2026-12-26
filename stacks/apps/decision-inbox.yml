@@ -11,6 +11,9 @@ version: '3.9'
 #                application repository's deploy/ntfy_provision.py; the ntfy server itself is stacks/apps/ntfy.yml).
 # Instant push stays off until DECISION_INBOX_PUSH_RECIPIENTS in .env (JSON list of OIDC subjects) names a recipient,
 # and each recipient needs the per-user flag decision-inbox-phone-push.
+# Encrypted help requests need the five decision_inbox_family_help_* secrets and FAMILY_HELP_MAILBOX_URL,
+# FAMILY_HELP_READER_KEY_ID, FAMILY_HELP_OWNER_SUBJECT, FAMILY_HELP_TEAM_ACCOUNT (<issuer>#<subject>),
+# FAMILY_HELP_TEAM_AGENT and FAMILY_HELP_REPLY_TO in .env.
 services:
   api:
     image: ${DECISION_INBOX_IMAGE?err}
@@ -40,6 +43,26 @@ services:
         target: decision_inbox_push_topic_key
         uid: '10001'
         mode: 0400
+      - source: decision_inbox_family_help_mailbox_token
+        target: decision_inbox_family_help_mailbox_token
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_family_help_device_es256
+        target: decision_inbox_family_help_device_es256
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_family_help_device_mldsa65
+        target: decision_inbox_family_help_device_mldsa65
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_family_help_signing_es256
+        target: decision_inbox_family_help_signing_es256
+        uid: '10001'
+        mode: 0400
+      - source: decision_inbox_family_help_signing_mldsa65
+        target: decision_inbox_family_help_signing_mldsa65
+        uid: '10001'
+        mode: 0400
     environment:
       DECISION_INBOX_DATABASE_DSN_FILE: /run/secrets/decision_inbox_db_dsn
       DECISION_INBOX_ISSUERS: >-
@@ -59,6 +82,18 @@ services:
       DECISION_INBOX_NTFY_TOKEN_FILE: /run/secrets/decision_inbox_ntfy_token
       DECISION_INBOX_PUSH_TOPIC_KEY_FILE: /run/secrets/decision_inbox_push_topic_key
       DECISION_INBOX_PUSH_RECIPIENTS: ${DECISION_INBOX_PUSH_RECIPIENTS:-[]}
+      # Encrypted help requests. The server refuses a partial set, so every value below is required.
+      DECISION_INBOX_FAMILY_HELP_MAILBOX_URL: ${FAMILY_HELP_MAILBOX_URL?err}
+      DECISION_INBOX_FAMILY_HELP_MAILBOX_TOKEN_FILE: /run/secrets/decision_inbox_family_help_mailbox_token
+      DECISION_INBOX_FAMILY_HELP_DEVICE_ES256_FILE: /run/secrets/decision_inbox_family_help_device_es256
+      DECISION_INBOX_FAMILY_HELP_DEVICE_MLDSA65_FILE: /run/secrets/decision_inbox_family_help_device_mldsa65
+      DECISION_INBOX_FAMILY_HELP_SIGNING_ES256_FILE: /run/secrets/decision_inbox_family_help_signing_es256
+      DECISION_INBOX_FAMILY_HELP_SIGNING_MLDSA65_FILE: /run/secrets/decision_inbox_family_help_signing_mldsa65
+      DECISION_INBOX_FAMILY_HELP_READER_KEY_ID: ${FAMILY_HELP_READER_KEY_ID?err}
+      DECISION_INBOX_FAMILY_HELP_OWNER_SUBJECT: ${FAMILY_HELP_OWNER_SUBJECT?err}
+      DECISION_INBOX_FAMILY_HELP_TEAM_ACCOUNT: ${FAMILY_HELP_TEAM_ACCOUNT?err}
+      DECISION_INBOX_FAMILY_HELP_TEAM_AGENT: ${FAMILY_HELP_TEAM_AGENT?err}
+      DECISION_INBOX_FAMILY_HELP_REPLY_TO: ${FAMILY_HELP_REPLY_TO?err}
     deploy:
       replicas: 1
       placement:
@@ -112,3 +147,18 @@ secrets:
   decision_inbox_push_topic_key:
     external: true
     name: decision_inbox_push_topic_key_v${DECISION_INBOX_PUSH_SECRET_VERSION:-1}
+  decision_inbox_family_help_mailbox_token:
+    external: true
+    name: decision_inbox_family_help_mailbox_token_v${FAMILY_HELP_MAILBOX_TOKEN_SECRET_VERSION:-1}
+  decision_inbox_family_help_device_es256:
+    external: true
+    name: decision_inbox_family_help_device_es256_v${FAMILY_HELP_DEVICE_ES256_SECRET_VERSION:-1}
+  decision_inbox_family_help_device_mldsa65:
+    external: true
+    name: decision_inbox_family_help_device_mldsa65_v${FAMILY_HELP_DEVICE_MLDSA65_SECRET_VERSION:-1}
+  decision_inbox_family_help_signing_es256:
+    external: true
+    name: decision_inbox_family_help_signing_es256_v${FAMILY_HELP_SIGNING_ES256_SECRET_VERSION:-1}
+  decision_inbox_family_help_signing_mldsa65:
+    external: true
+    name: decision_inbox_family_help_signing_mldsa65_v${FAMILY_HELP_SIGNING_MLDSA65_SECRET_VERSION:-1}
