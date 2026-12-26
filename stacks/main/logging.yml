@@ -173,10 +173,11 @@ services:
       resources:
         limits:
           cpus: "0.5"
-          memory: 256M
+          # Size for overlapping GCS and replica metadata walks (see docs/adr/loki_sync_memory_budget_adr.md).
+          memory: 1G
         reservations:
           cpus: "0.05"
-          memory: 32M
+          memory: 512M
       restart_policy:
         condition: on-failure
         delay: 10s

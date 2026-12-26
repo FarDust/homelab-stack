@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: size the Loki replica and GCS sync service for overlapping metadata walks (1G charged memory limit and 512M reservation), preserving schedules, source, retention and CPU. Verify the next overlap from cgroup refault and disk telemetry. See [the Loki sync memory budget ADR](docs/adr/loki_sync_memory_budget_adr.md).
+
 - Add an optional read-only node-local ComfyUI checkpoint search root beside the existing shared model store. See [the local model storage ADR](docs/adr/comfyui_local_model_storage_adr.md).
 
 - `tools/node-retention` 0.18.0: inspect Linux procfs references and mount aliases for a specific target. Negative results require a trusted PID namespace and complete observations; they do not authorize deletion. See `docs/adr/node_namespace_handle_inspection_adr.md`.
