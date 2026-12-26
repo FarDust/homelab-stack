@@ -67,6 +67,26 @@ class NegativeLsof:
         return LsofObservation(1, "", "")
 
 
+def test_replacement_during_empty_lsof_prevents_clear() -> None:
+    current = inventory()
+
+    class LiveTree:
+        def snapshot(self, target: Path, deadline: float) -> TargetSnapshot:
+            return current
+
+    class Swap:
+        def inspect(self, target: Path) -> LsofObservation:
+            nonlocal current
+            current = inventory(fingerprint="b" * 64)
+            return LsofObservation(1, "", "")
+
+    coverage = NamespaceInspector(LiveTree(), Processes(processes()), clock=lambda: 1.0,
+                                  expected_pid_namespace="pid:[30]", budget_seconds=10)
+    result = HandleScanner(Swap(), coverage).inspect(TARGET)
+    assert result.status is HandleStatus.UNKNOWN
+    assert result.namespace is not None and not result.namespace.target_stable
+
+
 def test_complete_namespace_observation_is_target_aware() -> None:
     coverage = inspector(processes())
     scanner = HandleScanner(NegativeLsof(), coverage)

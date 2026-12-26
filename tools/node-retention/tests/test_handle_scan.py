@@ -21,7 +21,8 @@ class Coverage:
     def __init__(self, complete: bool) -> None:
         self.value = complete
 
-    def inspect(self, path: Path) -> NamespaceObservation:
+    def inspect(self, path: Path, *, observe) -> NamespaceObservation:
+        observe()
         view = MountView(namespace="mnt:[2]", root_identity=FileIdentity(major=0, minor=1, inode=1), root_mount_id=1)
         return NamespaceObservation(
             target=path, expected_pid_namespace="pid:[1]", observed_pid_namespace="pid:[1]",

@@ -52,6 +52,10 @@ Because pathname-based lsof can observe a substituted ancestor, its positive
 result remains a conservative veto, not attribution. The CLI keeps the
 `lsof_references` array empty and sets `lsof_details_withheld` on positives.
 Only the descriptor-anchored namespace observer supplies detailed evidence.
+The initial target inventory precedes lsof and the final inventory follows
+procfs. Both observations share the stability check and the observation budget.
+An unbracketed lsof can veto but cannot establish absence. This is not an
+atomic snapshot and cannot exclude a transient swap restored between checks.
 
 ## Libraries and upstream contracts
 

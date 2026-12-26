@@ -25,7 +25,7 @@ class NamespaceInspector:
         self._targets, self._processes = targets, processes
         self._clock, self._expected, self._budget = clock, expected_pid_namespace, budget_seconds
 
-    def inspect(self, target: Path) -> NamespaceObservation:
+    def inspect(self, target: Path, *, observe: Callable[[], None] | None = None) -> NamespaceObservation:
         if self._expected is None:
             return NamespaceObservation(
                 target=target, expected_pid_namespace=None, observed_pid_namespace=None,
@@ -38,6 +38,8 @@ class NamespaceInspector:
         before = self._targets.snapshot(target, deadline)
         if before.target != target:
             raise ValueError("target inventory belongs to another path")
+        if observe is not None:
+            observe()
         processes = self._processes.scan(before, deadline)
         issues = list(processes.issues)
         if any(not thread.linkless and (thread.mount_namespace is None or thread.root_identity is None
