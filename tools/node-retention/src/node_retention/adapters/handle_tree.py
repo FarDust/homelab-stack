@@ -8,22 +8,42 @@ import os
 import stat
 import sys
 from collections.abc import Callable, Generator, Iterator
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path, PurePosixPath
 
-from node_retention.adapters.procfs.path_identity import PathIdentity, describe_descriptor, identity, observe_directory
+from node_retention.adapters.procfs.path_identity import PathIdentity, describe_descriptor, identity
 from node_retention.domain.handles import FileIdentity, TargetSnapshot
 from node_retention.domain.mountinfo import parse_mountinfo, target_roots
 
 
-def _walk(target: Path, observed: PathIdentity) -> Generator[tuple[Path, os.stat_result], None, None]:
+@contextmanager
+def _root(target: Path) -> Iterator[int]:
+    """Resolve from / without following any intermediate symlink, including loops."""
+    if not target.is_absolute() or ".." in target.parts:
+        raise ValueError("inspection target must be absolute and contain no symlink components")
+    flags = os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
+    fd = os.open("/", flags | os.O_PATH)
+    try:
+        for name in target.parts[1:]:
+            try:
+                child = os.open(name, flags | os.O_PATH, dir_fd=fd)
+            except NotADirectoryError as exc:
+                raise ValueError("target component is a symlink or not a directory") from exc
+            previous, fd = fd, child
+            os.close(previous)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _walk(root_fd: int, observed: PathIdentity) -> Generator[tuple[Path, os.stat_result], None, None]:
     """Retain one descriptor per active ancestor; never reopen a child by full path."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
     frames: list[tuple[Path, int, Iterator[os.DirEntry[str]], ExitStack]] = []
 
     def descend(path: Path, parent: int | None, expected: FileIdentity) -> None:
         with ExitStack() as resources:
-            fd = os.open(target if parent is None else path.name, flags, dir_fd=parent)
+            fd = os.open("." if parent is None else path.name, flags, dir_fd=root_fd if parent is None else parent)
             resources.callback(os.close, fd)
             if identity(os.fstat(fd)) != expected or (parent is None and describe_descriptor(fd) != observed):
                 raise ValueError("directory changed before enumeration")
@@ -59,9 +79,11 @@ class LinuxTargetInventory:
     def snapshot(self, target: Path, deadline: float) -> TargetSnapshot:
         if not sys.platform.startswith("linux"):
             raise OSError("target inode inspection needs Linux procfs")
-        if not target.is_absolute() or ".." in target.parts or target.resolve(strict=True) != target:
-            raise ValueError("inspection target must be absolute and contain no symlink components")
-        observed = observe_directory(target, follow_symlinks=False)
+        with _root(target) as root_fd:
+            return self._snapshot(target, deadline, root_fd)
+
+    def _snapshot(self, target: Path, deadline: float, root_fd: int) -> TargetSnapshot:
+        observed = describe_descriptor(root_fd)
         root = observed.file
         mounts = parse_mountinfo(Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape"))
         selected = [mount for mount in mounts if mount.mount_id == observed.mount_id]
@@ -70,7 +92,7 @@ class LinuxTargetInventory:
         roots = target_roots(PurePosixPath(str(target)), observed.mount_id, mounts)
         identities: set[FileIdentity] = set()
         records: list[tuple] = []
-        with closing(_walk(target, observed)) as entries:
+        with closing(_walk(root_fd, observed)) as entries:
             for path, value in entries:
                 if self._clock() > deadline:
                     raise TimeoutError("target inventory exceeded its observation budget")
@@ -80,8 +102,9 @@ class LinuxTargetInventory:
                 identities.add(key)
                 records.append((str(path), key.major, key.minor, key.inode, value.st_mode,
                                 value.st_size, value.st_mtime_ns, value.st_ctime_ns, value.st_nlink))
-        if observe_directory(target, follow_symlinks=False) != observed:
-            raise ValueError("target root changed while its inventory was read")
+        with _root(target) as current:
+            if describe_descriptor(current) != observed:
+                raise ValueError("target root changed while its inventory was read")
         fingerprint = hashlib.sha256(json.dumps(sorted(records), ensure_ascii=True).encode()).hexdigest()
         ordered = tuple(sorted(identities, key=lambda item: (item.major, item.minor, item.inode)))
         return TargetSnapshot(target=target, identities=ordered, fingerprint=fingerprint,

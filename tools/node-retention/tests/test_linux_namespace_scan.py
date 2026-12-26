@@ -62,6 +62,32 @@ def test_native_descriptor_alias_is_matched_by_identity_not_name(tmp_path: Path)
         assert issues == []
 
 
+def test_root_rejects_loop_without_resolve(tmp_path: Path) -> None:
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        tree(loop / "tree")
+
+
+def test_root_rejects_swapped_ancestor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    parent = tmp_path / "parent"
+    outside = tmp_path / "outside"
+    for base in (parent, outside):
+        (base / "tree").mkdir(parents=True)
+    original = os.open
+
+    def swap(name, flags, *args, **kwargs):
+        if name == "parent" and not parent.is_symlink():
+            parent.rename(tmp_path / "old")
+            parent.symlink_to(outside, target_is_directory=True)
+        return original(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swap)
+    with pytest.raises(ValueError, match="symlink"):
+        tree(parent / "tree")
+    assert parent.is_symlink()
+
+
 def test_inventory_rejects_swapped_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = tmp_path / "tree"
     branch = target / "branch"
