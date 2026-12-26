@@ -333,15 +333,15 @@ variables:
   default: '600'
   description: Seconds without a ComfyUI job before its models are unloaded.
   example: '600'
-- name: COMFY_REGION_CPU_REPLICAS
+- name: COMFY_REGION_CPU_NODE_ID
   kind: literal
   owner: vision/generation
   used_by:
   - vision/generation
   required: false
-  default: '0'
-  description: Private CPU region worker replica count (0 or 1; owner qualification required before activation).
-  example: '0'
+  default: unqualified
+  description: Exact qualified Swarm worker ID; unqualified keeps placement disabled.
+  example: unqualified
 - name: COMFY_REGION_WORKER_URL
   kind: literal
   owner: vision/generation

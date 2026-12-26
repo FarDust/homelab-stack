@@ -139,7 +139,7 @@ services:
       retries: 5
       start_period: 120s
     deploy:
-      replicas: ${COMFY_REGION_CPU_REPLICAS:-0}
+      mode: global
       placement:
         constraints:
           - node.role == worker
@@ -147,7 +147,8 @@ services:
           - node.labels.load.tier == heavy
           - node.labels.node.ephemeral != true
           - node.labels.site.name != roaming
-        max_replicas_per_node: 1
+          - node.id == ${COMFY_REGION_CPU_NODE_ID:-unqualified}
+          - node.labels.comfy.region.cpu.qualification == 683ccd9964b1cfab7942d2f3cff2bc850bb41d371f58b8710d92bf5c3e1243da
       resources:
         reservations:
           cpus: "2"

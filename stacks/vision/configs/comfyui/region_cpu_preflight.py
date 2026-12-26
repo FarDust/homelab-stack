@@ -25,6 +25,8 @@ def validate_models(root: Path) -> None:
             raise RuntimeError(f"region CPU model is unavailable: {relative}") from error
         if not stat.S_ISREG(metadata.st_mode) or not os.access(path, os.R_OK):
             raise RuntimeError(f"region CPU model is not a readable file: {relative}")
+        if metadata.st_nlink != 1:
+            raise RuntimeError(f"region CPU model is hardlinked: {relative}")
         if metadata.st_size != expected_size:
             raise RuntimeError(
                 f"region CPU model size mismatch: {relative}, "

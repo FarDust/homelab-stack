@@ -1,5 +1,8 @@
 """Dark private CPU worker deployment and asset preflight contract."""
 
+import hashlib
+import json
+import os
 from pathlib import Path
 import re
 
@@ -15,7 +18,8 @@ SERVICE = STACK["services"]["comfy-region-cpu"]
 
 
 def test_worker_is_dark_and_has_only_private_encrypted_overlay() -> None:
-    assert SERVICE["deploy"]["replicas"] == "${COMFY_REGION_CPU_REPLICAS:-0}"
+    assert SERVICE["deploy"]["mode"] == "global"
+    assert "replicas" not in SERVICE["deploy"]
     assert "COMFY_REGION_WORKER_URL=${COMFY_REGION_WORKER_URL:-}" in STACK["services"]["comfy-gpu"]["environment"]
     assert SERVICE["networks"] == ["comfy-region-internal"]
     assert "traefik.swarm.network=traefik" in STACK["services"]["comfy-gpu"]["deploy"]["labels"]
@@ -77,13 +81,20 @@ def test_private_input_output_and_exact_model_storage_are_isolated() -> None:
 
 
 def test_only_stable_heavy_avx_workers_are_eligible() -> None:
+    qualification_record = {
+        "local_config": STACK["x-comfy-native-image"]["local-config"],
+        "required_models": region_cpu_preflight.REQUIRED_MODELS,
+    }
+    serialized = json.dumps(qualification_record, sort_keys=True, separators=(",", ":")).encode()
+    qualification = hashlib.sha256(serialized).hexdigest()
     assert SERVICE["deploy"]["placement"] == {
         "constraints": [
             "node.role == worker", "node.labels.AVX == true",
             "node.labels.load.tier == heavy", "node.labels.node.ephemeral != true",
             "node.labels.site.name != roaming",
+            "node.id == ${COMFY_REGION_CPU_NODE_ID:-unqualified}",
+            f"node.labels.comfy.region.cpu.qualification == {qualification}",
         ],
-        "max_replicas_per_node": 1,
     }
     assert SERVICE["deploy"]["resources"]["reservations"] == {
         "cpus": "2", "memory": "8G",
@@ -106,3 +117,30 @@ def test_model_preflight_requires_both_exact_file_sizes(tmp_path, monkeypatch) -
     (tmp_path / "extra").write_bytes(b"other model")
     with pytest.raises(RuntimeError, match="unexpected object in private CPU model volume: extra"):
         region_cpu_preflight.validate_models(tmp_path)
+
+
+def test_model_preflight_rejects_hardlink(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(region_cpu_preflight, "REQUIRED_MODELS", {"model": 3})
+    root = tmp_path / "models"
+    root.mkdir()
+    outside = tmp_path / "outside-model"
+    outside.write_bytes(b"abc")
+    model = root / "model"
+    os.link(outside, model)
+    with pytest.raises(RuntimeError, match="hardlinked: model"):
+        region_cpu_preflight.validate_models(root)
+
+
+def test_model_preflight_rejects_symlink(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(region_cpu_preflight, "REQUIRED_MODELS", {"model": 3})
+    root = tmp_path / "models"
+    root.mkdir()
+    outside = tmp_path / "outside-model"
+    outside.write_bytes(b"abc")
+    model = root / "model"
+    try:
+        model.symlink_to(outside)
+    except OSError as error:
+        pytest.skip(f"symlink unavailable on this platform: {error}")
+    with pytest.raises(RuntimeError, match="aliased: model"):
+        region_cpu_preflight.validate_models(root)
