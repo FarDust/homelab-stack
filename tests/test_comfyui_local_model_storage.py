@@ -35,7 +35,7 @@ def test_extra_model_config_preserves_existing_roots_and_uses_only_checkpoints()
 
 
 def test_local_model_root_keeps_existing_queue_and_placement_contract() -> None:
-    assert SERVICE['networks'] == ['traefik']
+    assert SERVICE['networks'] == ['traefik', 'comfy-region-internal']
     assert SERVICE['deploy']['replicas'] == 1
     assert SERVICE['deploy']['placement']['constraints'] == [
         'node.labels.gpu == true',
