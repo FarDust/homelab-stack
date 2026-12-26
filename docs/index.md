@@ -124,6 +124,7 @@
 - [Loki stores chunks and index natively in GCS](adr/loki_gcs_native_storage_adr.md)
 - [Loki primary store is local; GCS is a write-only backup; a second node holds a warm copy](adr/loki_local_primary_backup_adr.md)
 - [Loki is pinned to the storage-manager nodes](adr/loki_pinned_placement_adr.md)
+- [Loki sync concurrent transfer memory budget](adr/loki_sync_memory_budget_adr.md)
 - [MLflow authentication through the mlflow-oidc-auth plugin](adr/mlflow_oidc_auth_adr.md)
 - [Pooler orphan connections and role connection limits](adr/pooler_orphan_connection_limits_adr.md)
 - [Portainer data on a local volume on the Swarm leader](adr/portainer_local_storage_adr.md)

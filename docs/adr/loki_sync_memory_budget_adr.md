@@ -1,0 +1,39 @@
+# ADR: Loki sync concurrent transfer memory budget
+
+Date: 2026-12-26
+
+## Context
+
+The Loki primary remains local. The sync service copies immutable files to the disaster-recovery object store every 30 minutes and maintains a second local warm copy every five minutes. See [Loki backup and warm copy](loki_local_primary_backup_adr.md). These independent schedules intentionally overlap, including object-store copy at minute 37 and replica sync at minute 40.
+
+An observed overlap on the storage manager exhausted the existing 256MiB service cgroup budget without an OOM. The charged memory was 268,111,872 bytes against a 268,435,456-byte limit, including approximately 177–180 MB of slab. During a 10-second witness the cgroup incurred 94,880 file refaults (approximately 371 MiB), 388,239,360 bytes of storage reads, 2,180 major faults and 2,623 memory-limit events. The cgroup I/O full pressure reached 34.12%. This is direct evidence of reclaim and re-reading under an insufficient cgroup budget. It does not establish the complete unconstrained working-set size. The host was also running near its existing swap capacity.
+
+## Decision
+
+Size the official, existing rclone service for two concurrent metadata walks with a **1G charged-memory limit and 512M memory reservation** (initial source canary). The prior cap fits neither the observed slab plus both active processes nor useful file cache. A fourfold cap provides space for this measured metadata and a substantial additional cache working set. The reservation makes half of that budget visible to Swarm scheduling. The canary must establish the actual peak and host effect before it is treated as a measured final sizing.
+
+Swarm exposes no supported per-task swap maximum, as documented in [memory and swap budgeting](2026-10-11-memory-swap-budgeting.md). The runtime can allow swap equal to the 1G resident limit, an implicit and uncontrolled allowance distinct from the resident budget. Require a positive host capacity check, verify the task's `memory.swap.max` and current swap, and reject a rollout that shifts the refault pressure to sustained host swap-out. No host or daemon tuning is included.
+
+Keep the existing 0.5 CPU limit, 0.05 CPU reservation, rclone image, source mount, schedules, independent targets, credentials, retention, write-only object-store access, and warm-copy semantics. The change adds no cross-target queue or lock. The existing incremental copy already uses `--no-traverse`; do not switch to recursive fast listing without a comparable measured benefit. Rclone documents the memory tradeoff of recursive listing and the destination traversal behavior in its [copy documentation](https://rclone.org/commands/rclone_copy/) and [performance options](https://rclone.org/docs/). The Docker [Compose deploy specification](https://docs.docker.com/reference/compose-file/deploy/) defines separate limits and reservations.
+
+## Alternatives
+
+- Serialize the two legitimate schedules or skip overlapping work. Rejected: this changes recovery-point behavior and hides the charged-working-set cause.
+- Change transfer/checker concurrency or list mode. Deferred until measured application allocation shows that it, rather than kernel metadata reclamation, is the dominant remaining problem. The current source already avoids destination traversal for incremental copies and bounds the transfer/checker counts.
+- Remove the memory limit entirely. Rejected: the service shares a storage manager with stateful services. A measured, explicit reservation and limit are preferable.
+- Retention reduction or cache deletion. Rejected: the backup and warm-copy history remain required.
+
+## Consequences
+
+The reserved memory rises by 480M; peak charged allowance rises by 768M. Swarm can therefore refuse placement if the storage manager lacks reservation headroom. The service is updated independently with its existing stop-first and rollback policy. Coordinate a window after independently verifying that both sync targets have a fresh successful run and no active transfer will be interrupted. No data volume is replaced and no backup schedule or credential is modified.
+
+## Verification
+
+1. Validate the Compose contract, signed source and independent review/CI. Confirm the previous exact service revision and image remain available for rollback.
+2. Check actual node RAM, scheduler reservations, swap, device latency, and active syncs before applying through the canonical deployment command scoped to this service. Record task identity and the old/new `memory.max`, `memory.swap.max` and reservation.
+3. Observe at least two equivalent object-store/replica overlap windows and one full run of each target. For comparable 10-second intervals collect `memory.current`, `memory.stat` file/slab and refaults, `memory.events` max/OOM, `memory.swap.current`, host swap-in/out, cgroup and host I/O PSI (some/full), and device read bytes/await. Compare with the baseline above. Acceptance requires no sustained memory-limit/reclaim loop, materially lower refault/read and I/O pressure, no OOM, no increase in sustained swap-out, both targets successful within existing cadence and no loss of log data or query coverage. Treat a successful deployment alone as an incomplete canary.
+4. Check existing Prometheus textfile run-success/freshness signals and a bounded primary/replica/object-store verification using existing approved readback mechanisms. Preserve the current 90-day primary retention and backup access boundaries; record before/after measurements and the verified service outcome.
+
+## Rollback
+
+Restore the previous exact service definition with `memory: 256M` limit and `memory: 32M` reservation and redeploy only the sync service through the canonical workflow after its active operations are settled. Preserve source store, backup and replica content. If the 1G canary proves insufficient or causes sustained swap pressure, inspect its bounded metrics and revise the source budget or transfer mechanism instead of repeatedly restarting it.
