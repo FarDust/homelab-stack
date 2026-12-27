@@ -251,6 +251,7 @@ def deploy_dark(root: Path) -> None:
         [
             "uv",
             "run",
+            "--locked",
             "cluster-utils",
             "deploy",
             "service",

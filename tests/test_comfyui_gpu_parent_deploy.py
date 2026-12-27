@@ -296,6 +296,7 @@ def test_deploy_uses_the_canonical_service_command_with_mandatory_preflight(
     assert submit.call_args.args[0] == [
         "uv",
         "run",
+        "--locked",
         "cluster-utils",
         "deploy",
         "service",
