@@ -153,6 +153,28 @@ def test_manifest_declares_exact_temporary_ref_before_removal_failure(tmp_path: 
     assert stored["entries"][0]["image_removal_ref"] == manifest.entries[0].image_removal_ref
 
 
+def test_image_verification_error_records_entry_failure_before_aborting(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path)
+
+    class LostVerification(FakeDocker):
+        def remove_dangling_image(self, image_id: str, temporary_ref: str) -> bool:
+            self.images[temporary_ref] = image_id  # The already declared custody tag exists.
+            raise ImageLookupError("temporary reference verification failed")
+
+    docker = LostVerification()
+    docker.dangling_inventory[PLANNED] = GIB
+    ports = _ports(docker, FakeFs(root_free=20 * GIB))
+    ledger = FakeLedger()
+    with pytest.raises(ImageLookupError):
+        Applier(settings, ports, ledger, FakePublisher()).apply(Planner(settings, ports).build(), "run", 1)
+    manifest = json.loads((settings.state_dir / "manifest-run.json").read_text(encoding="utf-8"))
+    entry = manifest["entries"][0]
+    assert entry["outcome"] == "failed"
+    assert entry["detail"] == "ImageLookupError: temporary reference verification failed"
+    assert docker.images[entry["image_removal_ref"]] == PLANNED
+    assert ledger.rows[-1]["event"] == "end" and ledger.rows[-1]["result"] == "exit=1"
+
+
 class ImageDaemon:
     """Docker's remove-by-reference semantics: another tag keeps the same underlying image."""
 

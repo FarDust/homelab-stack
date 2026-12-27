@@ -177,7 +177,9 @@ class Applier:
                 entry.outcome = Outcome.DELETED
             else:
                 self._remove_path(entry, c)
-        except ImageLookupError:
+        except ImageLookupError as exc:
+            entry.outcome = Outcome.FAILED
+            entry.detail = f"ImageLookupError: {exc}"
             raise
         except TreeChangedError as exc:
             # An entry vanished while the tree was re-read before removal: it is in use, so it stays.
