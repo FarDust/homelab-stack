@@ -1,5 +1,16 @@
 # ADR: ComfyUI releases idle models
 
+## Superseding decision, 2026-12-25 (SCL, UTC-03)
+
+The operator disallowed automatic model release. Keep `comfy-idle-release` at zero
+replicas across deployments. A longer timer would still evict models. The
+queue can retain GPU allocations between jobs; investigate peak host commit
+and kernel allocations separately. Check rendered replicas and live desired
+and running counts are zero. Restoring one replica needs an explicit reversal.
+This supersedes the idle policy below; Whisper and generation flags are unchanged.
+
+## Historical decision
+
 Date: 2026-12-23 (19:00 Chile, UTC-3)
 
 ## Context
