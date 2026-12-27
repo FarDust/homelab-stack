@@ -22,6 +22,15 @@ Evidence from the cAdvisor series before the gap (21:15Z to 21:29Z, cumulative `
 - No cAdvisor change is needed: the service keeps its existing limits and `housekeeping_interval`. The live probe below shows it counts a throwaway container's writes exactly.
 - Loading uses the existing `prometheus_rules` Swarm config; Prometheus runs without `--web.enable-lifecycle`, so a new config version and a service update of `main-traefik_prometheus` load it (no daemon restart).
 
+### Host service attribution (2026-12-27)
+
+An admitted image import demonstrated a remaining gap: the daemon performing layer extraction was the dominant cgroup consumer (95.3% of logical-volume write bytes and 98.4% of reads in one 10-second sample), while the existing cAdvisor query returned no `docker.service` series. The later I/O window also showed a transient burst from the Netdata parent. The cause of the import pressure was proven independently by `io.stat` deltas; its successful completion did not imply immediate I/O recovery. The Netdata parent burst ended without intervention and its exact internal cause remains unproven.
+
+Use the already-scraped Netdata `netdata_systemd_service_disk_io_KiB_persec_average` gauge, which carries `instance` as the node hostname, `service_name`, and separate `read`/`write` dimensions. The alert adds two node-scoped top-three host-service name lists over the preceding two minutes, collapsing duplicate series with `max` and excluding zero values. `abs` handles signed gauge conventions. Missing or idle telemetry gives `none reported`; PSI alone still controls the unchanged alert. This is an independent attribution view beside the existing container lists, not an additive device-total estimate.
+
+Show names only for these service rankings: the deployed Netdata v2.12.3 [cgroup-v2 reader implementation](https://github.com/netdata/netdata/blob/0549a74d8493c32dcea87506ff8de6555ddf6905/src/collectors/cgroups.plugin/sys_fs_cgroup.c#L739-L774) sums `io.stat` rows across device layers, so magnitude can be inflated for stacked devices. The raw reported per-service values are useful to find a consumer, while direct cgroup deltas on the same logical device remain necessary to measure its share. Avoid another exporter or an unverified correction factor. No collector configuration or threshold changes.
+
+Regression tests cover a host daemon that has no cAdvisor row, a negative write gauge, duplicate service series, zero activity, a higher-ranked service on another node, absent Netdata telemetry, and unchanged firing/resolving behavior. Rollback restores the previous alert annotation only; the existing rule group is retained.
 ## Alternatives
 
 - Add a second cAdvisor or per-container `io.stat` sampling: rejected, `google/cadvisor` (first-party Google, more than 1,000 GitHub stars, Apache-2.0) is already deployed and scraped; a parallel sampler would duplicate it.
