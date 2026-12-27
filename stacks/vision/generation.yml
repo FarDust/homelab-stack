@@ -1,10 +1,11 @@
 x-comfy-native-image:
   registry: &comfy-native-registry us-central1-docker.pkg.dev/landing-fardust/public-docker/comfyui-cuda12.8-cudnn9-runtime@sha256:f125d597c7b21bdcc10180a141ded80b03b0d25f842b2255a2aa087f1cd794eb
   local-config: &comfy-native-local-config sha256:c1e57f781c55393a5284ad363b4647cf2af5fb8f8a9cbcc56ec8938ad8596263
+  parent: &comfy-native-parent ${COMFY_REGION_GPU_PARENT_IMAGE:-us-central1-docker.pkg.dev/landing-fardust/public-docker/comfyui-cuda12.8-cudnn9-runtime@sha256:f125d597c7b21bdcc10180a141ded80b03b0d25f842b2255a2aa087f1cd794eb}
 
 services:
   comfy-gpu:
-    image: *comfy-native-registry
+    image: *comfy-native-parent
     entrypoint:
       - sh
       - -c
@@ -68,6 +69,10 @@ services:
         constraints:
           - node.labels.gpu == true
           - node.labels.gpu.class == high-end
+          # A local-only image requires the exact owner-qualified node and image label.
+          # The typed parent deploy command validates the complete selection before deployment.
+          - ${COMFY_REGION_GPU_PARENT_NODE_CONSTRAINT:-node.labels.gpu.class == high-end}
+          - ${COMFY_REGION_GPU_PARENT_QUALIFICATION_CONSTRAINT:-node.labels.gpu.class == high-end}
       restart_policy:
         condition: any
         delay: 165s
@@ -152,7 +157,7 @@ services:
       resources:
         reservations:
           cpus: "2"
-          memory: 8G
+          memory: 10G
       restart_policy:
         condition: on-failure
         delay: 30s

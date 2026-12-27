@@ -38,7 +38,8 @@ def test_worker_is_dark_and_has_only_private_encrypted_overlay() -> None:
 
 def test_worker_native_core_is_pinned_cpu_only_and_offline() -> None:
     image = STACK["x-comfy-native-image"]
-    assert STACK["services"]["comfy-gpu"]["image"] == image["registry"]
+    assert STACK["services"]["comfy-gpu"]["image"] == image["parent"]
+    assert image["parent"] == "${COMFY_REGION_GPU_PARENT_IMAGE:-" + image["registry"] + "}"
     assert SERVICE["image"] == image["local-config"]
     assert re.fullmatch(r".+@sha256:[0-9a-f]{64}", image["registry"])
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", image["local-config"])
@@ -97,7 +98,7 @@ def test_only_stable_heavy_avx_workers_are_eligible() -> None:
         ],
     }
     assert SERVICE["deploy"]["resources"]["reservations"] == {
-        "cpus": "2", "memory": "8G",
+        "cpus": "2", "memory": "10G",
     }
 
 

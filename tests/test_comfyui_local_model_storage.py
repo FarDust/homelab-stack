@@ -40,6 +40,8 @@ def test_local_model_root_keeps_existing_queue_and_placement_contract() -> None:
     assert SERVICE['deploy']['placement']['constraints'] == [
         'node.labels.gpu == true',
         'node.labels.gpu.class == high-end',
+        '${COMFY_REGION_GPU_PARENT_NODE_CONSTRAINT:-node.labels.gpu.class == high-end}',
+        '${COMFY_REGION_GPU_PARENT_QUALIFICATION_CONSTRAINT:-node.labels.gpu.class == high-end}',
     ]
     assert '--gpu-only' in SERVICE['command']
     assert SERVICE['deploy']['resources']['reservations']['memory'] == '4G'
