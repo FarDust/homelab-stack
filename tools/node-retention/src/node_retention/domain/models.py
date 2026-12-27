@@ -51,6 +51,15 @@ class StaleFiles(BaseModel):
     count: int = Field(ge=0)
 
 
+class DanglingImage(BaseModel):
+    """An exact, untagged image observed by Docker during planning."""
+
+    model_config = ConfigDict(frozen=True)
+
+    image_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    size_bytes: int = Field(ge=0, strict=True)
+
+
 class Candidate(BaseModel):
     """One deletion the policy proposes. `action` says how it is carried out."""
 
@@ -71,6 +80,8 @@ class Candidate(BaseModel):
     # `prune_build_output` only: the exact paths to remove below `path`, and the artifacts that stay.
     removals: list[str] = Field(default_factory=list)
     kept: list[str] = Field(default_factory=list)
+    # Only an exact image from the plan may be removed. Old aggregate manifests have no ID and are read-only.
+    image_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
 
 class OutputPartition(BaseModel):
@@ -133,6 +144,8 @@ class Plan(BaseModel):
     root_floor_bytes: int
     budget_bytes: int
     budget_used_bytes: int
+    # Root guard observes only root-side cache use; scheduled maintenance measures and enforces the global budget.
+    root_only: bool = False
     floor_violated: bool
     # Bytes the candidates free on the floor's own filesystem (`st_dev` of `root_mount`); tmpfs, `/tmp` on
     # another volume and Docker's data root do not count toward the floor.
@@ -171,6 +184,10 @@ class ManifestEntry(BaseModel):
     outcome: Outcome | None = None
     freed_bytes: int = 0
     removed_path_bytes_hex: list[str] = Field(default_factory=list)
+    # Per-image deletion reports no attributable reclaimed-byte total. Record the observed shared filesystem change.
+    observed_filesystem_delta_bytes: int | None = None
+    # A unique local temporary reference is declared before mutation; a stopped run can leave it as safe custody.
+    image_removal_ref: str | None = None
     detail: str = ""
 
 
@@ -180,6 +197,7 @@ class Manifest(BaseModel):
     started_at: float
     finished_at: float | None = None
     root_free_before: int
+    root_only: bool = False
     root_free_after: int | None = None
     entries: list[ManifestEntry]
     owner_notices: list[OwnerNotice] = []

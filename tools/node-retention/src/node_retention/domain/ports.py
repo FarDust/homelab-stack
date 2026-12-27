@@ -5,7 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
-from node_retention.domain.models import OutputPartition, ProjectScan, StaleFiles, TreeProvenance, TreeStats
+from node_retention.domain.models import (
+    DanglingImage,
+    OutputPartition,
+    ProjectScan,
+    StaleFiles,
+    TreeProvenance,
+    TreeStats,
+)
 from node_retention.domain.rules import OpenPrs
 
 
@@ -79,11 +86,14 @@ class Docker(Protocol):
         """Docker's data directory (`DockerRootDir`): images and build cache live on its filesystem."""
         ...
 
-    def prune_dangling_images(self) -> int: ...
+    def remove_dangling_image(self, image_id: str, temporary_ref: str) -> bool:
+        """Remove one planned image only if still dangling; return whether deletion was verified."""
+        ...
+
     def remove_path_as_root(self, path: str) -> None: ...
     def prune_build_cache(self, older_than_hours: int) -> int: ...
     def build_cache_reclaimable(self) -> int: ...
-    def dangling_images_reclaimable(self) -> int: ...
+    def dangling_images(self) -> list[DanglingImage]: ...
 
 
 class SourceCustody(Protocol):

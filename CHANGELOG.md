@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `tools/node-retention` 0.18.1: use the scoped Docker Engine build-cache disk usage API, preserving the existing
+  prune policy while avoiding a whole-daemon filesystem scan. Document imported image custody before pruning.
+
 - Add a dark-by-default private CPU region worker using the same pinned native ComfyUI core, encrypted internal overlay and node-local input/output and read-only model volumes. See [the private region worker ADR](docs/adr/comfyui_private_cpu_region_worker_adr.md).
 
 - Fix: keep Traefik access telemetry path-only by redacting URL queries before persistent queue and Loki ingestion, preserving ordinary access evidence. See [the logging ADR](docs/adr/traefik_oauth_log_redaction_adr.md).

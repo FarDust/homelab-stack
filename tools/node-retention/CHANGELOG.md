@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.1
+
+- Fix: request only build-cache disk usage from Docker Engine on the selected local Unix socket instead of inventorying
+  images, containers and volumes through `docker system df`. Cache estimation fails explicitly if the scoped API is
+  unavailable or malformed; see [the node retention ADR](../../docs/adr/node_disk_retention_adr.md).
+
 ## 0.17.1
 
 - Fix (safety): torn rows on one ledger line are counted by their opening brace, so a second row torn before its `ts` needs
