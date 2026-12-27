@@ -18,6 +18,7 @@
 - [Low-end Ollama CPU budget](adr/ollama_low_end_cpu_budget_adr.md): the 2026-11-13 CPU saturation of the GPU worker, the alert-formatter caller, the CPU limit and the `HostCpuPressureSustained` alert (config in `stacks/llms/governance.yml`, rule in `stacks/main/configs/prometheus/alert.rules`).
 - [vLLM Gemma on demand](adr/vllm_gemma4_read_routes_adr.md): a static `/v1/models` list, reads that never wake the scale-to-zero engine, and a readiness healthcheck that fits the Sablier window; every other method, inference included, can start a Sablier session (tests in `tests/test_vllm_gemma4_read_routes.py`).
 - [STT runtime and credential decision](adr/cluster_stt_adr.md): official serving runtime, LiteLLM alias, exact-path custody, acceptance gates and rollback.
+- [Proposed on-demand STT and Chilean dictation benchmark](adr/stt_sablier_chilean_benchmark_adr.md): compare bilingual accuracy and first-request latency before moving speech recognition to Sablier.
 
 ## App distribution
 
