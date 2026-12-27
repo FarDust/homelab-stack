@@ -37,4 +37,6 @@ def test_existing_input_consumer_contract_remains() -> None:
     assert SERVICE["deploy"]["placement"]["constraints"] == [
         "node.labels.gpu == true",
         "node.labels.gpu.class == high-end",
+        "${COMFY_REGION_GPU_PARENT_NODE_CONSTRAINT:-node.labels.gpu.class == high-end}",
+        "${COMFY_REGION_GPU_PARENT_QUALIFICATION_CONSTRAINT:-node.labels.gpu.class == high-end}",
     ]
