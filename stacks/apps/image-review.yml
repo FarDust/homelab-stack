@@ -33,6 +33,7 @@ services:
         uid: '10001'
         mode: 0400
     environment:
+      IMAGE_REVIEW_MEDIA_ENABLED: "true"
       IMAGE_REVIEW_DATABASE_DSN_FILE: /run/secrets/image_review_db_dsn
       IMAGE_REVIEW_ISSUERS: >-
         [{"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "audience": "image-review"},
