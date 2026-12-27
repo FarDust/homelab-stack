@@ -18,6 +18,7 @@ from rich.table import Table
 
 from node_retention.adapters.build_outputs import LocalBuildOutputs
 from node_retention.adapters.docker_cli import DockerCli
+from node_retention.adapters.docker_engine import DockerEngineBuildCache
 from node_retention.adapters.git_custody import GitCustody
 from node_retention.adapters.handle_tree import LinuxTargetInventory
 from node_retention.adapters.local import (
@@ -96,7 +97,7 @@ def _ports(settings: Settings) -> Ports:
     return Ports(
         fs=LocalFileSystem(),
         procs=ProcProcesses(),
-        docker=DockerCli(settings.textfile_helper_image),
+        docker=DockerCli(settings.textfile_helper_image, build_cache_reader=DockerEngineBuildCache().read),
         clock=clock,
         jobs=_job_ledger(settings),
         prs=OpenPrsFile(
@@ -117,9 +118,14 @@ def _gib(n: int) -> str:
 
 
 def _render(plan: Plan) -> None:
+    cache_use = (
+        f"root-side cache use {_gib(plan.budget_used_bytes)} (global budget not evaluated)"
+        if plan.root_only
+        else f"tool-cache use {_gib(plan.budget_used_bytes)} of {_gib(plan.budget_bytes)}"
+    )
     err.print(
         f"[bold]{plan.host}[/] root free {_gib(plan.root_free_bytes)} (floor {_gib(plan.root_floor_bytes)}), "
-        f"tool-cache use {_gib(plan.budget_used_bytes)} of {_gib(plan.budget_bytes)}"
+        f"{cache_use}"
     )
     table = Table("category", "size", "age h", "path", "reason")
     for c in plan.candidates:
@@ -223,11 +229,11 @@ def apply(as_json: JsonFlag = False) -> None:
     _apply(_settings(), as_json=as_json)
 
 
-def _apply(settings: Settings, *, as_json: bool) -> None:
+def _apply(settings: Settings, *, as_json: bool, root_only: bool = False) -> None:
     ports = _ports(settings)
     publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
     try:
-        result = Planner(settings, ports).build()
+        result = Planner(settings, ports).build(root_only=root_only)
         _render(result)
         run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{os.getpid()}"
         applier = Applier(settings, ports, JsonlLedger(settings.ledger_path), publisher)
@@ -274,7 +280,7 @@ def _images_ok(settings: Settings, ports: Ports) -> bool:
 
 @app.command()
 def guard(as_json: JsonFlag = False) -> None:
-    """Publish the free-space metric; run `apply` when the root filesystem is under its floor."""
+    """Publish the free-space metric; collect root-backed paths when root is under its floor."""
     settings = _settings()
     ports = _ports(settings)
     free = ports.fs.free_bytes(settings.root_mount.as_posix())
@@ -300,6 +306,6 @@ def guard(as_json: JsonFlag = False) -> None:
             sys.stdout.write('{"action": "backoff"}\n')
     else:
         err.print(f"[yellow]root free {_gib(free)} is under the floor {_gib(settings.floor_bytes)}; pruning[/]")
-        _apply(settings, as_json=as_json)
+        _apply(settings, as_json=as_json, root_only=True)
     if shm_failed:
         raise typer.Exit(code=1)

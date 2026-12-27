@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 
 from node_retention.application.build_outputs import prune_build_output
@@ -52,7 +53,18 @@ class Applier:
             run_id=run_id,
             started_at=p.clock.now(),
             root_free_before=p.fs.free_bytes(s.root_mount.as_posix()),
-            entries=[ManifestEntry(candidate=c) for c in plan.candidates],
+            root_only=plan.root_only,
+            entries=[
+                ManifestEntry(
+                    candidate=c,
+                    image_removal_ref=(
+                        f"node-retention-staged:{sha256(f'{run_id}:{c.image_id}'.encode()).hexdigest()}"
+                        if c.action == "docker_image_prune" and c.image_id is not None
+                        else None
+                    ),
+                )
+                for c in plan.candidates
+            ],
             owner_notices=list(plan.owner_notices),
         )
         s.state_dir.mkdir(parents=True, exist_ok=True)
@@ -64,7 +76,7 @@ class Applier:
             # error (fail closed) still leaves a start and a failed end row in the ledger.
             manifest.protected_image_violations = protected_image_violations(s, p.docker)
             for entry in manifest.entries:
-                self._run_entry(entry)
+                self._run_entry(entry, root_only=plan.root_only)
         except ImageLookupError:
             # Fail closed: the image state is unknown, so the run ends as failed and the error reaches the caller.
             manifest.finished_at = p.clock.now()
@@ -139,14 +151,17 @@ class Applier:
         tmp.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
         tmp.replace(path)
 
-    def _run_entry(self, entry: ManifestEntry) -> None:
+    def _run_entry(self, entry: ManifestEntry, *, root_only: bool = False) -> None:
         c = entry.candidate
         try:
+            if root_only and not self._on_root_now(c):
+                entry.outcome = Outcome.SKIPPED_UNSAFE
+                entry.detail = "candidate no longer resolves to the root floor's filesystem"
+                return
             if c.action == "docker_image_prune":
                 if self._image_guard_failed(entry):
                     return
-                entry.freed_bytes = self._p.docker.prune_dangling_images()
-                entry.outcome = Outcome.DELETED
+                self._remove_planned_image(entry, c)
             elif c.action == "prune_stale_files":
                 if self._unsafe(entry, c, whole_path_resolves=True):
                     return
@@ -162,7 +177,9 @@ class Applier:
                 entry.outcome = Outcome.DELETED
             else:
                 self._remove_path(entry, c)
-        except ImageLookupError:
+        except ImageLookupError as exc:
+            entry.outcome = Outcome.FAILED
+            entry.detail = f"ImageLookupError: {exc}"
             raise
         except TreeChangedError as exc:
             # An entry vanished while the tree was re-read before removal: it is in use, so it stays.
@@ -176,6 +193,18 @@ class Applier:
             entry.outcome = Outcome.FAILED
             entry.detail = f"{type(exc).__name__}: {exc}"
 
+    def _on_root_now(self, candidate: Candidate) -> bool:
+        p = self._p
+        path = (
+            p.docker.data_root()
+            if candidate.action in ("docker_image_prune", "docker_builder_prune")
+            else candidate.path
+        )
+        try:
+            return p.fs.device(p.fs.resolve(path)) == p.fs.device(self._s.root_mount.as_posix())
+        except FileNotFoundError:
+            return False
+
     def _image_guard_failed(self, entry: ManifestEntry) -> bool:
         """Fail the image prune when a protected image drifted since the manifest was written."""
         found = protected_image_violations(self._s, self._p.docker)
@@ -183,6 +212,22 @@ class Applier:
             return False
         entry.outcome, entry.detail = Outcome.FAILED, "image prune refused: " + "; ".join(found)
         return True
+
+    def _remove_planned_image(self, entry: ManifestEntry, candidate: Candidate) -> None:
+        image_id = candidate.image_id
+        if image_id is None or entry.image_removal_ref is None or candidate.path != f"docker:image:{image_id}":
+            raise ImageLookupError("image candidate lacks the exact planned immutable ID")
+        root = self._p.docker.data_root()
+        before = self._p.fs.free_bytes(root)
+        if not self._p.docker.remove_dangling_image(image_id, entry.image_removal_ref):
+            entry.outcome = Outcome.SKIPPED_RECENT
+            entry.detail = "planned image is no longer dangling or present"
+            return
+        entry.outcome = Outcome.DELETED
+        # Docker rm reports deletion records, not the layer bytes reclaimed. Concurrent work on the same filesystem
+        # can affect the measured free-space change, so never count this observation as attributed reclaimed bytes.
+        entry.observed_filesystem_delta_bytes = self._p.fs.free_bytes(root) - before
+        entry.detail = "exact image ID removal verified; attributable reclaimed bytes unavailable"
 
     def _remove_path(self, entry: ManifestEntry, c: Candidate) -> None:
         p = self._p

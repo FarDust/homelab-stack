@@ -869,3 +869,64 @@ Consequences: relocated trees and the links to them need their own review, becau
 of 64 MiB or more on the root filesystem still repeats the scan, because removing it could move the floor. Not explained by this change: a burst
 at 20:43Z the same day came from a user session, not from these units. Verification: `test_repeated_scans.py`, and the
 guard journal and I/O pressure on the node after deployment.
+
+## Scoped Docker maintenance and image identity (0.18.1, 2026-12-27)
+
+**Context.** An ordinary node-retention application overlapped a verified local image import. Its `docker system df`
+queried every image, container and volume to calculate a single build-cache value, and remained running for minutes
+while storage was saturated. A separate root-floor guard ran at the same time. Its image-prune manifest treated all
+dangling images as one aggregate and the Docker data root was on a different filesystem from `/`. The guard removed
+an exact recently imported untagged image (10.8 GB), without improving the root filesystem's available space. The
+retention manifest and daemon image-deletion event verified the deletion. The image had no tag or container reference
+when it was imported. Immutable configuration IDs alone do not create retention custody.
+
+**Decision.** The root-floor guard now plans root-backed paths only, comparing the actual filesystem device rather
+than the mount's name. It keeps its existing independent tmpfs collection. When Docker lives on another filesystem,
+the guard still evaluates protected-image health, but does not request dangling-image or builder-cache usage or prune
+that filesystem. It avoids scanning off-root cache units and does not evaluate the global cache budget during a
+root-only run. The manifest records root-only scope and the applier rechecks the actual device before each deletion,
+including the selected Docker daemon's current data root. Scheduled `apply` and explicit `plan`/`apply` retain their
+broader maintenance scope.
+
+The timed and explicit Docker maintenance obtains only the builder-cache value using
+[`GET /system/df?type=build-cache`](https://docs.docker.com/reference/api/engine/version/v1.56/), introduced in
+[API 1.42](https://docs.docker.com/reference/api/engine/version-history/). It uses the Unix socket selected by the
+same CLI context (including `DOCKER_CONTEXT` taking precedence over `DOCKER_HOST`), with version negotiation and an
+explicit error for unavailable, incompatible or malformed answers. API 1.52 introduced `BuildCacheUsage.Reclaimable`;
+older supported responses compute the same CLI total by summing unused, unshared records. No request falls back to
+an unfiltered inventory. The existing builder prune command and minimum cache age are unchanged. HTTPX (Encode,
+16,185 GitHub stars observed against the 1,000-star threshold, BSD-3-Clause) provides the maintained Unix-socket HTTP
+transport and timeout. The Docker Python SDK's public `df()` call does not expose the required type filter, while
+the installed Docker CLI exposes no type filter. The application receives the scoped reader through its composition
+root and the adapter validates responses using the existing Pydantic dependency.
+
+Each image candidate now contains a full immutable ID and size from its planning-time dangling snapshot. The applier
+rechecks protection, current dangling eligibility, and absence of named tags or registry digest references. It never
+issues a broad image prune. To avoid deleting an owner's concurrent new tag, it uses a unique local temporary
+reference declared in the persisted manifest, tags only the planned image, verifies that binding, and removes only
+that reference without force or implicit parent removal. [Docker's removal contract](https://docs.docker.com/reference/cli/docker/image/rm/)
+keeps other tags. The result is verified by inspecting the temporary reference and ID. If another owner acquired a
+reference or a container prevents removal, the image remains. An interruption may leave the manifest's exact temporary
+reference as safe custody. Review the owning manifest and image ID before removing such a reference; unrelated tags
+remain outside that recovery. An old aggregate manifest cannot authorize image deletion. Individual removal supplies
+no attributable layer-byte total, so the manifest records the exact outcome and the observed shared filesystem
+free-space delta separately; the attributed reclaimed-byte total does not invent a value.
+
+When restoring or distributing an image that must survive until use, the owner includes a deterministic local named
+tag in the import archive itself. Verify that the loaded tag resolves to the expected configuration ID and that all
+required layers match, and use the existing node-specific `protected_image_refs` owner contract for critical
+persistent dependencies. An ID-only import followed by a later tag leaves a deletion window. Preserve the source
+archive until named custody and the consumer's lookup are independently verified (see also
+[zero-replica service recovery](zero_replica_service_recovery_adr.md)).
+
+**Alternatives.** Filtering the CLI summary after a whole-daemon scan retains the observed I/O problem. Filtering
+an aggregate prune by image creation date does not protect an old image imported moments ago. Removing a planned ID
+directly can delete a single newly added tag; removal by our temporary reference preserves concurrent owner tags.
+Global cleanup suspension and shared locks would interfere with independent workers and do not fix the wrong-filesystem
+decision. The normal scheduled maintenance remains enabled.
+
+**Verification.** `tests/test_docker_build_cache_usage.py` exercises negotiated current and legacy API responses, the
+same-context composition, strict errors and the absence of broad fallback. `tests/test_docker_image_snapshot.py`
+exercises exact planned IDs, later arrivals, concurrent ownership, failure custody, and root-guard selection on both
+types of filesystem. Native verification uses the scoped read-only Engine request and the existing scheduler's real
+resource budget, without a live prune or a whole-daemon comparison during contention.

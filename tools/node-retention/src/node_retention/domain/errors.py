@@ -64,6 +64,10 @@ class ImageLookupError(RetentionError):
     """The state of an image could not be determined (daemon error, empty or malformed answer): fail closed."""
 
 
+class BuildCacheLookupError(RetentionError):
+    """Scoped builder-cache usage cannot be determined, so planning fails explicitly."""
+
+
 class MountScanError(RetentionError):
     """The container mounts could not be read completely (daemon error, or containers kept changing): fail closed."""
 

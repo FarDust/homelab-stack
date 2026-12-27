@@ -1,12 +1,18 @@
-"""Docker adapter through the `docker` CLI. Only images and build cache are pruned; volumes are never touched."""
+"""Docker CLI operations and scoped Engine disk usage. Volumes are never pruned."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+from collections.abc import Callable
 
-from node_retention.domain.errors import ImageLookupError, MountScanError
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
+
+from node_retention.adapters.docker_engine import DockerEngineBuildCache
+from node_retention.domain.errors import BuildCacheLookupError, ImageLookupError, MountScanError
+from node_retention.domain.models import DanglingImage
 from node_retention.domain.rules import IMAGE_ID
 
 _UNITS = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4, "KIB": 1024, "MIB": 1024**2, "GIB": 1024**3}
@@ -22,6 +28,23 @@ _NO_SUCH_CONTAINER = re.compile(
 
 _FORBIDDEN_LONG_FLAGS = frozenset({"--all", "--volumes"})
 _SHORT_FLAGS = re.compile(r"^-[A-Za-z]+(?:=.*)?$")
+_IMAGE_DETAILS_FORMAT = (
+    '{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}},"Size":{{json .Size}}}'
+)
+_TEMPORARY_IMAGE_REF = re.compile(r"^node-retention-staged:[0-9a-f]{64}$")
+
+
+class _ImageDetails(BaseModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    Id: str = Field(pattern=IMAGE_ID.pattern)
+    RepoTags: list[StrictStr] | None
+    RepoDigests: list[StrictStr] | None
+    Size: int = Field(ge=0, strict=True)
+
+    @property
+    def referenced(self) -> bool:
+        return bool(self.RepoTags or self.RepoDigests)
 
 
 def forbidden_prune_flag(args: tuple[str, ...]) -> str | None:
@@ -63,10 +86,18 @@ def parse_size(text: str) -> int:
 
 
 class DockerCli:
-    def __init__(self, helper_image: str, binary: str = "docker", timeout_s: float = 600.0) -> None:
+    def __init__(
+        self,
+        helper_image: str,
+        binary: str = "docker",
+        timeout_s: float = 600.0,
+        *,
+        build_cache_reader: Callable[[str, float, str | None], int] | None = None,
+    ) -> None:
         self._image = helper_image
         self._bin = binary
         self._timeout = timeout_s
+        self._build_cache_reader = build_cache_reader or DockerEngineBuildCache().read
 
     def _run(self, *args: str) -> str:
         # Pruning is limited to dangling images and aged build cache; `-a/--all` would also remove every unused
@@ -140,19 +171,53 @@ class DockerCli:
             raise RuntimeError(f"docker info returned no DockerRootDir: {root!r}")
         return root
 
-    def dangling_images_reclaimable(self) -> int:
-        ids = self._run("image", "ls", "--filter", "dangling=true", "--quiet").split()
+    def _dangling_ids(self) -> set[str]:
+        try:
+            ids = self._run("image", "ls", "--filter", "dangling=true", "--no-trunc", "--quiet").split()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ImageLookupError(f"docker dangling image list failed ({type(exc).__name__})") from exc
+        if any(not IMAGE_ID.fullmatch(image_id) for image_id in ids):
+            raise ImageLookupError("docker dangling image list returned a malformed immutable ID")
+        return set(ids)
+
+    def _image_details(self, ids: list[str]) -> dict[str, _ImageDetails]:
+        try:
+            result = self._run("image", "inspect", "--format", _IMAGE_DETAILS_FORMAT, *ids)
+            rows = [_ImageDetails.model_validate_json(line) for line in result.splitlines()]
+        except (OSError, subprocess.SubprocessError, ValidationError) as exc:
+            raise ImageLookupError(f"docker dangling image inspection failed ({type(exc).__name__})") from None
+        by_id = {row.Id: row for row in rows}
+        if set(by_id) != set(ids) or len(rows) != len(by_id):
+            raise ImageLookupError("docker image inspection did not return the exact requested IDs")
+        return by_id
+
+    def dangling_images(self) -> list[DanglingImage]:
+        ids = sorted(self._dangling_ids())
         if not ids:
-            return 0
-        out = self._run("image", "inspect", "--format", "{{.Size}}", *ids)
-        return sum(int(line) for line in out.split())
+            return []
+        return [
+            DanglingImage(image_id=row.Id, size_bytes=row.Size)
+            for row in self._image_details(ids).values()
+            if not row.referenced and not self._has_container_reference(row.Id)
+        ]
+
+    def _has_container_reference(self, image_id: str) -> bool:
+        try:
+            return bool(self._run("container", "ls", "--all", "--quiet", "--filter", f"ancestor={image_id}").strip())
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ImageLookupError(f"docker image container-reference check failed ({type(exc).__name__})") from exc
 
     def build_cache_reclaimable(self) -> int:
-        for line in self._run("system", "df", "--format", "{{json .}}").splitlines():
-            row = json.loads(line)
-            if row["Type"] == "Build Cache":
-                return parse_size(row["Reclaimable"])
-        raise RuntimeError("docker system df reported no Build Cache row")
+        try:
+            # Docker's DOCKER_CONTEXT overrides DOCKER_HOST; preserve the same Engine as the other CLI operations.
+            endpoint = os.environ.get("DOCKER_HOST") if not os.environ.get("DOCKER_CONTEXT") else None
+            if not endpoint:
+                endpoint = json.loads(self._run("context", "inspect", "--format", "{{json .Endpoints.docker.Host}}"))
+            if not isinstance(endpoint, str) or not endpoint:
+                raise BuildCacheLookupError("Docker context returned no Engine endpoint")
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+            raise BuildCacheLookupError(f"Docker context lookup failed ({type(exc).__name__})") from exc
+        return self._build_cache_reader(endpoint, self._timeout, os.environ.get("DOCKER_API_VERSION") or None)
 
     def image_id(self, ref: str) -> str | None:
         try:
@@ -174,8 +239,28 @@ class DockerCli:
             return None
         raise ImageLookupError(f"docker image inspect {ref!r} failed ({done.returncode}): {done.stderr.strip()[-200:]}")
 
-    def prune_dangling_images(self) -> int:
-        return self._reclaimed(self._run("image", "prune", "--force"))
+    def remove_dangling_image(self, image_id: str, temporary_ref: str) -> bool:
+        if not IMAGE_ID.fullmatch(image_id) or not _TEMPORARY_IMAGE_REF.fullmatch(temporary_ref):
+            raise ImageLookupError("image removal requires the planned immutable ID and its unique temporary reference")
+        if (
+            image_id not in self._dangling_ids()
+            or self._image_details([image_id])[image_id].referenced
+            or self._has_container_reference(image_id)
+        ):
+            return False
+        if self.image_id(temporary_ref) is not None:
+            raise ImageLookupError("planned temporary reference already exists; preserve it for the owning manifest")
+        # Remove by our private reference, not by ID: Docker never deletes a concurrent owner's tag this way.
+        # No force or implicit parent removal. The manifest records the reference before tagging, so even a killed
+        # process leaves recoverable safe custody. An imported image must have its owner tag in the load archive.
+        self._run("image", "tag", image_id, temporary_ref)
+        if self.image_id(temporary_ref) != image_id:
+            raise ImageLookupError("temporary removal reference does not match the planned image ID")
+        self._run("image", "rm", "--no-prune", temporary_ref)
+        if self.image_id(temporary_ref) is not None:
+            raise ImageLookupError("docker image removal returned success but the temporary reference is still present")
+        # The image can legitimately survive because a different owner tagged it while the deletion was underway.
+        return self.image_id(image_id) is None
 
     def remove_path_as_root(self, path: str) -> None:
         """Remove one path (tree) with a helper container that mounts only its parent directory."""
