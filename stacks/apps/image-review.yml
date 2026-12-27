@@ -69,7 +69,8 @@ services:
         reservations:
           memory: 96M
         limits:
-          memory: 512M
+          # Two concurrent 256 MiB uploads can hold 1 GiB in request buffers alone.
+          memory: 2G
           cpus: '0.5'
       restart_policy:
         condition: any
