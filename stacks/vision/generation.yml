@@ -198,7 +198,8 @@ services:
       retries: 3
       start_period: 60s
     deploy:
-      replicas: 1
+      # Owner decision 2026-12-25: keep models resident. See docs/adr/comfyui_idle_release_adr.md.
+      replicas: 0
       placement:
         constraints:
           - node.labels.node.ephemeral != true

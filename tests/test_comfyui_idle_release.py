@@ -205,9 +205,10 @@ def test_an_unreachable_server_is_reported_as_unavailable() -> None:
         idle_release.HttpComfy("http://127.0.0.1:1", timeout_s=1).snapshot()
 
 
-def test_stack_runs_the_release_beside_an_unchanged_comfyui() -> None:
-    """The sidecar stays off the GPU node and ComfyUI keeps its generation flags."""
+def test_stack_keeps_automatic_release_disabled() -> None:
+    """Keep models resident across stack deployments and preserve generation flags."""
     service = STACK["services"]["comfy-idle-release"]
+    assert service["deploy"]["replicas"] == 0
     env = dict(item.split("=", 1) for item in service["environment"])
     assert env["COMFY_IDLE_RELEASE_S"] == "${COMFY_IDLE_RELEASE_S:-600}"
     assert "node.labels.node.ephemeral != true" in service["deploy"]["placement"]["constraints"]
