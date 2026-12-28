@@ -8,6 +8,13 @@ wiring and routing contract.
 
 ## Decision
 
+For the verified original store, set the private endpoint and bucket through the deployment environment.
+Before rollout, provision matching external access and secret key versions for a dedicated identity with
+read and conditional write on its originals prefix and bucket listing for missing-key detection. Mount
+only those two files as mode 0400 for the service UID. PostgreSQL retains the ownership record and
+recovery copy. Check a synthetic upload and a byte-identical scoped object read before accepting rollout.
+Restore the prior stack and image to roll back; preserve both stores. The route remains independently gated.
+
 Deploy a single API replica on a non-ephemeral light-tier node. Use the reviewed stack on `origin/main`, the signed
 application release's immutable image digest and its versioned external Swarm DSN secret. Require the versioned
 image and digest separately so a missing digest cannot silently admit a mutable tag. Provision database and
