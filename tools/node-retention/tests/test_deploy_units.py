@@ -13,7 +13,8 @@ def test_guard_and_apply_are_system_units_with_read_capabilities() -> None:
         parser.read(deploy / f"node-retention-{command}@.service", encoding="utf-8")
         svc = parser["Service"]
         assert svc["User"] == "%i"
-        assert svc["ExecStart"].split()[-1] == command
+        expected = [command, "--no-collect-shm"] if command == "guard" else [command]
+        assert svc["ExecStart"].split()[1:] == expected
         assert "uv run" not in svc["ExecStart"]  # a built release environment, independent of the uv cache
         assert "UV_LINK_MODE=copy" in svc["Environment"].split()
         assert "import rich.console, psutil" in svc["ExecStartPre"]

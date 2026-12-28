@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.0
+
+- Add `guard --no-collect-shm` for deployments with the dedicated tmpfs collector.
+  The supplied guard unit uses it, avoiding a second ten-minute tmpfs collection.
+  Manual `guard` retains its existing collection and failure behavior.
+- Keep root-floor decisions, six-hour backoff, deletion eligibility and standalone
+  collection unchanged. Verify the dedicated collector before activating the updated guard unit.
+
 ## 0.18.1
 
 - Fix: request only build-cache disk usage from Docker Engine on the selected local Unix socket instead of inventorying

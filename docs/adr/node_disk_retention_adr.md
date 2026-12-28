@@ -870,6 +870,53 @@ of 64 MiB or more on the root filesystem still repeats the scan, because removin
 at 20:43Z the same day came from a user session, not from these units. Verification: `test_repeated_scans.py`, and the
 guard journal and I/O pressure on the node after deployment.
 
+## Single scheduled tmpfs collector
+
+Context (2026-12-28): deployed 0.18.1 has a dedicated ten-minute `shm-gc`
+system timer and `guard` also calls `_shm_gc` before checking root-floor backoff.
+The dedicated collector started at 12:25:58 UTC and guard at 12:26:02 UTC.
+The guard's six-hour root backoff was effective, but does not cover this tmpfs
+call. Both paths can therefore repeat custody and process scans. Observed
+retained slab in their cgroups establishes accounting, not exclusive causation
+of memory pressure; no claim of a leak or recovered capacity follows.
+
+Decision: add the backward-compatible `--collect-shm/--no-collect-shm` guard
+option, defaulting to collection for existing direct callers. The supplied
+system guard unit selects `--no-collect-shm`; the existing dedicated collector
+continues unchanged. Root-only apply and its backoff retain their contracts.
+Full six-hour apply retains its broader policy. No locks, coordination database,
+new dependency, changed interval or eligibility relaxation is introduced.
+
+Alternatives: removing collection from all guard invocations would silently
+change deployments without the dedicated timer. Disabling the dedicated timer
+would lose collection while guard is held. A time-based suppression cache could
+skip needed runs after failures and introduces another state machine. Keep
+explicit deployment ownership instead.
+
+Consequences: the deployment must verify an enabled, active dedicated timer and
+a successful completed collection before replacing the guard unit. Deploy runtime
+before unit; preserve the old unit for rollback. Before retiring the dedicated
+timer, restore guard collection and verify it. This is an operator rollout
+precondition, not an automatic health dependency enforced by the CLI.
+PR #274's separate shm metrics and failure reporting remain complementary;
+resolve its version/CLI/ADR overlap before merging either change second.
+
+Verification: `test_single_collector.py` exercises high root space, low root
+space, held backoff, manual compatibility, collection failure and standalone
+collection. Unit tests assert the installed command and dedicated cadence.
+After reviewed deployment, compare natural timer runs, CPU time, cgroup slab,
+swap and PSI. Host capacity stays unapproved until independently measured.
+
+The repository-local staged-path hook previously rejected the existing systemd
+instance home (the `%i` segment beneath `/home`) as a hardcoded user home. Within retention's
+`deploy/*@.service` templates only, normalize that exact token before checking
+the remaining content. Real user paths on the same line still fail; ordinary
+services, other directories and malformed specifiers retain the existing check.
+The nine staged-Git regression cases in `test_local_path_hook.py` exercise the
+actual hook, including its own test source and this ADR. The complete staged
+index is also checked before signing. This small change retains its existing Bash entry point and adds
+no external mechanism or global policy exception.
+
 ## Scoped Docker maintenance and image identity (0.18.1, 2026-12-27)
 
 **Context.** An ordinary node-retention application overlapped a verified local image import. Its `docker system df`

@@ -11,6 +11,11 @@ failed=0
 while IFS= read -r -d '' path; do
   [[ "$path" == "scripts/check-no-local-paths.sh" ]] && continue
   content=$(git show ":$path" 2>/dev/null) || continue
+  # Instance specifier, not a literal user home. Keep scanning the rest of each line.
+  # See docs/adr/node_disk_retention_adr.md, "Single scheduled tmpfs collector".
+  if [[ "$path" == tools/node-retention/deploy/*@.service ]]; then
+    content=${content//\/home\/%i\//\/SYSTEMD_INSTANCE_HOME\/}
+  fi
   if echo "$content" | grep -vE "$WHITELIST" | grep -qE "$BLOCKED"; then
     echo "$path: contains blocked host path pattern"
     failed=1

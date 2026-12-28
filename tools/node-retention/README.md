@@ -8,6 +8,7 @@ uv run --project tools/node-retention node-retention plan          # dry run, Ri
 uv run --project tools/node-retention node-retention plan --json   # manifest-shaped plan on stdout
 uv run --project tools/node-retention node-retention apply         # manifest first, then delete
 uv run --project tools/node-retention node-retention guard         # metrics; tmpfs collection; applies only under the floor
+uv run --project tools/node-retention node-retention guard --no-collect-shm # root guard with independent tmpfs collector
 uv run --project tools/node-retention node-retention shm-gc --dry-run  # idle /dev/shm job trees (drop --dry-run to remove)
 uv run --project tools/node-retention node-retention verify-images # exit 1 when a protected image is missing or drifted
 ```
@@ -17,6 +18,11 @@ timers run it (with the read capabilities the process scan needs): `node-retenti
 `node-retention-shm-gc@<user>` runs `shm-gc` on its own, 10 minutes after its previous run ends, from `~<user>/node-retention-shm`, so a hold
 on the user timers does not stop tmpfs collection:
 
+From 0.19.0 the supplied guard unit passes `--no-collect-shm`: the dedicated timer
+owns the ten-minute tmpfs collection. Manual `guard` defaults to `--collect-shm`
+for compatibility. The six-hour full `apply` still performs its broader policy;
+this change removes only the duplicate ten-minute guard path.
+
 ```bash
 # release in its own directory, built with copies, then the system units
 UV_LINK_MODE=copy uv sync --frozen --python 3.13 --project "$HOME/node-retention-shm"
@@ -24,11 +30,26 @@ sudo install -m 644 "$HOME"/node-retention-shm/deploy/node-retention-shm-gc@.{se
 sudo systemctl daemon-reload && sudo systemctl enable --now "node-retention-shm-gc@$USER.timer"
 ```
 
-Rollback: `sudo systemctl disable --now "node-retention-shm-gc@$USER.timer"`, then
+Before removing the dedicated collector, restore the guard's `--collect-shm`
+mode and verify a successful guard collection. Then rollback:
+`sudo systemctl disable --now "node-retention-shm-gc@$USER.timer"`, then
 `sudo systemctl stop "node-retention-shm-gc@$USER.service"` (disabling a timer leaves a running collection), then
 remove both unit files and run `sudo systemctl daemon-reload`.
 
 ## Deploy and upgrade
+
+For 0.19.0, verify the dedicated system timer is enabled and active, its executable
+and environment resolve, and its latest completed service run exited successfully
+before installing the new guard unit. If this cannot be established, keep the
+existing guard unit (its default still collects tmpfs). Install the reviewed runtime
+first, then the matching guard unit and daemon-reload while the guard is inactive.
+Keep the dedicated timer, its interval and policy settings unchanged. Verify the next
+natural guard and dedicated-collector runs separately: only the latter should
+collect tmpfs. Retain the previous guard definition/runtime as rollback.
+
+Record before/after CPU time, memory.stat slab_reclaimable, swap deltas and PSI
+over comparable natural timer windows. Reduced invocations alone establish the
+scheduling repair, not recovery of host memory or admission of a build.
 
 For 0.15.1 and newer, first verify the JRA reader that uses logical ledger windows and refuses incomplete scans.
 Upgrade and verify both deployed Retention copies. Keep that reader active if either writer rolls back, since old

@@ -279,7 +279,16 @@ def _images_ok(settings: Settings, ports: Ports) -> bool:
 
 
 @app.command()
-def guard(as_json: JsonFlag = False) -> None:
+def guard(
+    as_json: JsonFlag = False,
+    collect_shm: Annotated[
+        bool,
+        typer.Option(
+            "--collect-shm/--no-collect-shm",
+            help="Collect tmpfs here; disable only when the dedicated shm-gc schedule is verified.",
+        ),
+    ] = True,
+) -> None:
     """Publish the free-space metric; collect root-backed paths when root is under its floor."""
     settings = _settings()
     ports = _ports(settings)
@@ -289,13 +298,15 @@ def guard(as_json: JsonFlag = False) -> None:
         CHECK_FILE,
         render_metrics(settings, free_bytes=free, now=ports.clock.now(), images_ok=_images_ok(settings, ports)),
     )
-    # tmpfs is RAM: it is collected on every guard run (10 minutes), not only when `/` is under its floor.
+    # Scheduled deployments use the dedicated collector; preserve manual CLI behavior.
+    # See docs/adr/node_disk_retention_adr.md, "Single scheduled tmpfs collector".
     shm_failed = False
-    try:
-        _shm_gc(settings, dry_run=False, as_json=False)
-    except Exception as exc:
-        shm_failed = True
-        err.print(f"[bold red]shm-gc failed: {type(exc).__name__}: {exc}[/]")
+    if collect_shm:
+        try:
+            _shm_gc(settings, dry_run=False, as_json=False)
+        except Exception as exc:
+            shm_failed = True
+            err.print(f"[bold red]shm-gc failed: {type(exc).__name__}: {exc}[/]")
     if free >= settings.floor_bytes:
         err.print(f"root free {_gib(free)} is above the floor {_gib(settings.floor_bytes)}; nothing to do")
         if as_json:
