@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.20.0
+
+- Honor the canonical JRA cache-marker contract: a released cache with no
+  running owner may be collected promptly; otherwise retain its 24-hour
+  idle rule. Preserve process, mount, source custody and quarantine guards,
+  and revalidate cache ownership and release before removal.
+- Treat a concurrently vanished candidate root as skipped with zero attributed
+  bytes only after an independent no-follow absence check. Permissions, root
+  replacements and partial-prune failures remain explicit.
+
 ## 0.19.0
 
 - Publish independent last-successful tmpfs collection metrics, including empty

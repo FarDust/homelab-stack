@@ -29,6 +29,7 @@ from fnmatch import fnmatch
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from node_retention.application.cache_marker import read_cache_marker
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
@@ -149,7 +150,19 @@ class ShmTreePolicy:
                 # Files may be the only copy of an archive, and a tree with another user's files is not ours.
                 if not p.fs.is_dir(path) or not p.fs.owned_throughout(path):
                     continue
-                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s)
+                cache = read_cache_marker(p.fs, path)
+                if cache is not None:
+                    if name.startswith(".alc-tomb-") or cache.owner in active:
+                        self._skipped.append(Skipped(
+                            path=path, size_bytes=p.fs.stats(path).size_bytes,
+                            reason="cache quarantine or running owner protects stray",
+                        ))
+                        continue
+                    if not cache.release_requested:
+                        idle_s = max(idle_s, s.shm_idle_hours * HOUR)
+                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s, reclaim=cache is None)
+                if cand is not None and cache is not None:
+                    cand = cand.model_copy(update={"cache_marker": cache})
             except IncompleteTreeError as exc:
                 self._keep_unobserved(path, exc)
                 continue
@@ -180,10 +193,25 @@ class ShmTreePolicy:
         name = PurePosixPath(path).name
         idle = max(0.0, self._now - st.newest_ts)
         pid = job_pid(name)
-        if pid is not None:
-            if self._p.procs.is_alive(pid):
-                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=f"job pid {pid} is alive"))
+        if pid is not None and self._p.procs.is_alive(pid):
+            self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=f"job pid {pid} is alive"))
+            return None, False
+        cache = read_cache_marker(self._p.fs, path)
+        if cache is not None:
+            if name.startswith(".alc-tomb-"):
+                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="ALC quarantine owns cache expiry"))
                 return None, False
+            if cache.owner in active:
+                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="cache owner has a running job"))
+                return None, False
+            if not cache.release_requested and idle < s.shm_idle_hours * HOUR:
+                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="cache is recent and release was not requested"))
+                return None, False
+            window = 0.0 if cache.release_requested else s.shm_idle_hours * HOUR
+            reason = "cache owner requested release" if cache.release_requested else "cache exceeded its idle age"
+            candidate = self._gate(path, Category.SHM, 0.0, reason, window, reclaim=False)
+            return (None if candidate is None else candidate.model_copy(update={"cache_marker": cache})), False
+        if pid is not None:
             return self._gate(path, Category.SHM, 0.0, f"job pid {pid} is dead", s.shm_dead_idle_hours * HOUR), False
         # A gate `.agent-job` record (lanes_job_dir, or run.sh stamping a hand-made checkout) names its creator: once
         # that process is gone the tree is a dead job's tree, whatever its lane does.

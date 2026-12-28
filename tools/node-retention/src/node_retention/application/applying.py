@@ -8,12 +8,14 @@ from hashlib import sha256
 from pathlib import Path
 
 from node_retention.application.build_outputs import prune_build_output
+from node_retention.application.cache_marker import read_cache_marker
 from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
 from node_retention.application.planning import Ports
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.config import Settings
 from node_retention.domain.errors import (
     ImageLookupError,
+    IncompleteTreeError,
     PartialPruneError,
     SourceCustodyUnknownError,
     TreeChangedError,
@@ -27,7 +29,7 @@ from node_retention.domain.models import (
     Plan,
 )
 from node_retention.domain.ports import Ledger, Publisher
-from node_retention.domain.rules import in_use
+from node_retention.domain.rules import in_use, job_lanes
 
 
 def iso(ts: float) -> str:
@@ -189,6 +191,26 @@ class Applier:
             entry.freed_bytes = exc.freed_bytes
             entry.removed_path_bytes_hex = list(exc.removed_path_bytes_hex)
             entry.detail = f"{type(exc).__name__}: {exc}"
+        except IncompleteTreeError as exc:
+            entry.outcome, entry.detail = Outcome.FAILED, f"{type(exc).__name__}: {exc}"
+            cause = exc.__cause__
+            if (
+                c.category is Category.SHM
+                and c.action == "remove_path"
+                and isinstance(cause, FileNotFoundError)
+                and cause.filename == c.path
+                and entry.freed_bytes == 0
+                and not entry.removed_path_bytes_hex
+            ):
+                # device uses lstat: a replacement or dangling link is present, not absent.
+                # docs/adr/node_disk_retention_adr.md, "Concurrent disappearance".
+                try:
+                    self._p.fs.device(c.path)
+                except FileNotFoundError:
+                    entry.outcome = Outcome.SKIPPED_MISSING
+                    entry.detail = "candidate root disappeared concurrently; absence verified without attributing bytes"
+                except OSError as probe_error:
+                    entry.detail += f"; absence verification failed: {type(probe_error).__name__}: {probe_error}"
         except Exception as exc:
             entry.outcome = Outcome.FAILED
             entry.detail = f"{type(exc).__name__}: {exc}"
@@ -305,6 +327,16 @@ class Applier:
     def _unsafe(self, entry: ManifestEntry, c: Candidate, *, whole_path_resolves: bool = False) -> bool:
         """Re-check path safety just before deleting, re-reading the job ledger (an unreadable one raises)."""
         p = self._p
+        if c.category is Category.SHM:
+            marker = read_cache_marker(p.fs, c.path)
+            if marker != c.cache_marker:
+                entry.outcome, entry.detail = Outcome.SKIPPED_UNSAFE, "cache ownership or release changed after planning"
+                return True
+            if marker is not None:
+                _, active = job_lanes(p.jobs.rows(), p.procs.is_alive)
+                if marker.owner in active:
+                    entry.outcome, entry.detail = Outcome.SKIPPED_UNSAFE, "cache owner started a job after planning"
+                    return True
         jobs = running_jobs(self._s, p.jobs, p.procs)
         found = unsafe_reason(self._s, p.fs, c.path, jobs, p.fs.mount_points(), whole_path_resolves=whole_path_resolves)
         if found is None:

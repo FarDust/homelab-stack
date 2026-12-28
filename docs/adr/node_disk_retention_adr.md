@@ -963,6 +963,75 @@ failure. `tests/prometheus/node-retention-and-minecraft-alerts.test.yml` execute
 missing/first-boot, boundary, stale-with-healthy-guard, recent-success/new-failure,
 future timestamp and healthy-series cases using real Prometheus rule evaluation.
 
+## Released cache compatibility (0.20.0)
+
+Context: after removing the duplicate guard scan, an independent hourly
+`jra-shm-gc.timer` remained. Its `gc --apply` command is a collector, not budget
+observation. It recognizes released `.agent-cache` trees that retention 0.19.0
+did not recognize. Retiring that timer first would lose prompt cache release.
+
+Decision: preserve the canonical JRA wire contract (exact `owner` and `release`
+keys; stripped values; last duplicate wins; `release=requested`) through a small
+typed boundary. Reuse retention's existing filesystem, job-ledger, liveness and
+source-custody ports. No second owner registry or admission implementation is
+introduced. `test_jra_cache_parity.py` compares the same twelve fixtures with
+JRA's real installed `read_marker`; the fixtures run in hosted CI too.
+The existing CI retention job has no configured cross-repository dependency
+fetch for private JRA. Rather than add an unverified private package dependency
+and its rollout coupling, keep this versioned wire-contract adapter with parity
+evidence. A future shared parser package can replace it without changing owner
+or collection semantics.
+
+A cache whose owner has any running job remains protected. With an inactive
+owner, explicit release removes the age wait; otherwise the existing 24-hour
+idle age applies. Both paths retain process references, mounts, source custody,
+unknown observation and quarantine protections. Cache candidates do not reclaim
+subtrees from a custody-protected cache. The manifest records the parsed marker,
+and apply rechecks it and owner activity before removal, including after source
+inspection. Added, removed or changed ownership/release keeps the candidate.
+Malformed, unreadable or non-regular cache records remain explicit unknowns;
+the local reader uses no-follow/no-atime reads and the existing 4 KiB record size.
+
+The gate repository owns the opt-in user preset that retires its hourly timer
+only after this compatible release, enabled/active dedicated timer, independent
+recent success and stopped legacy service are verified. Keep legacy unit
+definitions and rollback. This establishes one **dedicated scheduled** tmpfs
+collector; on-demand evaluation, maintenance hooks and the broader six-hour
+apply remain. Their existence precludes a claim of one global removal path.
+
+Verify both installed retention runtimes (dedicated collection and broad apply)
+against the same reviewed release before retirement, including their unit
+ExecStart targets and installed source bytes. Dedicated success alone cannot
+prove that broad apply enforces the new owner guard. The on-demand JRA runtime
+retains its existing canonical marker behavior.
+
+Stray SHM candidates also capture and revalidate cache markers, preserving their
+existing stray windows, ownership and path guards. Quarantine and active cache
+owners stay protected. Nonreleased caches retain at least the cache idle window
+even when a finished-lane or dead-PID rule would shorten the stray window.
+
+Alternatives: disabling the hourly timer before compatibility loses release
+behavior; changing admission defaults or adding locks broadens the scope.
+Verification covers release/age boundaries, an owner running elsewhere,
+process/mount/source/quarantine guards, changed marker/owner at apply and
+malformed local marker types.
+
+### Concurrent disappearance
+
+Observed guard/dedicated interleaving removed a candidate between `exists` and
+the root stat. On-demand paths can still produce that interleaving after
+scheduler consolidation. For SHM remove-path candidates only, an
+`IncompleteTreeError` caused by `FileNotFoundError` naming the exact root is
+reclassified as `skipped_missing` only when the injected filesystem's no-follow
+`device` probe independently confirms `ENOENT`, and no partial bytes or removed
+paths were recorded. Attribute zero bytes to this run. A replacement root,
+dangling symlink, permission failure, descendant error or partial removal keeps
+its failure status. Existing descendant-change handling is unchanged.
+
+`test_shm_concurrent_absence.py` injects interleavings before both root scans
+and checks real `lstat` against removed, replaced-inode and dangling-symlink
+fixtures, permission failures and partial removal receipts.
+
 ## Scoped Docker maintenance and image identity (0.18.1, 2026-12-27)
 
 **Context.** An ordinary node-retention application overlapped a verified local image import. Its `docker system df`
