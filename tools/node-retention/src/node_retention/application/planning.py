@@ -13,7 +13,7 @@ from node_retention.application.shm_trees import ShmTreePolicy
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
-from node_retention.domain.models import Candidate, Category, OwnerNotice, Plan, Skipped, TreeProvenance
+from node_retention.domain.models import Candidate, Category, OwnerNotice, Plan, Skipped, TreeProvenance, TreeStats
 from node_retention.domain.ports import (
     BuildOutputs,
     Clock,
@@ -329,6 +329,18 @@ class Planner:
         for cand in policy.candidates():
             self._add(cand)
 
+    def _readable(self, units: list[str]) -> list[tuple[str, TreeStats]]:
+        """Stats of the caches that can be read now. One that cannot is kept, and the plan goes on without its size."""
+        found: list[tuple[str, TreeStats]] = []
+        for unit in units:
+            if not self._p.fs.exists(unit):
+                continue
+            try:
+                found.append((unit, self._p.fs.stats(unit)))
+            except IncompleteTreeError as exc:
+                self.skipped.append(unobserved_skip(unit, exc))
+        return found
+
     def _tool_caches(self, free: int, freed_on_root: int) -> int:
         """Prune the least recently used tool caches only when the budget or the floor needs it."""
         s, p = self._s, self._p
@@ -340,8 +352,8 @@ class Planner:
         if self._root_only:
             units = [u for u in units if self._path_on_root(u)]
             stale_units = [u for u in stale_units if self._path_on_root(u)]
-        sized = [(u, p.fs.stats(u)) for u in units if p.fs.exists(u)]
-        stale_sized = [(u, p.fs.stats(u)) for u in stale_units if p.fs.exists(u)]
+        sized = self._readable(units)
+        stale_sized = self._readable(stale_units)
         # A unit inside another unit (uv `environments-v2/<hash>` under its cache) is already in the outer size.
         everything = [u for u, _ in sized + stale_sized]
         used = sum(
@@ -373,7 +385,11 @@ class Planner:
             if unsafe is not None:
                 self.skipped.append(Skipped(path=path, size_bytes=0, reason=unsafe[1]))
                 continue
-            found = p.fs.stale_files(path, cutoff)
+            try:
+                found = p.fs.stale_files(path, cutoff)
+            except IncompleteTreeError as exc:
+                self.skipped.append(unobserved_skip(path, exc))
+                continue
             if found.size_bytes > 0:
                 self.candidates.append(
                     Candidate(

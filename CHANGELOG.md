@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: `tools/node-retention` 0.18.2 separates failed disk-prune metrics from tmpfs collection, preserves job-state rows, skips unreadable cache units, and batches stale-file process scans. Keeps the scoped Docker Engine reader from 0.18.1. See `docs/adr/node_disk_retention_adr.md`, "One result per kind of run".
+
 - Allow the GPU parent to select an owner-qualified immutable local adapter image through a typed dark deployment command, retaining the existing registry image for rollback. Raise the CPU worker's scheduling reservation to 10 GiB after the measured native synthetic peak. See the [private region worker ADR](docs/adr/comfyui_private_cpu_region_worker_adr.md).
 
 - `tools/node-retention` 0.18.1: use the scoped Docker Engine build-cache disk usage API, preserving the existing

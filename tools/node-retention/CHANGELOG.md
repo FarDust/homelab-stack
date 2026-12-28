@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.2
+
+- Fix (safety): a `note` row with the id of a running job no longer removes the protection of that job's paths. Only state
+  rows (`start`, `deferred`, `end`, `refused`) decide whether a job runs.
+- Fix: a cache, stale-file unit or CI job dir that changes or cannot be read while it is measured is kept and reported as
+  skipped. Before, one of them aborted the whole plan, so nothing was pruned.
+- Fix: `shm-gc` publishes its result in `node_retention_shm_run.prom` with `scope="shm"`, also when it aborts. Before, its
+  success overwrote the result of a failed `apply` within ten minutes and cleared `NodeRetentionRunFailed`.
+- Fix: `prune_stale_files` reuses one scan of open files for up to five seconds instead of reading all of `/proc` for every
+  file. Each file is still checked for a change right before its removal. A file that vanishes meanwhile is passed over.
+- Preserve 0.18.1 scoped Engine disk usage and age-filtered prune; more precise age estimates are deferred.
+
 ## 0.18.1
 
 - Fix: request only build-cache disk usage from Docker Engine on the selected local Unix socket instead of inventorying

@@ -263,6 +263,9 @@ class FakePublisher:
     def publish(self, name: str, text: str) -> None:
         self.files[name] = text
 
+    def published(self, name: str) -> str | None:
+        return self.files.get(name)
+
 
 class FakeClock:
     def now(self) -> float:

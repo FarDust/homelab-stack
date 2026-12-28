@@ -49,7 +49,7 @@ Mechanics:
 
 - `apply` writes the manifest (path, size, age, reason, category) to the state directory **before** the first deletion, re-checks path safety (re-reading the ledger), recency, sockets, open files (descriptors, cwd, executable and memory-mapped files) and container mounts immediately before each delete, verifies the path is gone afterwards, and falls back to a one-shot helper container for root-owned leftovers (job containers create them), verifying again. Each entry ends `deleted`, `skipped-*` or `failed`.
 - A ledger row `who=retention` (start and end, with freed bytes, free space before and after and the manifest path) goes to `~/ci-fallback/ledger.jsonl`. The ledger informs; it is not a lock.
-- Metrics go to the node_exporter textfile collector in two files: `node_retention.prom` (`node_retention_root_free_bytes`, `..._floor_bytes`, `..._last_check_timestamp_seconds`), rewritten by every guard and apply, and `node_retention_run.prom` (`..._last_run_*`, `..._last_planned_bytes`), written only by a prune run, including one that aborts. Keeping them apart stops the 10-minute guard from erasing the result of the last prune, which made `NodeRetentionRunFailed` unable to stay firing. The collector directory is root-owned, so the publisher writes through the same helper-container route other node jobs use.
+- Metrics go to the node_exporter textfile collector in separate files: `node_retention.prom` (`node_retention_root_free_bytes`, `..._floor_bytes`, `..._last_check_timestamp_seconds`), rewritten by every guard and apply, and `node_retention_run.prom` (`..._last_run_*`, `..._last_planned_bytes`), written only by a prune run, including one that aborts (since 0.18.2 the tmpfs collection writes `node_retention_shm_run.prom` instead). Keeping them apart stops the 10-minute guard from erasing the result of the last prune, which made `NodeRetentionRunFailed` unable to stay firing. The collector directory is root-owned, so the publisher writes through the same helper-container route other node jobs use.
 - Two systemd user timers: `node-retention-guard` every 10 minutes (publishes the metric and runs `apply` when `/` is under the floor) and `node-retention-apply` every 6 hours. Alerts: `NodeRootFreeBelowRetentionFloor` (under the floor for an hour although the guard prunes), `NodeRetentionStale` (no check for an hour), `NodeRetentionRunFailed`.
 
 ## First run, 2026-11-13
@@ -930,3 +930,37 @@ same-context composition, strict errors and the absence of broad fallback. `test
 exercises exact planned IDs, later arrivals, concurrent ownership, failure custody, and root-guard selection on both
 types of filesystem. Native verification uses the scoped read-only Engine request and the existing scheduler's real
 resource budget, without a live prune or a whole-daemon comparison during contention.
+
+## One result per kind of run, and narrower fixes (0.18.2; proposed 2026-12-24, integrated after 0.18.1)
+
+Context: a review proposed five fixes; the four independent fixes below are retained.
+
+1. *One result per kind of run.* `shm-gc` runs in every guard and after gate jobs, and wrote its result to the same
+   textfile as `apply`. A failed prune of `/` was replaced by a successful tmpfs collection before the five minutes of
+   `NodeRetentionRunFailed` had passed. Decision: `shm-gc` has its own file, `node_retention_shm_run.prom`, with the same
+   metrics and the label `scope="shm"`. The series of `apply` keep their labels, and the alert expression matches both. A
+   `shm-gc` that aborts publishes a failure. One that finds nothing to collect clears an earlier failure and otherwise
+   writes nothing, because a publish may cost a helper container. Alternative: publish nothing from `shm-gc` (rejected:
+   its failures would show only in the journal).
+2. *Unreadable caches.* The rule of "Trees that change while they are read (0.14.5)" now also covers tool caches, stale-file
+   units and the step-down. The one that cannot be read is kept, and its size is missing from the budget of that run.
+   While stale files are listed, a file that vanishes is passed over, because each file is judged on its own.
+3. *Notes in the job ledger.* A `note` is a comment. It never replaces the state row of a job, so it neither removes the
+   protection of a running job nor renews that of a finished one. An id that has only notes keeps its earlier treatment.
+4. *Build-cache estimation follow-up (deferred).* The original proposal parsed `buildx du --verbose` to estimate the
+   subset old enough for pruning. The subsequent 0.18.1 scoped Engine API decision above supersedes that implementation.
+   Keep the selected local Engine, typed responses, exact image custody and actual age-filtered prune unchanged; the
+   Engine's reclaimable value is an upper bound on the age-filtered prune. Do not silently switch builders or parse
+   human-readable ages. A more precise age estimate needs a separate compatible design.
+
+### One process scan for many stale files
+
+`prune_stale_files` scanned all of `/proc` before every unlink. With thousands of files that dominated the run. Decision:
+one scan serves the files checked in the following five seconds. Device, inode, times and link count of each file are
+still read right before its unlink. A process that reads the file in between updates its access time, because the file was
+idle for longer than the 24 h after which `relatime` records a read. What is left is a process that opens a file within those
+five seconds without reading it; it keeps a valid descriptor to the removed file. Alternative: one scan for the whole
+prune (rejected: a long prune would act on an old answer).
+
+Verification: `tests/test_confirmed_defects_0_17_2.py` has tests for each retained fix, and
+`tests/prometheus/node-retention-and-minecraft-alerts.test.yml` covers the alert with both kinds of run.

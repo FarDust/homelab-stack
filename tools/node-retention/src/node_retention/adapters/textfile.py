@@ -19,6 +19,13 @@ class TextfilePublisher:
         self._dir = directory
         self._image = helper_image
 
+    def published(self, name: str) -> str | None:
+        """The text now in the collector directory, or None when there is none."""
+        try:
+            return (self._dir / name).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+
     def publish(self, name: str, text: str) -> None:
         if os.access(self._dir, os.W_OK):
             tmp = self._dir / f".{name}.tmp"
