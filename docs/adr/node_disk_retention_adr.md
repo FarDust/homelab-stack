@@ -999,6 +999,17 @@ definitions and rollback. This establishes one **dedicated scheduled** tmpfs
 collector; on-demand evaluation, maintenance hooks and the broader six-hour
 apply remain. Their existence precludes a claim of one global removal path.
 
+Verify both installed retention runtimes (dedicated collection and broad apply)
+against the same reviewed release before retirement, including their unit
+ExecStart targets and installed source bytes. Dedicated success alone cannot
+prove that broad apply enforces the new owner guard. The on-demand JRA runtime
+retains its existing canonical marker behavior.
+
+Stray SHM candidates also capture and revalidate cache markers, preserving their
+existing stray windows, ownership and path guards. Quarantine and active cache
+owners stay protected. Nonreleased caches retain at least the cache idle window
+even when a finished-lane or dead-PID rule would shorten the stray window.
+
 Alternatives: disabling the hourly timer before compatibility loses release
 behavior; changing admission defaults or adding locks broadens the scope.
 Verification covers release/age boundaries, an owner running elsewhere,

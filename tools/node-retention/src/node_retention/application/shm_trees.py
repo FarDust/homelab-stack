@@ -150,7 +150,19 @@ class ShmTreePolicy:
                 # Files may be the only copy of an archive, and a tree with another user's files is not ours.
                 if not p.fs.is_dir(path) or not p.fs.owned_throughout(path):
                     continue
-                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s)
+                cache = read_cache_marker(p.fs, path)
+                if cache is not None:
+                    if name.startswith(".alc-tomb-") or cache.owner in active:
+                        self._skipped.append(Skipped(
+                            path=path, size_bytes=p.fs.stats(path).size_bytes,
+                            reason="cache quarantine or running owner protects stray",
+                        ))
+                        continue
+                    if not cache.release_requested:
+                        idle_s = max(idle_s, s.shm_idle_hours * HOUR)
+                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s, reclaim=cache is None)
+                if cand is not None and cache is not None:
+                    cand = cand.model_copy(update={"cache_marker": cache})
             except IncompleteTreeError as exc:
                 self._keep_unobserved(path, exc)
                 continue

@@ -27,7 +27,10 @@ from tests.fakes import (
 
 
 @pytest.mark.parametrize("stage", [1, 2])
-@pytest.mark.parametrize("interleaving", ["removed", "replaced", "symlink", "permission", "descendant", "probe-permission"])
+@pytest.mark.parametrize("interleaving", [
+    "removed", "replaced", "symlink", "permission", "descendant", "probe-permission",
+    "permission-absent", "descendant-absent",
+])
 def test_root_absence_revalidated_with_real_lstat(tmp_path: Path, stage: int, interleaving: str):
     root = tmp_path / "jobs"
     root.mkdir()
@@ -53,15 +56,15 @@ def test_root_absence_revalidated_with_real_lstat(tmp_path: Path, stage: int, in
         if calls != stage:
             return
         cause_path = path
-        if interleaving in {"removed", "replaced", "symlink", "probe-permission"}:
+        if interleaving in {"removed", "replaced", "symlink", "probe-permission", "permission-absent", "descendant-absent"}:
             candidate.rmdir()
         if interleaving == "replaced":
             replacement.rename(candidate)
         elif interleaving == "symlink":
             candidate.symlink_to(root / "missing-target", target_is_directory=True)
-        elif interleaving == "descendant":
+        elif interleaving in {"descendant", "descendant-absent"}:
             cause_path = str(candidate / "missing-child")
-        cause = (PermissionError(errno.EACCES, "denied", path) if interleaving == "permission"
+        cause = (PermissionError(errno.EACCES, "denied", path) if interleaving in {"permission", "permission-absent"}
                  else FileNotFoundError(errno.ENOENT, "gone", cause_path))
         raise IncompleteTreeError("injected read interleaving") from cause
 

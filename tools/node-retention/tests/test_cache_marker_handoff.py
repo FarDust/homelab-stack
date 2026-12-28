@@ -138,3 +138,38 @@ def test_local_marker_reader_fails_closed(tmp_path, shape):
         os.mkfifo(marker)
     with pytest.raises(IncompleteTreeError):
         read_cache_marker(LocalFileSystem(), str(tmp_path))
+
+
+@pytest.mark.parametrize("release", [False, True])
+@pytest.mark.parametrize("guard", ["none", "active", "quarantine", "source", "open", "changed", "owner-started"])
+def test_stray_cache_planning_and_apply_agree(tmp_path, release, guard):
+    path = "/dev/shm/.alc-tomb-cache" if guard == "quarantine" else "/dev/shm/cache-work"
+    settings, ports, ledger = setup_cache(
+        tmp_path, path=path, age=49 * HOUR, release=release, owner_active=guard == "active",
+    )
+    if guard == "source":
+        ports.custody.work[path] = "unpublished source"
+    if guard == "open":
+        ports.procs.open.add(path)
+    plan = Planner(settings, ports).build_shm()
+    if guard in {"active", "quarantine", "source", "open"}:
+        assert not plan.candidates
+    else:
+        assert len(plan.candidates) == 1
+        assert plan.candidates[0].cache_marker.owner == "lane-a"
+        if guard == "changed":
+            ports.fs.records[f"{path}/.agent-cache"] = "owner=lane-b"
+        if guard == "owner-started":
+            ledger.job_rows.append({"event": "start", "id": "new", "who": "lane-a", "pid": 77, "where": "/elsewhere"})
+        result = Applier(settings, ports, ledger, FakePublisher()).apply(plan, "stray", 99)
+        expected = Outcome.SKIPPED_UNSAFE if guard in {"changed", "owner-started"} else Outcome.DELETED
+        assert result.entries[0].outcome is expected
+    assert ports.fs.removed == ([path] if guard == "none" else [])
+
+
+@pytest.mark.parametrize("release", [False, True])
+@pytest.mark.parametrize("age", [60, 48 * HOUR - 1, 48 * HOUR])
+def test_stray_cache_release_preserves_stray_idle_window(tmp_path, release, age):
+    settings, ports, _ = setup_cache(tmp_path, path="/dev/shm/cache-work", age=age, release=release)
+    plan = Planner(settings, ports).build_shm()
+    assert bool(plan.candidates) is (age >= 48 * HOUR)
