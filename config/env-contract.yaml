@@ -1047,6 +1047,14 @@ variables:
   required: true
   description: Health Tracker backend image (tag and digest), built and pushed by the application's release procedure.
   example: your_health_tracker_image_reference
+- name: HEALTH_TRACKER_PREDICTION_IMAGE
+  kind: literal
+  owner: apps/health-tracker
+  used_by:
+  - apps/health-tracker
+  required: true
+  description: On-demand Health Tracker activity worker image (tag and digest), built from backend/Dockerfile.worker.
+  example: your_health_tracker_prediction_image_reference
 - name: HEALTH_TRACKER_SUBJECT_ALIASES
   kind: literal
   owner: apps/health-tracker
