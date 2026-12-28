@@ -10,6 +10,29 @@ from node_retention.config import Settings
 
 CHECK_FILE = "node_retention.prom"
 RUN_FILE = "node_retention_run.prom"
+SHM_SUCCESS_FILE = "node_retention_shm_success.prom"
+SHM_ATTEMPT_FILE = "node_retention_shm_attempt.prom"
+
+
+def render_shm_attempt_metrics(settings: Settings, *, now: float, success: bool) -> str:
+    """Separate last-attempt result so a recent success cannot hide a new failure."""
+    return (
+        "# HELP node_retention_shm_last_attempt_timestamp_seconds Unix time of the last tmpfs collection attempt.\n"
+        "# TYPE node_retention_shm_last_attempt_timestamp_seconds gauge\n"
+        f'node_retention_shm_last_attempt_timestamp_seconds{{host="{settings.host}"}} {int(now)}\n'
+        "# HELP node_retention_shm_last_attempt_success 1 when the last tmpfs collection attempt succeeded.\n"
+        "# TYPE node_retention_shm_last_attempt_success gauge\n"
+        f'node_retention_shm_last_attempt_success{{host="{settings.host}"}} {int(success)}\n'
+    )
+
+
+def render_shm_success_metrics(settings: Settings, *, now: float) -> str:
+    """Publish only after successful collection; failed runs preserve the last success."""
+    return (
+        "# HELP node_retention_shm_last_success_timestamp_seconds Unix time of the last successful tmpfs collection.\n"
+        "# TYPE node_retention_shm_last_success_timestamp_seconds gauge\n"
+        f'node_retention_shm_last_success_timestamp_seconds{{host="{settings.host}"}} {int(now)}\n'
+    )
 
 
 def render_metrics(settings: Settings, *, free_bytes: int, now: float, images_ok: bool) -> str:

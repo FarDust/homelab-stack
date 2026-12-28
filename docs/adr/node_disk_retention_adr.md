@@ -917,6 +917,52 @@ actual hook, including its own test source and this ADR. The complete staged
 index is also checked before signing. This small change retains its existing Bash entry point and adds
 no external mechanism or global policy exception.
 
+### Dedicated collector freshness (0.19.0 review follow-up)
+
+Context: a healthy root guard can publish fresh checks while the dedicated collector
+fails. Root `CHECK_FILE` and general prune `RUN_FILE` are not evidence of tmpfs
+collection. A successful empty scan is useful work and must refresh freshness.
+
+Decision: publish `node_retention_shm_last_success_timestamp_seconds` in
+`node_retention_shm_success.prom` only after a successful non-dry collection,
+including a scan with no candidates. Exceptions and failed manifest entries keep
+the previous success untouched. Publish the separate last-attempt timestamp and
+success gauge in `node_retention_shm_attempt.prom`; a new failure remains visible
+even when the preceding success is recent. Guard-only, root and full-apply metrics do
+not update either dedicated file. A direct collecting guard uses the same tmpfs
+operation and therefore can report its actual collection.
+
+The canonical Prometheus rules configure a 30-minute success-age threshold and
+five-minute pending interval. This is completion-to-completion: the service can
+run for 15 minutes (`TimeoutStartSec`), then the timer waits 10 minutes
+(`OnUnitInactiveSec`) with 30-second accuracy. Thirty minutes exceeds that
+25.5-minute envelope and allows scrape/scheduling jitter. Missing success on the
+already-configured expected exporter alerts after 30 minutes, including first
+installation. Latest-attempt failure alerts after five minutes independently of
+age. A success timestamp more than 60 seconds ahead of Prometheus time alerts
+after five minutes rather than concealing staleness indefinitely. These values
+are declarative alert configuration, not runtime collection throttles.
+
+Publication errors fail the command. An executable crash, service timeout, or
+unwritable metrics destination cannot reliably publish its own failure; systemd
+failure plus the missing/stale success alert cover those cases. No automatic
+second collector is introduced. Inspect service/timer logs, recover the dedicated
+collector, or restore the collecting guard before removing the dedicated timer
+as in the rollback order above.
+
+Alternatives: updating a single general run metric could let full apply hide
+dedicated failures; treating empty plans as no observation misses first boot;
+using ten minutes for the deadline ignores service runtime. Separate success and
+attempt files retain the existing atomic textfile publisher without a new store
+or dependency. PR #274's overlapping metrics require integration review before
+the second merge; this change does not pre-approve that integration.
+
+Verification: `test_shm_freshness.py` exercises empty success, failed planning and
+failed application, dry run, healthy guard with stale success, and publication
+failure. `tests/prometheus/node-retention-and-minecraft-alerts.test.yml` executes
+missing/first-boot, boundary, stale-with-healthy-guard, recent-success/new-failure,
+future timestamp and healthy-series cases using real Prometheus rule evaluation.
+
 ## Scoped Docker maintenance and image identity (0.18.1, 2026-12-27)
 
 **Context.** An ordinary node-retention application overlapped a verified local image import. Its `docker system df`

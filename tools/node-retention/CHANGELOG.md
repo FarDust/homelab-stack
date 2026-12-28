@@ -2,6 +2,9 @@
 
 ## 0.19.0
 
+- Publish independent last-successful tmpfs collection metrics, including empty
+  collections; preserve the prior success on failures and dry runs. Alert on
+  missing or stale collection even when root guard checks remain fresh.
 - Add `guard --no-collect-shm` for deployments with the dedicated tmpfs collector.
   The supplied guard unit uses it, avoiding a second ten-minute tmpfs collection.
   Manual `guard` retains its existing collection and failure behavior.
