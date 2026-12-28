@@ -55,6 +55,9 @@ class FakeFs:
     def read_record(self, path: str) -> str | None:
         return self.records.get(path)
 
+    def read_cache_record(self, path: str) -> str | None:
+        return self.records.get(path)
+
     def add(self, path: str, size: int, age_s: float, owned: bool = True, read_age_s: float | None = None) -> None:
         """`age_s` is the age of the newest write; `read_age_s` the age of the newest read (default: same)."""
         self.nodes[path] = (size, NOW - age_s, NOW - (age_s if read_age_s is None else read_age_s), owned)

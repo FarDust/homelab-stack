@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from node_retention.domain.cache_marker import CacheMarker
+
 
 class Category(StrEnum):
     EVIDENCE = "ci-evidence"
@@ -77,6 +79,7 @@ class Candidate(BaseModel):
     # Newest read or write observed after the plan's own reads (the custody check reads `.git`, which can refresh
     # atimes). When set, apply skips the path only on activity newer than this, not on the idle window.
     activity_baseline_ts: float | None = None
+    cache_marker: CacheMarker | None = None
     # `prune_build_output` only: the exact paths to remove below `path`, and the artifacts that stay.
     removals: list[str] = Field(default_factory=list)
     kept: list[str] = Field(default_factory=list)

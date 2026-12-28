@@ -138,6 +138,22 @@ class LocalFileSystem:
         finally:
             os.close(fd)
 
+    def read_cache_record(self, path: str) -> str | None:
+        """Absent is optional; malformed, unreadable and non-regular markers fail explicitly."""
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOATIME | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return None
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise IncompleteTreeError("cache marker is not a regular file")
+            raw = os.read(fd, 4097)
+            if len(raw) > 4096:
+                raise IncompleteTreeError("cache marker exceeds the 4096-byte record contract")
+            return raw.decode("utf-8")
+        finally:
+            os.close(fd)
+
     def stats(self, path: str) -> TreeStats:
         """Allocated size plus newest mtime and atime.
 

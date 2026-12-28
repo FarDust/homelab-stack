@@ -29,6 +29,7 @@ from fnmatch import fnmatch
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from node_retention.application.cache_marker import read_cache_marker
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
@@ -179,6 +180,21 @@ class ShmTreePolicy:
         s = self._s
         name = PurePosixPath(path).name
         idle = max(0.0, self._now - st.newest_ts)
+        cache = read_cache_marker(self._p.fs, path)
+        if cache is not None:
+            if name.startswith(".alc-tomb-"):
+                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="ALC quarantine owns cache expiry"))
+                return None, False
+            if cache.owner in active:
+                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="cache owner has a running job"))
+                return None, False
+            if not cache.release_requested and idle < s.shm_idle_hours * HOUR:
+                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="cache is recent and release was not requested"))
+                return None, False
+            window = 0.0 if cache.release_requested else s.shm_idle_hours * HOUR
+            reason = "cache owner requested release" if cache.release_requested else "cache exceeded its idle age"
+            candidate = self._gate(path, Category.SHM, 0.0, reason, window, reclaim=False)
+            return (None if candidate is None else candidate.model_copy(update={"cache_marker": cache})), False
         pid = job_pid(name)
         if pid is not None:
             if self._p.procs.is_alive(pid):
