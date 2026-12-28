@@ -1,6 +1,6 @@
 [project]
 name = "compose"
-version = "0.3.0"
+version = "0.6.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -8,10 +8,15 @@ dependencies = [
     "cluster-utils",
     "firecrawl-py>=4.13.4",
     "pre-commit>=4.5.1",
+    "pydantic>=2.12.5",
+    "pydantic-settings>=2.15.0",
     "pylance>=1.0.3",
+    "pyyaml>=6.0.3",
     "redis>=7.1.0",
+    "rich>=14.3.1",
     "rq>=2.6.1",
     "ruff>=0.14.14",
+    "typer>=0.21.1",
     "uptime-kuma-api>=1.2.1",
     "websocket-client>=1.9.0",
 ]

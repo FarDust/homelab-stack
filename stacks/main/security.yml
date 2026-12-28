@@ -29,6 +29,7 @@ services:
       placement:
         constraints:
         - node.platform.os == linux
+        - node.labels.site.name != roaming  # docs/adr/roaming_node_placement_adr.md
       update_config:
         parallelism: 1
         delay: 10s

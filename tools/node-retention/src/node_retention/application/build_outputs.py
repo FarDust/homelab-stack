@@ -97,13 +97,15 @@ class BuildOutputPolicy:
         self._mount_points = mount_points
         self._held = held
 
-    def candidates(self, chosen: list[str]) -> list[Candidate]:
+    def candidates(self, chosen: list[str], *, on_filesystem: Callable[[str], bool] | None = None) -> list[Candidate]:
         """One candidate per eligible project; `chosen` are paths other rules already remove."""
         s = self._s
         if not s.build_output_enabled:
             return []
         found: dict[str, Candidate] = {}
         for root in search_roots(s):
+            if on_filesystem is not None and not on_filesystem(root):
+                continue
             try:
                 scan = self._p.outputs.projects(root, s.build_output_depth, s.ci_job_keep_names)
             except IncompleteTreeError as exc:
@@ -113,6 +115,8 @@ class BuildOutputPolicy:
                 self._keep(folder, "folder cannot be listed")
             for project in scan.projects:
                 if project == root or project in found or any(is_within(project, c) for c in chosen):
+                    continue
+                if on_filesystem is not None and not on_filesystem(project):
                     continue
                 try:
                     cand = self._judge(project, root)

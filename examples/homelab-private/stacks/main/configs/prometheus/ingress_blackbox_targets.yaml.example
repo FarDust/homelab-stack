@@ -44,3 +44,13 @@
     service: keycloak
     monitor_group: identity_login
     module: oidc_token_endpoint
+
+# Optional managed desktop tunnel. Supply the real URL only in the private deployment checkout.
+- targets:
+  - https://desktop-tunnel.example.com/health
+  labels:
+    probe: desktop_tunnel_health
+    service: desktop-tunnel
+    monitor_group: ingress_control_plane
+    expected_status: "200"
+    module: desktop_tunnel_health

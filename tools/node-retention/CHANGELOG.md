@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.17.2
+## 0.18.2
 
 - Fix (safety): a `note` row with the id of a running job no longer removes the protection of that job's paths. Only state
   rows (`start`, `deferred`, `end`, `refused`) decide whether a job runs.
@@ -10,8 +10,13 @@
   success overwrote the result of a failed `apply` within ten minutes and cleared `NodeRetentionRunFailed`.
 - Fix: `prune_stale_files` reuses one scan of open files for up to five seconds instead of reading all of `/proc` for every
   file. Each file is still checked for a change right before its removal. A file that vanishes meanwhile is passed over.
-- Fix: the build cache counts as reclaimable only for records the prune can remove: unused for `docker_build_cache_days`,
-  not shared, not in use. Before, all of it counted, which could hide an unmet root floor.
+- Preserve 0.18.1 scoped Engine disk usage and age-filtered prune; more precise age estimates are deferred.
+
+## 0.18.1
+
+- Fix: request only build-cache disk usage from Docker Engine on the selected local Unix socket instead of inventorying
+  images, containers and volumes through `docker system df`. Cache estimation fails explicitly if the scoped API is
+  unavailable or malformed; see [the node retention ADR](../../docs/adr/node_disk_retention_adr.md).
 
 ## 0.17.1
 

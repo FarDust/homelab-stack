@@ -8,7 +8,7 @@ from pathlib import Path
 
 from node_retention.config import GIB, Settings
 from node_retention.domain.errors import LedgerUnreadableError
-from node_retention.domain.models import StaleFiles, TreeProvenance, TreeStats
+from node_retention.domain.models import DanglingImage, StaleFiles, TreeProvenance, TreeStats
 from node_retention.domain.rules import OpenPrs
 
 NOW = 2_000_000_000.0
@@ -143,6 +143,7 @@ class FakeDocker:
     def __init__(self, mounts: set[str] | None = None, dangling: int = 0, cache: int = 0) -> None:
         self.mounts = mounts or set()
         self.dangling = dangling
+        self.dangling_inventory = {"sha256:" + "c" * 64: dangling} if dangling else {}
         self.cache = cache
         self.calls: list[str] = []
         self.images: dict[str, str] = {}  # reference -> image id
@@ -155,11 +156,10 @@ class FakeDocker:
     def mount_sources(self) -> set[str]:
         return set(self.mounts)
 
-    def dangling_images_reclaimable(self) -> int:
-        return self.dangling
+    def dangling_images(self) -> list[DanglingImage]:
+        return [DanglingImage(image_id=image_id, size_bytes=size) for image_id, size in self.dangling_inventory.items()]
 
-    def build_cache_reclaimable(self, older_than_hours: int) -> int:
-        self.cache_age_asked = older_than_hours
+    def build_cache_reclaimable(self) -> int:
         return self.cache
 
     def remove_path_as_root(self, path: str) -> None:
@@ -169,9 +169,12 @@ class FakeDocker:
     def image_id(self, ref: str) -> str | None:
         return self.images.get(ref)
 
-    def prune_dangling_images(self) -> int:
+    def remove_dangling_image(self, image_id: str, temporary_ref: str) -> bool:
+        if image_id not in self.dangling_inventory or image_id in self.images.values():
+            return False
         self.calls.append("image")
-        return self.dangling
+        del self.dangling_inventory[image_id]
+        return True
 
     def prune_build_cache(self, older_than_hours: int) -> int:
         self.calls.append(f"builder:{older_than_hours}")

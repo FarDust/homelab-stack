@@ -2,7 +2,34 @@
 
 ## Unreleased
 
-- Fix: `tools/node-retention` 0.17.2. A ledger note no longer removes the protection of a running job, one unreadable cache no longer stops the whole plan, `shm-gc` no longer overwrites the result of a failed `apply` (which cleared `NodeRetentionRunFailed`), stale files are pruned without a process scan per file, and only build cache old enough to be pruned counts as reclaimable. See `docs/adr/node_disk_retention_adr.md`, "One result per kind of run".
+- Fix: `tools/node-retention` 0.18.2 separates failed disk-prune metrics from tmpfs collection, preserves job-state rows, skips unreadable cache units, and batches stale-file process scans. Keeps the scoped Docker Engine reader from 0.18.1. See `docs/adr/node_disk_retention_adr.md`, "One result per kind of run".
+
+- Allow the GPU parent to select an owner-qualified immutable local adapter image through a typed dark deployment command, retaining the existing registry image for rollback. Raise the CPU worker's scheduling reservation to 10 GiB after the measured native synthetic peak. See the [private region worker ADR](docs/adr/comfyui_private_cpu_region_worker_adr.md).
+
+- `tools/node-retention` 0.18.1: use the scoped Docker Engine build-cache disk usage API, preserving the existing
+  prune policy while avoiding a whole-daemon filesystem scan. Document imported image custody before pruning.
+
+- Fix: name the saturated node's host systemd I/O consumers in the existing block-I/O alert using the already-scraped Netdata metric. See [the alert ADR](docs/adr/node_block_io_pressure_alert_adr.md).
+
+- Add a dark-by-default private CPU region worker using the same pinned native ComfyUI core, encrypted internal overlay and node-local input/output and read-only model volumes. See [the private region worker ADR](docs/adr/comfyui_private_cpu_region_worker_adr.md).
+
+- Fix: keep Traefik access telemetry path-only by redacting URL queries before persistent queue and Loki ingestion, preserving ordinary access evidence. See [the logging ADR](docs/adr/traefik_oauth_log_redaction_adr.md).
+
+- Fix: make the Decision Inbox startup migration argument explicit so an old compatible image can roll back without attempting an unknown schema revision. See [the rollback ADR](docs/adr/decision_inbox_migration_rollback_adr.md).
+
+- Add an optional IPv4 client-path probe for managed desktop tunnel health, using the existing ingress alert route and private target configuration. See [the tunnel health ADR](docs/adr/desktop_tunnel_health_adr.md).
+
+- Fix: preserve ComfyUI uploaded input references across same-node task replacement on a dedicated local persistent volume. See [the input durability ADR](docs/adr/comfyui_input_durability_adr.md).
+
+- Keep `disk-cleanup`, `cadvisor`, `crowdsec`, `authelia-users` and `mcp-playwright` off roaming nodes, and `factorio` on the worker that holds its world. `factorio` in the file now matches the live service (one replica on a worker, same image digest). See `docs/adr/roaming_node_placement_adr.md`.
+
+- Fix: size the Loki replica and GCS sync service for overlapping metadata walks (1G charged memory limit and 512M reservation), preserving schedules, source, retention and CPU. Verify the next overlap from cgroup refault and disk telemetry. See [the Loki sync memory budget ADR](docs/adr/loki_sync_memory_budget_adr.md).
+
+- Add an optional read-only node-local ComfyUI checkpoint search root beside the existing shared model store. See [the local model storage ADR](docs/adr/comfyui_local_model_storage_adr.md).
+
+- `tools/node-retention` 0.18.0: inspect Linux procfs references and mount aliases for a specific target. Negative results require a trusted PID namespace and complete observations; they do not authorize deletion. See `docs/adr/node_namespace_handle_inspection_adr.md`.
+- Add the dark-by-default Image Review owner publication runtime and the exact existing Inpainter web CORS origin. See [the owner runtime ADR](docs/adr/image_review_owner_runtime_adr.md).
+
 - Docs: add the runbook [Add a worker node](docs/runbooks/add-a-worker-node.md): host setup, network check, rclone plugin, join, labels and verification.
 - Fix (safety): `tools/node-retention` 0.17.0 no longer skips an old malformed `start` row of the job ledger unless a later row proves that its job ended, and matches PR-tied directories by repository when the feed knows it (`tools/open-prs-feed` 0.2.0 publishes `covered_repos`, and can write through a dedicated SSH key restricted to `deploy/open-prs-feed-receive.sh`). See `docs/adr/node_disk_retention_adr.md`, amendment 0.17.0, and `docs/adr/open_prs_feed_adr.md`.
 - Fix: `disk-cleanup` releases and prunes images only while node-retention's protected-image check on the node is fresh and clean (`node_retention_protected_images_ok`). Deploy node-retention 0.17.0 before this service.
@@ -18,6 +45,7 @@
 - Check the applied rclone volume limits every hour on the GPU node: `scripts/rclone_volume_limits.py publish`, the systemd units in `deploy/rclone-volume-limits/` and the alerts `RcloneVolumeLimitsNotApplied`, `RcloneVolumeLimitsCheckStale` and `RcloneVolumeLimitsMetricsMissing`.
 - Add the Keycloak login alert: blackbox probes of the OIDC discovery and token endpoints through the public entry point, a Grafana rule group (`Identity login alerts`, `tier: core`) that reaches the broadcast contact point without Alertmanager and treats missing data as a failure, a zero-task rule for Keycloak, its database and oauth2-proxy, and mutual watching of Grafana and Alertmanager. Alertmanager leaves the ephemeral node and restarts without an attempt limit, the blackbox exporter is pinned to v0.29.1, and a paused egress exporter no longer blocks deploys of `main-monitoring` (`GCP_EGRESS_CREDENTIALS_FILE`). On 2026-12-23 login was down for minutes and no alert left the cluster because Alertmanager had been down for 12 h. See `docs/adr/identity_login_alert_adr.md`. Rollback: revert and redeploy the four services.
 - Fix: the rclone volumes that can land on the GPU node get size caps and a shared 6G free-space floor (`comfyui_data` shares the cache of `comfyui_models` and has its cleaner off), so the caps together (27.1 GiB) fit its root disk. New `scripts/rclone_volume_limits.py`: `check` fails when the options Docker records are not the ones the rclone plugin applies, `release` drops leftover mount references so a volume can be recreated. See `docs/adr/rclone_cache_disk_budget_adr.md`.
+- Add encrypted help requests to `apps-decision-inbox`: five Swarm secrets and the `FAMILY_HELP_*` variables, declared in the environment contract. Set every required variable in `.env` before the next deploy of this stack; a missing one stops the deploy.
 - Add the n8n Gmail alert intake workflow (inactive): read-only `gmail.readonly` polling through the generic Google OAuth2 credential, sanitized structured events stored as rows of an n8n Data Table with dedupe, header-auth feed and ack webhooks for the team poller, failure events, fixture tests and a runbook. See `docs/adr/n8n_gmail_alert_intake_adr.md`.
 - `tools/memory-guard` 0.7.0 adds the `codex_fanout` condition: alert when the descendants of `codex.exe` exceed 150 or their `node` private bytes exceed 8 GB (two samples), naming the counts, the limits and the remedy (archive idle Codex threads, each of which holds its own stdio MCP set). Kill switch `MEMORY_GUARD_CODEX_FANOUT_ENABLED=false`; it touches no process. See `docs/adr/memory_guard_adr.md` (addendum 2026-12-16).
 - Fix: `tools/node-retention` 0.16.1 keeps a tree whose entry vanishes while it is read as in use instead of failing `shm-gc` and the guard, keeps any other unreadable tree on its own while the run goes on, and gives each thread of a zombie leader its own retry bound, so thread churn no longer fails the process scan, adds a real-kernel `pthread_exit` regression test, and records the on-node probe output and the unshared `CLONE_FILES`/`CLONE_FS` limitation. See `docs/adr/node_disk_retention_adr.md`, "Zombie thread-group leaders".

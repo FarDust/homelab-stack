@@ -451,7 +451,7 @@ wheels = [
 
 [[package]]
 name = "cluster-utils"
-version = "0.6.0"
+version = "0.11.0"
 source = { editable = "cluster-utils" }
 dependencies = [
     { name = "cryptography" },
@@ -552,16 +552,21 @@ wheels = [
 
 [[package]]
 name = "compose"
-version = "0.3.0"
+version = "0.6.0"
 source = { virtual = "." }
 dependencies = [
     { name = "cluster-utils" },
     { name = "firecrawl-py" },
     { name = "pre-commit" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
     { name = "pylance" },
+    { name = "pyyaml" },
     { name = "redis" },
+    { name = "rich" },
     { name = "rq" },
     { name = "ruff" },
+    { name = "typer" },
     { name = "uptime-kuma-api" },
     { name = "websocket-client" },
 ]
@@ -571,10 +576,15 @@ requires-dist = [
     { name = "cluster-utils", editable = "cluster-utils" },
     { name = "firecrawl-py", specifier = ">=4.13.4" },
     { name = "pre-commit", specifier = ">=4.5.1" },
+    { name = "pydantic", specifier = ">=2.12.5" },
+    { name = "pydantic-settings", specifier = ">=2.15.0" },
     { name = "pylance", specifier = ">=1.0.3" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "redis", specifier = ">=7.1.0" },
+    { name = "rich", specifier = ">=14.3.1" },
     { name = "rq", specifier = ">=2.6.1" },
     { name = "ruff", specifier = ">=0.14.14" },
+    { name = "typer", specifier = ">=0.21.1" },
     { name = "uptime-kuma-api", specifier = ">=1.2.1" },
     { name = "websocket-client", specifier = ">=1.9.0" },
 ]

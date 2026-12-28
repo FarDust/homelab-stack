@@ -228,6 +228,9 @@ services:
       mode: global
       restart_policy:
         condition: none
+      placement:
+        constraints:
+        - node.labels.site.name != roaming  # docs/adr/roaming_node_placement_adr.md
   authelia:
     image: authelia/authelia
     depends_on:

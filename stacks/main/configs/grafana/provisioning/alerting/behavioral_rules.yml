@@ -992,7 +992,13 @@ groups:
                 type: prometheus
                 uid: PBFA97CFB590B2093
               editorMode: code
-              expr: probe_success{job="blackbox",monitor_group="ingress_control_plane"}
+              expr: |-
+                (
+                  probe_success{job="blackbox",monitor_group="ingress_control_plane"}
+                  unless on (job, instance, probe)
+                    (up{job="blackbox",monitor_group="ingress_control_plane",probe="desktop_tunnel_health"} == 0)
+                )
+                or (up{job="blackbox",monitor_group="ingress_control_plane",probe="desktop_tunnel_health"} == 0)
               instant: true
               interval: ""
               intervalMs: 15000
@@ -2265,7 +2271,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                (time() - max(pterodactyl_backup_newest_completed_timestamp_seconds)) > 108000
+                (time() - max(pterodactyl_backup_newest_completed_timestamp_seconds)) > bool 108000
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -2280,7 +2286,7 @@ groups:
               conditions:
                 - evaluator:
                     params:
-                      - -1
+                      - 0
                     type: gt
                   operator:
                     type: and
@@ -2323,7 +2329,7 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                (time() - max(pterodactyl_backup_retention_last_run_timestamp_seconds) > 93600) or (min(pterodactyl_backup_retention_last_run_success) == 0)
+                (time() - max(pterodactyl_backup_retention_last_run_timestamp_seconds) > bool 93600) + (min(pterodactyl_backup_retention_last_run_success) == bool 0)
               instant: true
               intervalMs: 60000
               maxDataPoints: 43200
@@ -2338,7 +2344,7 @@ groups:
               conditions:
                 - evaluator:
                     params:
-                      - -1
+                      - 0
                     type: gt
                   operator:
                     type: and

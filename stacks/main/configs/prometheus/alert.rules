@@ -578,7 +578,15 @@ groups:
 - name: ingress-control-plane
   rules:
   - alert: IngressControlPlaneProbeDown
-    expr: probe_success{job="blackbox",monitor_group="ingress_control_plane"} == 0
+    expr: |
+      (
+        (
+          probe_success{job="blackbox",monitor_group="ingress_control_plane"}
+          unless on (job, instance, probe)
+            (up{job="blackbox",monitor_group="ingress_control_plane",probe="desktop_tunnel_health"} == 0)
+        )
+        or (up{job="blackbox",monitor_group="ingress_control_plane",probe="desktop_tunnel_health"} == 0)
+      ) == 0
     for: 2m
     labels:
       severity: warning
@@ -731,7 +739,7 @@ groups:
 # Fast block-I/O pressure alert (frost-fang saturation, 2026-12-22 21:25Z to 21:42Z). HostIoPressureSustained needs 30 % for 30 minutes
 # and cannot fire inside a 17 minute event that makes healthchecks time out. node_pressure_io_waiting_seconds_total is the
 # node-exporter counter of /proc/pressure/io "some"; its 1 m rate x 100 is the percentage of time some task waited on I/O.
-# The annotation names the top container writers from cAdvisor (container_fs_writes_bytes_total) when the alert fires.
+# The annotation ranks cAdvisor container I/O and node-scoped Netdata host service names as separate views.
 # See docs/adr/node_block_io_pressure_alert_adr.md.
 - name: node-block-io-pressure
   rules:
@@ -755,7 +763,7 @@ groups:
       tier: maintenance
     annotations:
       summary: 'Block I/O pressure on {{ $labels.nodename }}: {{ $value | printf "%.0f" }} % of time some task waited on I/O (PSI some > 40 % for 3 min)'
-      description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): {{ range query "topk(3, container:fs_writes_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}top container readers: {{ range query "topk(3, container:fs_reads_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+      description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): {{ range query "topk(3, container:fs_writes_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}top container readers: {{ range query "topk(3, container:fs_reads_bytes:rate2m)" }}{{ .Labels.name }} {{ .Value | humanize1024 }}B/s; {{ end }}Top host service writers (Netdata, this node, names ranked by reported I/O): {{ with query (printf "topk(3, max by (service_name) (abs(avg_over_time(netdata_systemd_service_disk_io_KiB_persec_average{job=\"netdata\",instance=%q,service_name!=\"\",dimension=\"write\"}[2m]))) > 0)" $labels.nodename) }}{{ range . }}{{ .Labels.service_name }}; {{ end }}{{ else }}none reported; {{ end }}top host service readers: {{ with query (printf "topk(3, max by (service_name) (abs(avg_over_time(netdata_systemd_service_disk_io_KiB_persec_average{job=\"netdata\",instance=%q,service_name!=\"\",dimension=\"read\"}[2m]))) > 0)" $labels.nodename) }}{{ range . }}{{ .Labels.service_name }}; {{ end }}{{ else }}none reported; {{ end }}Name the consumer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
       runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md"
 
 # Finance Compass scheduled Firefly sync (apps-finance-compass_sync, twice daily in America/Santiago).

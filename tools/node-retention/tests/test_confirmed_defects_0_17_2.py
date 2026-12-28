@@ -1,23 +1,21 @@
-"""Regressions fixed in 0.17.2 (docs/adr/node_disk_retention_adr.md, "One result per kind of run")."""
+"""Regressions fixed in 0.18.2 (docs/adr/node_disk_retention_adr.md, "One result per kind of run")."""
 
 from __future__ import annotations
 
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
 import typer
 
 from node_retention import cli
-from node_retention.adapters import docker_cli
-from node_retention.adapters.docker_cli import DockerCli
 from node_retention.adapters.local import LocalFileSystem
 from node_retention.application.planning import Planner, Ports
 from node_retention.domain.errors import IncompleteTreeError, LedgerUnreadableError, TreeChangedError
 from node_retention.domain.rules import running_job_paths
 from tests.fakes import (
     DAY,
+    DOCKER_DEV,
     GIB,
     HOUR,
     FakeClock,
@@ -98,6 +96,27 @@ def test_one_unreadable_cache_is_kept_and_the_plan_goes_on(
     assert "/h/.cache/idle" in {c.path for c in plan.candidates}
     assert unit not in {c.path for c in plan.candidates}
     assert unit in {s.path for s in plan.skipped}
+
+
+def test_root_guard_still_skips_off_root_caches_and_keeps_unreadable_units(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=7 * GIB)
+    for path, size in (("/h/offroot", 20 * GIB), ("/h/unreadable", GIB), ("/h/idle", 2 * GIB)):
+        fs.add(path, size, 7 * DAY)
+    fs.devices["/h/offroot"] = DOCKER_DEV
+
+    def inspect(path: str) -> None:
+        assert path != "/h/offroot"
+        if path == "/h/unreadable":
+            raise IncompleteTreeError("cannot stat")
+
+    fs.on_stats = inspect
+    settings = make_settings(
+        tmp_path, cache_units=[Path("/h/offroot"), Path("/h/unreadable"), Path("/h/idle")], cache_roots=[]
+    )
+    plan = Planner(settings, _ports(fs)).build(root_only=True)
+    assert plan.root_only and plan.budget_used_bytes == 2 * GIB
+    assert [candidate.path for candidate in plan.candidates] == ["/h/idle"]
+    assert "/h/unreadable" in {entry.path for entry in plan.skipped}
 
 
 def test_a_stale_unit_that_cannot_be_listed_is_kept_and_the_plan_goes_on(tmp_path: Path) -> None:
@@ -223,70 +242,3 @@ def test_an_shm_gc_without_work_or_as_a_dry_run_publishes_nothing(
     fs.add("/dev/shm/agent-jobs/idle", GIB, 60 * HOUR)
     cli._shm_gc(settings, dry_run=True, as_json=False)
     assert publisher.files == {} and fs.removed == []
-
-
-# -- build cache that the prune can remove -------------------------------------------------------------------------
-
-
-def _record(size: str, used: str | None, *, shared: str = "false", reclaimable: str = "true", kind: str = "regular") -> str:
-    lines = [
-        "ID:           abc",
-        "Parents:",
-        " - parent",
-        "Created at:   2026-12-01 17:55:31.432385765 +0000 UTC",
-        "Mutable:      false",
-        f"Reclaimable:  {reclaimable}",
-        f"Shared:       {shared}",
-        f"Size:         {size}",
-        "Description:  [2/4] COPY ID: Size: text",
-        "Usage count:  1",
-    ]
-    if used is not None:
-        lines.append(f"Last used:    {used}")
-    return "\n".join([*lines, f"Type:         {kind}"])
-
-
-SUMMARY = "Shared:\t\t10GB\nPrivate:\t5GB\nReclaimable:\t15GB\nTotal:\t\t15GB"
-
-
-def test_only_build_cache_the_prune_can_remove_is_reclaimable(monkeypatch: pytest.MonkeyPatch) -> None:
-    listing = "\n\n".join(
-        [
-            _record("1GB", "8 days ago"),
-            _record("2GB", "3 weeks ago"),
-            _record("4GB", None),
-            _record("100GB", "2 hours ago"),
-            _record("100GB", "About an hour ago"),
-            _record("100GB", "Less than a second ago"),
-            _record("100GB", "6 days ago"),
-            _record("100GB", "9 days ago", shared="true"),
-            _record("100GB", "9 days ago", reclaimable="false"),
-            _record("100GB", "9 days ago", kind="internal"),
-            SUMMARY,
-        ]
-    )
-    asked: list[list[str]] = []
-
-    def run(command: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        asked.append(command)
-        return subprocess.CompletedProcess(command, 0, listing, "")
-
-    monkeypatch.setattr(docker_cli.subprocess, "run", run)
-    assert DockerCli("helper").build_cache_reclaimable(168) == 7 * 1000**3
-    assert asked == [["docker", "buildx", "du", "--verbose"]]
-
-
-def test_an_unknown_build_cache_listing_is_an_error_not_zero(monkeypatch: pytest.MonkeyPatch) -> None:
-    listing = _record("1GB", "a while back")
-    monkeypatch.setattr(
-        docker_cli.subprocess, "run", lambda command, **_kw: subprocess.CompletedProcess(command, 0, listing, "")
-    )
-    with pytest.raises(ValueError, match="unknown build cache age"):
-        DockerCli("helper").build_cache_reclaimable(168)
-
-
-def test_the_planner_asks_for_the_age_that_the_prune_uses(tmp_path: Path) -> None:
-    docker = FakeDocker(cache=7)
-    settings = make_settings(tmp_path, docker_build_cache_days=9)
-    Planner(settings, _ports(FakeFs(root_free=20 * GIB), docker)).build()
-    assert docker.cache_age_asked == 9 * 24
