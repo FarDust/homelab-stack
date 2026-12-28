@@ -223,7 +223,7 @@ def _collect_shm(settings: Settings, ports: Ports, publisher: TextfilePublisher,
     err.print(f"freed {_gib(manifest.freed_bytes)} of tmpfs; manifest {applier.manifest_path(run_id)}")
     if as_json:
         sys.stdout.write(manifest.model_dump_json(indent=2) + "\n")
-    if any(e.outcome and e.outcome.value == "failed" for e in manifest.entries):
+    if manifest.protected_image_violations or any(e.outcome and e.outcome.value == "failed" for e in manifest.entries):
         raise typer.Exit(code=1)
     # Independent of root checks/full apply; see docs/adr/node_disk_retention_adr.md.
     publisher.publish(SHM_SUCCESS_FILE, render_shm_success_metrics(settings, now=ports.clock.now()))

@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 from node_retention import cli
 from node_retention.application.metrics import (
     CHECK_FILE,
+    RUN_FILE,
     SHM_ATTEMPT_FILE,
     SHM_SUCCESS_FILE,
     render_shm_success_metrics,
@@ -108,3 +109,25 @@ def test_publication_failure_is_not_success(collection, monkeypatch):
     result = CliRunner().invoke(cli.app, ["shm-gc"])
     assert result.exit_code != 0
     assert SHM_SUCCESS_FILE not in publisher.files
+
+
+@pytest.mark.parametrize("prior", [False, True])
+def test_protected_image_violation_is_failure_even_when_candidate_removed(collection, prior):
+    settings, fs, _, publisher = collection
+    settings.protected_image_refs = {"example/protected:1": "sha256:" + "a" * 64}
+    path = "/dev/shm/agent-jobs/finished-g1"
+    fs.add(path, 100, 26 * HOUR)
+    old = render_shm_success_metrics(settings, now=NOW - 3600)
+    if prior:
+        publisher.publish(SHM_SUCCESS_FILE, old)
+
+    result = CliRunner().invoke(cli.app, ["shm-gc"])
+
+    assert fs.removed == [path], result.output
+    assert result.exit_code == 1, result.output
+    assert 'node_retention_last_run_success{host="node-a"} 0' in publisher.files[RUN_FILE]
+    assert 'node_retention_shm_last_attempt_success{host="node-a"} 0' in publisher.files[SHM_ATTEMPT_FILE]
+    if prior:
+        assert publisher.files[SHM_SUCCESS_FILE] == old
+    else:
+        assert SHM_SUCCESS_FILE not in publisher.files
