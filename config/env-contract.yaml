@@ -1375,6 +1375,39 @@ variables:
   default: 'false'
   description: Registers the private HTTPS route once the deployment owner verifies the private edge policy.
   example: 'false'
+- name: INPAINTER_DATA_S3_BUCKET
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: Private bucket for verified original images.
+  example: example-originals
+- name: INPAINTER_DATA_S3_ENDPOINT
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: Internal S3 origin.
+  example: https://objects.example.invalid
+- name: INPAINTER_DATA_S3_SECRET_VERSION
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: false
+  default: '1'
+  description: Matching version of the two external object store secrets.
+  example: '1'
+- name: INPAINTER_WEB_SYNC_ORIGIN
+  kind: literal
+  owner: apps/inpainter-web
+  used_by:
+  - apps/inpainter-web
+  required: true
+  description: Exact HTTPS origin for the browser sync client and CSP.
+  example: https://sync.example.invalid
 - name: INPAINTER_WEB_IMAGE
   kind: literal
   owner: apps/inpainter-web

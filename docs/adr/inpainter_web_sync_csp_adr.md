@@ -6,6 +6,10 @@ The Web 0.12.1 bundle already calls the Inpainter Data API when the per-user syn
 
 ## Decision
 
+The deployment now supplies `INPAINTER_WEB_SYNC_ORIGIN`, superseding the derived hostname below.
+Set it to the previous exact origin before upgrading, then change it only after verifying the selected
+private endpoint. Config and CSP share one value. Roll back by restoring that value and redeploying web.
+
 Use a versioned Swarm config to supply the released image's existing `/etc/il/headers.conf.template` input. Swarm renders the one exact HTTPS origin `https://inpainter-data.${LOCAL_DOMAIN}` via `IL_SYNC_ORIGIN`. The image entrypoint still substitutes the existing ComfyUI, Image Review, flag-service and OIDC origins. Keep the origin in sync with the Web build's configured Data API. Add it only to `connect-src`. Retain the existing Web image and the API's auth and CORS policies.
 
 ## Alternatives
