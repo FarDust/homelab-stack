@@ -870,6 +870,99 @@ of 64 MiB or more on the root filesystem still repeats the scan, because removin
 at 20:43Z the same day came from a user session, not from these units. Verification: `test_repeated_scans.py`, and the
 guard journal and I/O pressure on the node after deployment.
 
+## Single scheduled tmpfs collector
+
+Context (2026-12-28): deployed 0.18.1 has a dedicated ten-minute `shm-gc`
+system timer and `guard` also calls `_shm_gc` before checking root-floor backoff.
+The dedicated collector started at 12:25:58 UTC and guard at 12:26:02 UTC.
+The guard's six-hour root backoff was effective, but does not cover this tmpfs
+call. Both paths can therefore repeat custody and process scans. Observed
+retained slab in their cgroups establishes accounting, not exclusive causation
+of memory pressure; no claim of a leak or recovered capacity follows.
+
+Decision: add the backward-compatible `--collect-shm/--no-collect-shm` guard
+option, defaulting to collection for existing direct callers. The supplied
+system guard unit selects `--no-collect-shm`; the existing dedicated collector
+continues unchanged. Root-only apply and its backoff retain their contracts.
+Full six-hour apply retains its broader policy. No locks, coordination database,
+new dependency, changed interval or eligibility relaxation is introduced.
+
+Alternatives: removing collection from all guard invocations would silently
+change deployments without the dedicated timer. Disabling the dedicated timer
+would lose collection while guard is held. A time-based suppression cache could
+skip needed runs after failures and introduces another state machine. Keep
+explicit deployment ownership instead.
+
+Consequences: the deployment must verify an enabled, active dedicated timer and
+a successful completed collection before replacing the guard unit. Deploy runtime
+before unit; preserve the old unit for rollback. Before retiring the dedicated
+timer, restore guard collection and verify it. This is an operator rollout
+precondition, not an automatic health dependency enforced by the CLI.
+PR #274's separate shm metrics and failure reporting remain complementary;
+resolve its version/CLI/ADR overlap before merging either change second.
+
+Verification: `test_single_collector.py` exercises high root space, low root
+space, held backoff, manual compatibility, collection failure and standalone
+collection. Unit tests assert the installed command and dedicated cadence.
+After reviewed deployment, compare natural timer runs, CPU time, cgroup slab,
+swap and PSI. Host capacity stays unapproved until independently measured.
+
+The repository-local staged-path hook previously rejected the existing systemd
+instance home (the `%i` segment beneath `/home`) as a hardcoded user home. Within retention's
+`deploy/*@.service` templates only, normalize that exact token before checking
+the remaining content. Real user paths on the same line still fail; ordinary
+services, other directories and malformed specifiers retain the existing check.
+The nine staged-Git regression cases in `test_local_path_hook.py` exercise the
+actual hook, including its own test source and this ADR. The complete staged
+index is also checked before signing. This small change retains its existing Bash entry point and adds
+no external mechanism or global policy exception.
+
+### Dedicated collector freshness (0.19.0 review follow-up)
+
+Context: a healthy root guard can publish fresh checks while the dedicated collector
+fails. Root `CHECK_FILE` and general prune `RUN_FILE` are not evidence of tmpfs
+collection. A successful empty scan is useful work and must refresh freshness.
+
+Decision: publish `node_retention_shm_last_success_timestamp_seconds` in
+`node_retention_shm_success.prom` only after a successful non-dry collection,
+including a scan with no candidates. Exceptions and failed manifest entries keep
+the previous success untouched. Publish the separate last-attempt timestamp and
+success gauge in `node_retention_shm_attempt.prom`; a new failure remains visible
+even when the preceding success is recent. Guard-only, root and full-apply metrics do
+not update either dedicated file. A direct collecting guard uses the same tmpfs
+operation and therefore can report its actual collection.
+
+The canonical Prometheus rules configure a 30-minute success-age threshold and
+five-minute pending interval. This is completion-to-completion: the service can
+run for 15 minutes (`TimeoutStartSec`), then the timer waits 10 minutes
+(`OnUnitInactiveSec`) with 30-second accuracy. Thirty minutes exceeds that
+25.5-minute envelope and allows scrape/scheduling jitter. Missing success on the
+already-configured expected exporter alerts after 30 minutes, including first
+installation. Latest-attempt failure alerts after five minutes independently of
+age. A success timestamp more than 60 seconds ahead of Prometheus time alerts
+after five minutes rather than concealing staleness indefinitely. These values
+are declarative alert configuration, not runtime collection throttles.
+
+Publication errors fail the command. An executable crash, service timeout, or
+unwritable metrics destination cannot reliably publish its own failure; systemd
+failure plus the missing/stale success alert cover those cases. No automatic
+second collector is introduced. Inspect service/timer logs, recover the dedicated
+collector, or restore the collecting guard before removing the dedicated timer
+as in the rollback order above.
+
+Alternatives: updating a single general run metric could let full apply hide
+dedicated failures; treating empty plans as no observation misses first boot;
+using ten minutes for the deadline ignores service runtime. Separate success and
+attempt files retain the existing atomic textfile publisher without a new store
+or dependency. PR #274's overlapping metrics require integration review before
+the second merge; this change does not pre-approve that integration.
+
+Verification: `test_shm_freshness.py` exercises empty success, failed planning and
+failed application, dry run, healthy guard with stale success, and publication
+failure. `tests/prometheus/node-retention-and-minecraft-alerts.test.yml` executes
+missing/first-boot, boundary, stale-with-healthy-guard, recent-success/new-failure,
+future timestamp and healthy-series cases using real Prometheus rule evaluation.
+
 ## Scoped Docker maintenance and image identity (0.18.1, 2026-12-27)
 
 **Context.** An ordinary node-retention application overlapped a verified local image import. Its `docker system df`

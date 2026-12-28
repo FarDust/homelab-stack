@@ -2,6 +2,115 @@ rule_files:
   - /rules/alert.rules
 evaluation_interval: 1m
 tests:
+  # A fresh root guard cannot hide an old successful tmpfs collection.
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_shm_last_success_timestamp_seconds{job="node-exporter",host="worker"}'
+        values: '0x40'
+      - series: 'node_retention_last_check_timestamp_seconds{job="node-exporter",host="worker"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NodeRetentionShmStale
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: NodeRetentionShmStale
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: NodeRetentionShmStale
+        exp_alerts:
+          - exp_labels:
+              job: node-exporter
+              host: worker
+              severity: warning
+              tier: maintenance
+            exp_annotations:
+              summary: Tmpfs collection on worker is stale
+              description: No successful tmpfs collection for over 30 minutes. Check node-retention-shm-gc timer and service; a healthy root guard does not prove collection.
+
+  # First installation/missing file is visible even while root checks succeed.
+  - interval: 1m
+    input_series:
+      - series: 'node_uname_info{job="node-exporter",instance="a:9100",nodename="frost-fang"}'
+        values: '1x40'
+      - series: 'node_retention_last_check_timestamp_seconds{job="node-exporter",instance="a:9100",host="frost-fang"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: NodeRetentionShmMetricsMissing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: NodeRetentionShmMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              job: node-exporter
+              instance: a:9100
+              nodename: frost-fang
+              severity: warning
+              tier: maintenance
+            exp_annotations:
+              summary: Tmpfs collection success missing on frost-fang
+              description: The expected exporter has no tmpfs collection success timestamp. Check node-retention-shm-gc and its textfile publication, including first installation.
+
+  # A recent success does not suppress a failed latest attempt.
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_shm_last_success_timestamp_seconds{job="node-exporter",host="worker"}'
+        values: '0x10'
+      - series: 'node_retention_shm_last_attempt_success{job="node-exporter",host="worker"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeRetentionShmFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: NodeRetentionShmFailed
+        exp_alerts:
+          - exp_labels:
+              job: node-exporter
+              host: worker
+              severity: warning
+              tier: maintenance
+            exp_annotations:
+              summary: Last tmpfs collection on worker failed
+              description: The latest tmpfs collection attempt failed even if a previous success is recent. Check node-retention-shm-gc logs and its textfile publication.
+
+  # Future timestamps must not silently keep the collector healthy.
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_shm_last_success_timestamp_seconds{job="node-exporter",host="worker"}'
+        values: '3600x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NodeRetentionShmClockSkew
+        exp_alerts:
+          - exp_labels:
+              job: node-exporter
+              host: worker
+              severity: warning
+              tier: maintenance
+            exp_annotations:
+              summary: Tmpfs collection timestamp on worker is in the future
+              description: The collection success timestamp exceeds Prometheus time by over 60 seconds. Check clock synchronization; freshness cannot be trusted.
+
+  # Exactly 60 seconds of clock lead is tolerated, and fresh success has no missing alert.
+  - interval: 1m
+    input_series:
+      - series: 'node_uname_info{job="node-exporter",instance="a:9100",nodename="frost-fang"}'
+        values: '1x40'
+      - series: 'node_retention_shm_last_success_timestamp_seconds{job="node-exporter",instance="a:9100",host="frost-fang"}'
+        values: '60+60x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: NodeRetentionShmMetricsMissing
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: NodeRetentionShmStale
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: NodeRetentionShmClockSkew
+        exp_alerts: []
+
   # The expected exporter is present, but this node has lost its retention series.
   - interval: 1m
     input_series:

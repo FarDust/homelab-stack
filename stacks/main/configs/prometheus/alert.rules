@@ -361,6 +361,48 @@ groups:
       summary: "Retention node exporter missing on {{ $labels.nodename }}"
       description: "The expected retention node is not visible in node exporter discovery. Check the node, exporter and Prometheus scrape path."
 
+  # Completion-to-completion: 15m service timeout + 10m inactive interval + 30s accuracy; allow 30m.
+  - alert: NodeRetentionShmStale
+    expr: time() - node_retention_shm_last_success_timestamp_seconds > 1800
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Tmpfs collection on {{ $labels.host }} is stale"
+      description: "No successful tmpfs collection for over 30 minutes. Check node-retention-shm-gc timer and service; a healthy root guard does not prove collection."
+
+  - alert: NodeRetentionShmFailed
+    expr: node_retention_shm_last_attempt_success == 0
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Last tmpfs collection on {{ $labels.host }} failed"
+      description: "The latest tmpfs collection attempt failed even if a previous success is recent. Check node-retention-shm-gc logs and its textfile publication."
+
+  - alert: NodeRetentionShmClockSkew
+    expr: node_retention_shm_last_success_timestamp_seconds - time() > 60
+    for: 5m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Tmpfs collection timestamp on {{ $labels.host }} is in the future"
+      description: "The collection success timestamp exceeds Prometheus time by over 60 seconds. Check clock synchronization; freshness cannot be trusted."
+
+  # Same expected deployment target as NodeRetentionMetricsMissing; catches first boot too.
+  - alert: NodeRetentionShmMetricsMissing
+    expr: node_uname_info{job="node-exporter",nodename="frost-fang"} unless on (job, instance) node_retention_shm_last_success_timestamp_seconds{job="node-exporter"}
+    for: 30m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Tmpfs collection success missing on {{ $labels.nodename }}"
+      description: "The expected exporter has no tmpfs collection success timestamp. Check node-retention-shm-gc and its textfile publication, including first installation."
+
   - alert: NodeRetentionRunFailed
     expr: node_retention_last_run_success == 0
     for: 5m
