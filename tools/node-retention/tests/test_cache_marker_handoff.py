@@ -70,6 +70,18 @@ def test_cache_release_age_and_owner_contract(tmp_path, release, age, active, el
         assert ports.fs.removed == [PATH]
 
 
+@pytest.mark.parametrize("release", [False, True])
+def test_cache_marker_cannot_override_existing_live_pid_guard(tmp_path, release):
+    path = "/dev/shm/agent-jobs/20261228T120000Z-77"
+    settings, ports, ledger = setup_cache(tmp_path, path=path, age=25 * HOUR, release=release)
+    assert not ledger.job_rows
+    assert not ports.procs.open
+    plan = Planner(settings, ports).build_shm()
+    assert not plan.candidates
+    assert any(s.path == path and s.reason == "job pid 77 is alive" for s in plan.skipped)
+    assert not ports.fs.removed
+
+
 @pytest.mark.parametrize("guard", ["open", "mount", "source", "unknown-source", "quarantine", "malformed"])
 def test_release_preserves_existing_guards(tmp_path, guard):
     path = "/dev/shm/agent-jobs/.alc-tomb-cache" if guard == "quarantine" else PATH

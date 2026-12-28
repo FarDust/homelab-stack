@@ -180,6 +180,10 @@ class ShmTreePolicy:
         s = self._s
         name = PurePosixPath(path).name
         idle = max(0.0, self._now - st.newest_ts)
+        pid = job_pid(name)
+        if pid is not None and self._p.procs.is_alive(pid):
+            self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=f"job pid {pid} is alive"))
+            return None, False
         cache = read_cache_marker(self._p.fs, path)
         if cache is not None:
             if name.startswith(".alc-tomb-"):
@@ -195,11 +199,7 @@ class ShmTreePolicy:
             reason = "cache owner requested release" if cache.release_requested else "cache exceeded its idle age"
             candidate = self._gate(path, Category.SHM, 0.0, reason, window, reclaim=False)
             return (None if candidate is None else candidate.model_copy(update={"cache_marker": cache})), False
-        pid = job_pid(name)
         if pid is not None:
-            if self._p.procs.is_alive(pid):
-                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=f"job pid {pid} is alive"))
-                return None, False
             return self._gate(path, Category.SHM, 0.0, f"job pid {pid} is dead", s.shm_dead_idle_hours * HOUR), False
         # A gate `.agent-job` record (lanes_job_dir, or run.sh stamping a hand-made checkout) names its creator: once
         # that process is gone the tree is a dead job's tree, whatever its lane does.
