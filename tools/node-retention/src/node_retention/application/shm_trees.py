@@ -38,7 +38,7 @@ from node_retention.application.cache_marker import read_cache_marker
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
-from node_retention.domain.job_trees import finished_trees
+from node_retention.domain.job_trees import named_trees
 from node_retention.domain.models import Candidate, Category, Skipped, TreeStats
 from node_retention.domain.rules import (
     in_use,
@@ -89,7 +89,7 @@ class ShmTreePolicy:
         known, active = job_lanes(rows, p.procs.is_alive)
         self._roots = tuple(r.as_posix() for r in (s.shm_jobs_root, s.shm_stray_root) if r is not None)
         self._active = active
-        self._finished = finished_trees(rows, self._roots)
+        self._named = named_trees(rows, self._roots)
         trees: list[tuple[str, TreeStats]] = []
         jobs_root = p.fs.resolve(s.shm_jobs_root.as_posix())
         for path in p.fs.children(s.shm_jobs_root.as_posix()):
@@ -207,13 +207,13 @@ class ShmTreePolicy:
     def _job_over(self, path: str) -> bool:
         """True when ledger jobs named the tree, all are over, the last one ended a job-tree window ago, and none of
         their lanes has another job running: that job may use the tree without naming it."""
-        tree = self._finished.get(path)
-        if tree is None or self._named_by_busy_lane(path):
+        tree = self._named.get(path)
+        if tree is None or tree.ended_at is None or self._named_by_busy_lane(path):
             return False
         return self._now - tree.ended_at >= self._s.shm_idle_minutes * MINUTE
 
     def _named_by_busy_lane(self, path: str) -> bool:
-        tree = self._finished.get(path)
+        tree = self._named.get(path)
         return tree is not None and bool(tree.lanes & self._active)
 
     def _read_limit(self, path: str, idle_s: float) -> float:
@@ -272,7 +272,9 @@ class ShmTreePolicy:
             candidate = self._gate(path, Category.SHM, 0.0, reason, window, reclaim=False, bound_reads=False)
             return (None if candidate is None else candidate.model_copy(update={"cache_marker": cache, "save_evidence": False})), False
         if pid is not None:
-            return self._gate(path, Category.SHM, 0.0, f"job pid {pid} is dead", s.shm_dead_idle_hours * HOUR), False
+            quiet = not self._named_by_busy_lane(path)
+            reason = f"job pid {pid} is dead"
+            return self._gate(path, Category.SHM, 0.0, reason, s.shm_dead_idle_hours * HOUR, bound_reads=quiet), False
         # A gate `.agent-job` record (lanes_job_dir, or run.sh stamping a hand-made checkout) names its creator: once
         # that process is gone the tree is a dead job's tree, whatever its lane does.
         record_who, owner = None, None

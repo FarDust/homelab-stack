@@ -13,7 +13,7 @@ from node_retention.adapters.evidence_archive import TarEvidenceArchive
 from node_retention.application.applying import Applier
 from node_retention.application.planning import Planner, Ports
 from node_retention.domain.errors import EvidenceNotSavedError, LedgerRowInvalidError
-from node_retention.domain.job_trees import finished_trees
+from node_retention.domain.job_trees import named_trees
 from node_retention.domain.ledger_rows import check_row
 from node_retention.domain.models import Outcome, Plan
 from tests.fakes import (
@@ -95,11 +95,12 @@ def test_a_job_tree_without_a_ledger_row_goes_after_ceiling_and_extension(
 def test_one_unfinished_job_keeps_the_tree_and_a_note_changes_nothing() -> None:
     tree = f"{JOBS}/a"
     done, note = row("end", tree, 5), row("note", tree, 1)
-    assert finished_trees([done, note], (JOBS,))[tree].ended_at == pytest.approx(NOW - 5 * HOUR)
+    assert named_trees([done, note], (JOBS,))[tree].ended_at == pytest.approx(NOW - 5 * HOUR)
     waiting = row("deferred", "/elsewhere", 1, job="j2", tmpdir=f"{tree}/tmp")
     undated = {**row("end", tree, 1, job="j3"), "ts": "yesterday"}
-    assert finished_trees([done, waiting], (JOBS,)) == finished_trees([done, undated], (JOBS,)) == {}
-    assert finished_trees([row("end", JOBS, 5)], (JOBS, "/dev/shm")) == {}
+    for other in (waiting, undated):
+        assert named_trees([done, other], (JOBS,))[tree].ended_at is None
+    assert named_trees([row("end", JOBS, 5)], (JOBS, "/dev/shm")) == {}
 
 
 def test_another_running_job_of_the_same_lane_keeps_the_tree(tmp_path: Path) -> None:
@@ -229,11 +230,15 @@ def test_links_among_the_evidence_lose_nothing(tmp_path: Path) -> None:
         archive(tmp_path).save(str(tree))
 
 
-@pytest.mark.parametrize("tree", [f"{JOBS}/busy-x", "/dev/shm/busy-x", "/dev/shm/build-12345"])
-def test_every_read_counts_while_a_lane_of_the_tree_works(tmp_path: Path, tree: str) -> None:
-    rows = [row("end", tree, 90) | {"who": "busy"}, row("start", "/elsewhere", 1, job="j2", pid=7) | {"who": "busy"}]
+@pytest.mark.parametrize("last", ["end", "start"])  # "start": the job died without an end row
+@pytest.mark.parametrize(
+    "tree",
+    [f"{JOBS}/busy-x", f"{JOBS}/build-x", f"{JOBS}/20261113T021820Z-111", "/dev/shm/busy-x", "/dev/shm/build-x", "/dev/shm/build-12345"],
+)
+def test_every_read_counts_while_a_lane_of_the_tree_works(tmp_path: Path, tree: str, last: str) -> None:
+    rows = [row(last, tree, 90) | {"who": "busy"}, row("start", "/elsewhere", 1, job="j2", pid=7) | {"who": "busy"}]
     fs = FakeFs(100 * GIB)
-    fs.add(tree, 1, 100 * HOUR, read_age_s=1.5 * HOUR)
+    fs.add(tree, 1, 100 * HOUR, read_age_s=0.5 * HOUR)
     assert plan(tmp_path, fs, rows, alive={7}).candidates == []
     assert len(plan(tmp_path, fs, rows).candidates) == 1
 
