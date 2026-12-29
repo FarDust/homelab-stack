@@ -36,6 +36,10 @@ def _nanoseconds(text: str) -> int:
     return int(datetime.fromisoformat(f"{whole}+00:00").timestamp()) * 10**9 + int(rest.ljust(9, "0")[:9] or 0)
 
 
+def _stamp(line: str) -> int:
+    return _nanoseconds(line.split(" ", 1)[0])
+
+
 class DockerTasks:
     def __init__(self, helper_image: str, log_service: str | None, binary: str = "docker", timeout_s: float = 60.0) -> None:
         self._image = helper_image
@@ -45,7 +49,10 @@ class DockerTasks:
 
     def _call(self, *args: str) -> subprocess.CompletedProcess[str]:
         try:
-            return subprocess.run([self._bin, *args], capture_output=True, text=True, timeout=self._timeout, check=False)
+            return subprocess.run(
+                [self._bin, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=self._timeout, check=False,
+            )
         except (subprocess.TimeoutExpired, OSError) as exc:
             raise TaskLookupError(f"docker {args[0]} could not run ({type(exc).__name__})") from exc
 
@@ -93,37 +100,55 @@ class DockerTasks:
         return int(text) if done.returncode == 0 and text.isdigit() else 0
 
     def logs_kept(self, container_id: str) -> bool:
-        """True when the container never logged, or the store holds its last line: same container, same nanosecond."""
-        last = self._call("logs", "--timestamps", "--tail", "1", container_id)
-        if last.returncode != 0 or not self._log_service:
+        """True when the container never logged, or the store holds both its first and its last line: same container, same
+        nanosecond. Lines the shipper lost in between cannot be seen here."""
+        if not self._log_service:
             return False
-        stamps = [line.split(" ", 1)[0] for line in (last.stdout + last.stderr).splitlines() if line.strip()]
-        if not stamps:
+        last = self._call("logs", "--timestamps", "--tail", "1", container_id)
+        if last.returncode != 0:
+            return False
+        lines = [line for line in (last.stdout + last.stderr).splitlines() if line.strip()]
+        if not lines:
             return True
+        first = self._first_line(container_id)
         try:
-            newest = max(_nanoseconds(stamp) for stamp in stamps)
+            newest, oldest = max(map(_stamp, lines)), _stamp(first)
         except ValueError:
             return False
         store = self._checked(
             "ps", "-q", "--filter", f"label=com.docker.swarm.service.name={self._log_service}", "--filter", "status=running"
         ).split()
-        if not store:
-            return False
+        return bool(store) and all(self._stored(store[0], container_id, at) for at in {oldest, newest})
+
+    def _first_line(self, container_id: str) -> str:
+        """The first log line; the rest of a long log is not read."""
+        try:
+            with subprocess.Popen(
+                [self._bin, "logs", "--timestamps", container_id], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            ) as reader:
+                stream = reader.stdout
+                line = stream.readline(65536) if stream is not None else b""
+                reader.kill()
+        except OSError as exc:
+            raise TaskLookupError(f"docker logs could not run ({type(exc).__name__})") from exc
+        return line.decode("utf-8", errors="replace")
+
+    def _stored(self, store: str, container_id: str, at: int) -> bool:
         query = urlencode({
-            "query": f'{{job="docker"}} |= "{container_id}"', "start": newest, "end": newest + _LOG_WINDOW_NS, "limit": 5,
+            "query": f'{{job="docker"}} |= "{container_id}"', "start": at, "end": at + _LOG_WINDOW_NS,
+            "limit": 1000, "direction": "forward",
         })
         # The store publishes no host port, so a short-lived helper asks it from inside its own network namespace.
         answer = self._call(
-            "run", "--rm", "--network", f"container:{store[0]}", self._image,
+            "run", "--rm", "--network", f"container:{store}", self._image,
             "wget", "-q", "-T", "20", "-O", "-", f"http://127.0.0.1:3100/loki/api/v1/query_range?{query}",
         )
         if answer.returncode != 0:
             return False
         try:
-            streams = json.loads(answer.stdout)["data"]["result"]
             return any(
-                int(at) == newest and json.loads(line).get("container_id") == container_id
-                for stream in streams for at, line in stream["values"]
+                int(when) == at and json.loads(line).get("container_id") == container_id
+                for stream in json.loads(answer.stdout)["data"]["result"] for when, line in stream["values"]
             )
         except (ValueError, KeyError, TypeError, AttributeError):
             return False

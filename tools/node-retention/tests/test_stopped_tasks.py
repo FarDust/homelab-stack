@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -137,7 +138,45 @@ def test_logs_count_as_kept_only_with_the_exact_last_line(
     monkeypatch: pytest.MonkeyPatch, logs: tuple[int, str, str], answer: tuple[int, str, str], kept: bool
 ) -> None:
     monkeypatch.setattr(subprocess, "run", Cli({"logs": logs, "ps": (0, "store\n", ""), "run": answer}))
+    monkeypatch.setattr(DockerTasks, "_first_line", lambda self, cid: f"{STAMP} hello")
     assert DockerTasks("busybox", "logs").logs_kept(OLD) is kept
+
+
+def test_a_missing_first_line_means_the_logs_are_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(subprocess, "run", Cli({"logs": (0, f"{STAMP} bye", ""), "ps": (0, "store", ""), "run": (0, loki(), "")}))
+    monkeypatch.setattr(DockerTasks, "_first_line", lambda self, cid: "2026-12-29T18:00:00.5Z hello")
+    assert DockerTasks("busybox", "logs").logs_kept(OLD) is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a POSIX shell")
+def test_output_that_is_not_utf8_is_read(tmp_path: Path) -> None:
+    fake = tmp_path / "docker"
+    fake.write_text(f"#!/bin/sh\nprintf '{STAMP} \\377\\376\\n'\n")
+    fake.chmod(0o755)
+    tasks = DockerTasks("busybox", "logs", binary=str(fake))
+    assert tasks.logs_kept(OLD) is False
+    assert tasks._first_line(OLD).startswith(STAMP)
+
+
+def test_an_unknown_state_keeps_every_copy_and_the_rest_of_the_plan(tmp_path: Path) -> None:
+    tasks = FakeTasks([copy(OLD, age_h=5, stopped_h=2), copy(NEW, age_h=2)])
+    settings, ports = wire(tmp_path, tasks)
+    plan = Planner(settings, ports).build()
+
+    def fail() -> list[TaskContainer]:
+        raise TaskLookupError("docker ps failed")
+
+    tasks.containers = fail
+    assert "docker ps failed" in {s.path: s.reason for s in Planner(settings, ports).build().skipped}["docker:stopped-tasks"]
+    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r", 1)
+    assert tasks.removed == [] and any(e.outcome is Outcome.FAILED for e in manifest.entries)
+
+
+def test_a_copy_kept_by_name_stays(tmp_path: Path) -> None:
+    tasks = FakeTasks([copy(OLD, age_h=5, stopped_h=2), copy(NEW, age_h=2)])
+    settings, ports = wire(tmp_path, tasks)
+    held = settings.model_copy(update={"stopped_task_keep": ["web.*"]})
+    assert [c for c in Planner(held, ports).build().candidates if c.action == "docker_container_remove"] == []
 
 
 def test_a_container_record_is_read_and_a_strange_one_refused(monkeypatch: pytest.MonkeyPatch) -> None:

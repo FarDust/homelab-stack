@@ -11,6 +11,7 @@ from __future__ import annotations
 from node_retention.application.planning_types import Ports
 from node_retention.config import Settings
 from node_retention.domain.models import Candidate, Category, Skipped
+from node_retention.domain.rules import name_matches_any
 from node_retention.domain.tasks import TaskContainer
 
 
@@ -18,6 +19,8 @@ def still_replaced(copy: TaskContainer, containers: list[TaskContainer], setting
     """Why the copy must stay, or None when it stopped long enough ago and its slot is served."""
     if not copy.stopped or copy.finished_at is None:
         return "not a stopped container with a known end"
+    if name_matches_any(copy.name, settings.stopped_task_keep):
+        return "kept by name in the settings"
     if now - copy.finished_at < settings.stopped_task_hours * 3600:
         return f"stopped less than {settings.stopped_task_hours:g} h ago"
     if not any(other.replaces(copy, now, settings.stopped_task_steady_minutes * 60) for other in containers):

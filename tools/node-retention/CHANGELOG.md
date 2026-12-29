@@ -4,7 +4,7 @@
 
 - Remove the stopped copies that Swarm leaves behind after it replaces a task: at least an hour after the copy stopped, once a
   newer container of the same service and slot has run steadily for 10 minutes on this node, and only when the log store
-  holds the copy's last line. Volumes stay. Off until `NODE_RETENTION_STOPPED_TASK_LOG_SERVICE` names the Loki service.
+  holds the copy's first and last line. Volumes stay, and `stopped_task_keep` holds copies by name. Off until `NODE_RETENTION_STOPPED_TASK_LOG_SERVICE` names the Loki service.
 
 ## 0.22.0
 
