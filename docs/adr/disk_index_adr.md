@@ -1,0 +1,196 @@
+# ADR: One disk scanner with a persistent index
+
+Date: 2026-12-29 22:00 UTC
+
+## Context
+
+Cleaners on the build worker walk whole trees each time they plan. `node-retention plan` reads every entry of its trees
+with `scandir` and `lstat`. One volume there has about 1.05 million inodes and `/` about 2.0 million, on a slow disk. One
+plan read 355 MB in random order during 395 s, kept the disk at 99 % and made CI jobs wait. Almost nothing had changed
+since the plan before it.
+
+The owner's requirements: well-known libraries, an index, and Rust.
+
+## Existing tools
+
+Checked on 2026-12-29 in the documentation and source of the current releases.
+
+| Tool | Stars | Stored result | Incremental refresh per directory | atime, owner, inode, device, scan time per directory |
+|---|---|---|---|---|
+| dust 1.2.8 | 12,902 | none; JSON output of one run | no | no |
+| dua-cli 3.2.0 | 6,620 | snapshot export and import | no | no |
+| gdu 6.0.0 | 6,312 | `--db` with SQLite or BadgerDB | no | no |
+
+gdu is the closest. Its README says: "Without `-r`, `--db` always scans and replaces what the database held", and `-r`
+"reads saved data, does not run analysis again". So a run is either a full walk or an old picture, never an update. Its
+SQLite table (`pkg/analyze/sqlite_storage.go`) holds `name`, `is_dir`, `size`, `usage`, `mtime`, `item_count`, a link
+inode and a flag for every file and directory: no atime, owner, device, change time or scan time, and one row per file.
+
+None gives a persistent index that is refreshed per directory, so we build one.
+
+## Decision
+
+`tools/disk-index` is a Rust program with one scanner, one SQLite index file and typed answers. It never deletes anything
+in the scanned trees. Retention policy stays in the consumers. Linking it into `node-retention` is a separate change.
+
+### What an unchanged directory proves
+
+The change time (`ctime`) and modification time of a directory change when an entry is added, removed or renamed in it.
+They do **not** change when an existing file grows, shrinks, is read, or gets another owner. A tool can set the
+modification time back (`rsync -a`, `tar`), but not the change time. So:
+
+- Inode, `mtime` and `ctime` all equal: the **names** in this directory are the known ones. It is not listed again.
+- The sizes and times of its files can still be old.
+- A directory whose change time lies within two seconds of its listing could change again without a new timestamp. Its
+  change time is stored as unknown and the next scan lists it again.
+- A directory that holds a mount point is always listed again: a mount that ends changes no time.
+
+Every answer therefore has two ages, `structure_as_of` and `files_measured_since`, and names the kind of staleness. Two
+things bound the second age: each scan also measures again the 5 % of the directories measured longest ago
+(`--reverify-percent`), so 20 scans cover everything, and `refresh --path` measures a whole tree now. A consumer checks a
+candidate live before it deletes; the index only finds candidates.
+
+### A scan
+
+1. Compare every known directory with one stat call, in inode order, because that is the order on disk. List the changed
+   ones.
+2. List directories nobody listed yet, until none is left.
+3. Measure the share of unchanged directories again.
+
+Then the sums of all subtrees are computed in memory and published in one transaction, so a reader never sees half of
+them. The work of steps 1 to 3 is stored every five seconds. After a crash or an exhausted budget the next scan goes on:
+the position of step 1 and the unlisted directories are in the index. `structure_as_of` is the *start* of the pass, also
+when the pass took several runs; a pass older than 24 hours starts again.
+
+walkdir's `cursor` module opens and reads directories. The order of the visits comes from the index, which no recursive
+walker supports: it is what makes a scan skip, stop and go on. Directories are opened with `openat2` and
+`RESOLVE_NO_SYMLINKS`, so a link that replaces a directory during the scan is not followed, and with `O_NOATIME` where
+the kernel allows it, so the scan does not write read times.
+
+The scan stays on one filesystem. Mount points come from `/proc/self/mountinfo` and are not touched at all, because a stat
+call on a dead network mount can hang. They are counted.
+
+### Sums
+
+- `allocated_bytes` counts blocks, so a sparse file is right, and each inode once per subtree. An inode with several names
+  is added at each name and taken off where two neighbouring names meet, which is right for every directory above them.
+- `reclaimable_bytes` leaves out inodes that also have a name outside the tree. This is what a removal can free. Summing
+  hard-linked caches by name misled `node-retention` before.
+- Directories do not count for `newest_atime`, since a listing changes it. `newest_atime_outside_git` leaves out git's own
+  files, as `node-retention` does.
+- A timestamp in the future is replaced by the change time.
+
+### File rows
+
+There are none for ordinary files. An unchanged directory is taken over as a whole and a changed one is measured as a
+whole, so sums per directory are enough. Two exceptions, both small: names of inodes with several links, without which no
+subtree could count them once, and files with 64 MiB or more, because people ask for those by name.
+
+### Cost
+
+The process sets nice 19 and the idle I/O class itself. The idle class needs an I/O scheduler with classes, so the limit
+that always works is `--max-iops`: filesystem calls per second, an upper bound for metadata reads. `--max-seconds` and
+`--max-calls` end a run early with a partial result that says what is missing.
+
+One scan runs per disk. A claim is a row written in one SQLite transaction with the process id, its start time and the
+boot id. A second scan gets exit code 12 at once and nobody waits. A claim whose process is gone is taken over. "Disk"
+means the physical disks below the volume (`/sys/dev/block/*/slaves`), since two logical volumes on one disk share its
+heads. The rule holds within one index file and one process namespace.
+
+### Interface
+
+`disk-index <command> --json` prints one document of `tools/disk-index/schema/disk-index.v1.schema.json`, generated from
+the Rust types and checked in CI with an independent validator. Exit codes: 0 complete, 1 error, 2 wrong command line, 10
+partial, 11 stale, 12 already running. A path has a base64 form, because names need not be UTF-8. SQL readers use the
+`v_*` views; the tables are private. Two consumers are planned: `node-retention` and a second one that shows usage per
+folder.
+
+The index uses write-ahead logging, so readers never wait for a scan. The log files stay after closing, because a reader
+without write access to the directory cannot create them.
+
+### PostgreSQL
+
+`export --json` gives one element of `roots` per indexed root. The program connects to no database. A collector can store
+the elements in this table:
+
+```sql
+CREATE TABLE disk_index_root_summary (
+    host text NOT NULL,
+    root_path_base64 text NOT NULL,       -- root.path.base64
+    root_path text,                       -- root.path.text, NULL when not UTF-8
+    exported_at timestamptz NOT NULL,     -- to_timestamp(generated_at)
+    structure_as_of timestamptz,          -- root.staleness.structure_as_of
+    files_measured_since timestamptz,     -- root.staleness.files_measured_since
+    complete boolean NOT NULL,            -- root.complete
+    missing_directories bigint NOT NULL,  -- root.missing_directories
+    allocated_bytes bigint,               -- root.sums.*, NULL before the first scan ends
+    apparent_bytes bigint,
+    reclaimable_bytes bigint,
+    files bigint,
+    directories bigint,
+    last_scan jsonb,                      -- last_scan with its counters
+    schema_version text NOT NULL,
+    PRIMARY KEY (host, root_path_base64, exported_at)
+);
+```
+
+### Docker sizes
+
+Docker computes image and container sizes itself, and asking it is expensive too. `docker-sizes put` stores one complete
+answer that a caller already has, keyed by object kind and id, and `list` returns it with its age. The scanner does not
+call Docker.
+
+### Platform
+
+All system calls are in `src/adapters/platform`. Linux is implemented. On another system the crate compiles and answers
+`Unsupported`. Windows is a later step.
+
+## Libraries
+
+The bar is more than 1,000 GitHub stars or a provider with a high reputation. Stars as of 2026-12-29.
+
+| Crate | Use | Stars | Provider | Licence |
+|---|---|---|---|---|
+| walkdir 3.1 | opening and reading directories | 1,618 | BurntSushi | Unlicense or MIT |
+| rusqlite 0.44 | index file, bundled SQLite | 4,639 | rusqlite | MIT |
+| clap 4.6 | command line | 17,083 | clap-rs | MIT or Apache-2.0 |
+| serde 1.0, serde_json 1.0 | JSON | 11,325 and 5,773 | serde-rs | MIT or Apache-2.0 |
+| schemars 1.2 | JSON Schema from the types | 1,445 | GREsau | MIT |
+| rustix 1.1 | `openat2`, stat, nice, umask | 2,220 | Bytecode Alliance | Apache-2.0 or MIT |
+| libc 0.2 | `ioprio_set`, which rustix lacks | 2,669 | rust-lang | MIT or Apache-2.0 |
+| thiserror 2.0 | error types | 5,709 | dtolnay | MIT or Apache-2.0 |
+| base64ct 1.8 | base64 of paths | 354 | RustCrypto, by reputation | Apache-2.0 or MIT |
+| tempfile 3.27 (tests) | temporary trees | 1,484 | Stebalien | MIT or Apache-2.0 |
+
+Not chosen: jwalk (archived, 292 stars); the `base64` crate (750 stars, one maintainer) in favour of RustCrypto's; the
+`jsonschema` crate (850 stars) in favour of the Python validator in CI.
+
+## Measurements
+
+MEASUREMENTS
+
+## Alternatives
+
+- **gdu with `--db` on a timer.** One full walk per run and no atime or owner. It moves the load, it does not remove it.
+- **fanotify or inotify.** Would report growth in place too. It needs a daemon that never misses an event, a watch per
+  directory or a privileged mark, and a full scan after each gap. Too much for a cache.
+- **One row per file.** Allows single stat calls per file, but not fewer of them: a file that grew is only found by asking.
+  See the size above.
+- **A lock file per disk.** Makes the second process wait, or leaves a stale lock after a crash.
+
+## Consequences
+
+- A plan over an unchanged tree needs one query and no filesystem call. A scan needs one stat call per directory plus the
+  share.
+- Growth in place is visible late, up to the age in `files_measured_since`. A log that fills a disk is found by the free
+  space alarm, not by this index.
+- An ordinary user gets `partial` for trees with directories closed to it. Complete answers for `/` need root.
+- A bind mount inside a scan is a mount point and is not entered, so its files count at their first place only.
+- A file moved into a refreshed tree with links elsewhere is right in that tree at once, and above it after the next scan.
+
+## Verification
+
+`tools/disk-index/tests` compares the incremental index with one that starts empty and with `du`, also over 40 rounds of
+random changes. It covers added, deleted, renamed and replaced directories, growth in place, hard links, sparse files,
+closed directories, vanishing entries, links, mount points, names that are not UTF-8, budgets, a killed process and the
+claim. Not covered here: a run on the build worker's disks, which is part of the integration.
