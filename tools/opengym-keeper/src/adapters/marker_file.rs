@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use crate::domain::loss::{self, Loss};
 use crate::domain::marker::Marker;
 
 const SUSPECT: &str = "suspect";
@@ -59,9 +60,9 @@ impl Guard {
         )
     }
 
-    /// Remembers which state was reported as suspect, so an operator can only accept that one.
-    pub fn note_suspect(&self, fingerprint: &str) -> Result<()> {
-        write_durably(&self.dir, SUSPECT, fingerprint.as_bytes())
+    /// Remembers which losses were reported, so an operator can only accept those.
+    pub fn note_suspect(&self, losses: &[Loss]) -> Result<()> {
+        write_durably(&self.dir, SUSPECT, &serde_json::to_vec(losses)?)
     }
 
     pub fn accept_suspect(&self) -> Result<()> {
@@ -70,8 +71,13 @@ impl Guard {
         write_durably(&self.dir, ACCEPTED, &reported)
     }
 
-    pub fn is_accepted(&self, fingerprint: &str) -> Result<bool> {
-        Ok(read_optional(&self.dir.join(ACCEPTED))?.is_some_and(|a| a == fingerprint.as_bytes()))
+    pub fn is_accepted(&self, losses: &[Loss]) -> Result<bool> {
+        let Some(bytes) = read_optional(&self.dir.join(ACCEPTED))? else {
+            return Ok(false);
+        };
+        let accepted: Vec<Loss> =
+            serde_json::from_slice(&bytes).context("the acceptance is damaged")?;
+        Ok(loss::covered(losses, &accepted))
     }
 
     /// Called once a good copy is in the store: neither the report nor the acceptance may outlive it.
@@ -138,16 +144,18 @@ mod tests {
     }
 
     #[test]
-    fn acceptance_covers_only_the_reported_state() {
+    fn acceptance_covers_only_the_reported_losses() {
         let dir = tempfile::tempdir().unwrap();
         let guard = Guard::open(dir.path().into()).unwrap();
         assert!(guard.accept_suspect().is_err());
-        guard.note_suspect("one").unwrap();
+        let (one, two) = ([Loss::new("profiles", 1)], [Loss::new("state-a.json", 0)]);
+        guard.note_suspect(&one).unwrap();
+        assert!(!guard.is_accepted(&one).unwrap());
         guard.accept_suspect().unwrap();
-        assert!(guard.is_accepted("one").unwrap());
-        assert!(!guard.is_accepted("two").unwrap());
+        assert!(guard.is_accepted(&one).unwrap());
+        assert!(!guard.is_accepted(&two).unwrap());
         guard.clear_suspect().unwrap();
-        assert!(!guard.is_accepted("one").unwrap());
+        assert!(!guard.is_accepted(&one).unwrap());
         assert!(guard.accept_suspect().is_err());
     }
 }

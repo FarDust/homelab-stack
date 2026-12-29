@@ -117,3 +117,10 @@ def test_every_alert_uses_a_metric_the_keeper_exports() -> None:
 def test_no_source_file_exceeds_the_module_ceiling() -> None:
     files = [*KEEPER.glob("src/**/*.rs"), *(ROOT / "tools/opengym-ops").glob("[st]*/**/*.py")]
     assert files and max(len(f.read_text(encoding="utf-8").splitlines()) for f in files) <= 1000
+
+
+def test_the_runbook_deploys_no_stack_but_its_own() -> None:
+    """CONFIG_VERSION is part of the config names, so a full deploy of a shared stack replaces unrelated services."""
+    text = (ROOT / "docs/runbooks/opengym.md").read_text(encoding="utf-8")
+    assert set(re.findall(r"deploy stack ([\w-]+)", text)) == {"apps-opengym"}
+    assert set(re.findall(r"deploy service ([\w-]+) --bump-config", text)) == {"prometheus", "gatus"}

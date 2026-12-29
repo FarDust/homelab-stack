@@ -5,13 +5,16 @@
 # ///
 """Proof of the real `opengym-ops` commands on a throwaway Swarm of two nodes, each a Docker daemon in a container.
 
-Deploys the real stacks/apps/opengym.yml with invented data, moves it to the other node and back, loses a node, and
-prints the times. Both nodes share one machine, so the times are not those of two real machines. Removes all it created.
+Deploys the real stacks/apps/opengym.yml with the real `cluster-utils deploy stack` and invented data, restores damaged
+data in place, moves it to the other node and back, loses a node, and prints the times. Only two things differ from the
+manager: the keeper image has no digest, and `origin` is a local copy of the repository. Both nodes share one
+machine, so the times are not those of two real machines. Removes all it created.
 """
 
 import json
 import secrets
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -19,11 +22,13 @@ import typer
 
 REPO = Path(__file__).parents[3]
 DIND = "docker:29-dind"
-CLI = "docker:29-cli"
+OPERATOR = "ghcr.io/astral-sh/uv:0.12.5-python3.13-trixie-slim"
+DEPLOY = "uv run --frozen cluster-utils deploy stack apps-opengym --timeout 420"
 RUSTFS = "rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2"
 KEEPER = "opengym-keeper:drill"
 API = "apps-opengym_opengym-api"
 WEB = "apps-opengym_web"
+STACK_FILE = "stacks/apps/opengym.yml"
 OUTPUT_LIMIT = 3000
 
 
@@ -41,8 +46,8 @@ def limit(memory: str) -> list[str]:
 
 
 class Drill:
-    def __init__(self, prefix: str, image: str) -> None:
-        self.prefix, self.image = prefix, image
+    def __init__(self, prefix: str, image: str, cluster_utils: Path) -> None:
+        self.prefix, self.image, self.cluster_utils = prefix, image, cluster_utils
         self.failed: list[str] = []
         self.mine = False
         self.manager, self.worker, self.ops = (f"{prefix}-{name}" for name in ("m", "w", "ops"))
@@ -143,10 +148,7 @@ class Drill:
         self.wait("RustFS", lambda: self.running("main-rustfs_rustfs") == [self.manager])
 
     def _start_operator(self) -> None:
-        """The place where a person would stand on the manager: docker, uv and the repository."""
-        deploy = json.dumps(
-            ["docker", "stack", "deploy", "--detach=true", "-c", "stacks/apps/opengym.yml", "apps-opengym"]
-        )
+        """The place where a person would stand on the manager: docker, uv, the repository and cluster-utils."""
         docker(
             "run",
             "-d",
@@ -154,23 +156,33 @@ class Drill:
             self.ops,
             "--network",
             self.prefix,
-            *limit("512m"),
+            *limit("1g"),
             "-e",
             f"DOCKER_HOST=tcp://{self.manager}:2375",
             "-e",
-            f"OPENGYM_OPS_DEPLOY_COMMAND={deploy}",
+            "OPENGYM_OPS_REQUIRE_IMAGE_DIGEST=false",
             "-w",
             "/repo",
             "--entrypoint",
             "sleep",
-            CLI,
+            OPERATOR,
             "86400",
         )
+        self.shell("apt-get update -qq && apt-get install -y -qq git openssl >/dev/null")
+        self.shell("mkdir -p secrets/opengym stacks/apps tools /usr/local/libexec/docker")
+        with tempfile.TemporaryDirectory() as folder:
+            for path in ("/usr/local/bin/docker", "/usr/local/libexec/docker/cli-plugins"):
+                docker("cp", f"{self.manager}:{path}", folder)
+                docker("cp", f"{folder}/{Path(path).name}", f"{self.ops}:{path}")
+        for path in (".gitignore", "README.md", "pyproject.toml", "uv.lock", STACK_FILE, "tools/opengym-ops"):
+            docker("cp", str(REPO / path), f"{self.ops}:/repo/{path}")
+        docker("cp", str(self.cluster_utils), f"{self.ops}:/repo/cluster-utils")
         self.shell(
-            "apk add --no-cache -q uv python3 openssl && mkdir -p /repo/secrets/opengym /repo/stacks/apps /repo/tools"
+            "git config --global safe.directory '*' && git config --global user.name drill && "
+            "git config --global user.email drill@example.invalid && git init -q -b main && git add . && "
+            "git commit -q -m drill && git clone -q --bare . /origin.git && git remote add origin /origin.git"
         )
-        docker("cp", str(REPO / "stacks/apps/opengym.yml"), f"{self.ops}:/repo/stacks/apps/opengym.yml")
-        docker("cp", str(REPO / "tools/opengym-ops"), f"{self.ops}:/repo/tools/opengym-ops")
+        self.shell("uv sync --frozen --no-dev -q")
         self.shell(
             "cd secrets/opengym; umask 077; for n in oidc_client_secret s3_access_key s3_secret_key restic_password; "
             "do openssl rand -hex 12 | tr -d '\\n' > $n; done"
@@ -277,19 +289,43 @@ class Drill:
             f"{photo} && {rename}",
         )
 
+    def move_is_refused_before_the_stop(self) -> None:
+        """cluster-utils deploys only the reviewed stack file, and `move` must find that out while openGym runs."""
+        task = self.on(self.manager, "service", "ps", "-q", "--filter", "desired-state=running", API)
+        self.shell(f"echo '# not reviewed' >> {STACK_FILE}")
+        try:
+            self.gym("move", "--to", "heavy")
+            refused = ""
+        except RuntimeError as exc:
+            refused = str(exc)
+        self.shell(f"git checkout -q {STACK_FILE}")
+        same = self.on(self.manager, "service", "ps", "-q", "--filter", "desired-state=running", API) == task
+        self.check("an unreviewed stack file stops a move before openGym stops", "origin/main" in refused and same)
+
+    def restore_in_place(self, original: str) -> None:
+        container = self.on(self.manager, "ps", "-q", "--filter", f"name={API}")
+        self.on(
+            self.manager, "exec", container, "sh", "-c", "for f in /state/data/state-*.json; do echo '{' > $f; done"
+        )
+        restored = json.loads(self.gym("restore"))
+        print("RESTORE", json.dumps(restored), flush=True)
+        self.check("damaged data is replaced on the same node", self.hashes(self.manager) == original)
+        self.check("the web service reaches the restored data", self.answers(self.manager))
+
     def scenario(self) -> None:
         self.check("bootstrap-bucket prints its proof", self.gym("bootstrap-bucket").startswith("PROVED"))
         self.gym("init")
         self.seed()
-        self.shell(
-            "set -a; . ./.env; set +a; docker stack deploy --detach=true -c stacks/apps/opengym.yml apps-opengym"
-        )
+        print(self.shell(f"set -a; . ./.env; set +a; {DEPLOY}")[-OUTPUT_LIMIT:], flush=True)
         self.wait("openGym on the first node", lambda: self.running(API) == self.running(WEB) == [self.manager], 600)
         self.wait("the first copy", lambda: json.loads(self.gym("status"))["newest_verified"], 240)
         original = self.hashes(self.manager)
         self.check("the seeded data is live on the first node", original.count("\n") == 2)
 
         self.check("the web service reaches it", self.answers(self.manager))
+
+        self.move_is_refused_before_the_stop()
+        self.restore_in_place(original)
 
         there = json.loads(self.gym("move", "--to", "heavy"))
         print("MOVE", json.dumps(there), flush=True)
@@ -299,7 +335,8 @@ class Drill:
         back = json.loads(self.gym("move", "--to", "light"))
         print("MOVE", json.dumps(back), flush=True)
         self.check(
-            "moving back works and keeps every hash", self.hashes(self.manager) == original and back["epoch"] == 3
+            "moving back works and keeps every hash",
+            self.hashes(self.manager) == original and back["epoch"] == there["epoch"] + 1,
         )
         self.check("the web service reaches it after moving back", self.answers(self.manager))
 
@@ -343,8 +380,8 @@ class Drill:
         docker("network", "rm", self.prefix, check=False)
 
 
-def main(image: str, prefix: str = "ogt-move") -> None:
-    drill = Drill(prefix, image)
+def main(image: str, cluster_utils: Path, prefix: str = "ogt-move") -> None:
+    drill = Drill(prefix, image, cluster_utils)
     try:
         drill.up()
         drill.scenario()

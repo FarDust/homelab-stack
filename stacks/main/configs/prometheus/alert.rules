@@ -1053,7 +1053,7 @@ groups:
       tier: apps
     annotations:
       summary: "openGym: the data lost something it had"
-      description: "Profiles disappeared, db.json shrank by half or the session secret changed. Until someone runs `opengym-keeper accept` or restores a copy, no copy counts as good."
+      description: "A profile or its workouts disappeared, db.json shrank by half or the session secret changed; the API log names it. Until someone runs `opengym-keeper accept` or restores a copy, no copy counts as good."
   - alert: OpenGymDataNotWritable
     expr: max(opengym_keeper_app_up{job="opengym"}) == 1 and max(opengym_keeper_data_writable{job="opengym"}) == 0
     for: 5m

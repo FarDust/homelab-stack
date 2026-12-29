@@ -51,10 +51,10 @@ impl<S: SnapshotStore, C: Clock> Copier<S, C> {
             verdict::judge(&staged.manifest, &staged.contents, &self.marker.baseline);
         let fingerprint = staged.manifest.fingerprint();
         if judgement.verdict == Verdict::Suspect {
-            if self.guard.is_accepted(&fingerprint)? {
+            if self.guard.is_accepted(&judgement.losses)? {
                 judgement.verdict = Verdict::Verified;
             } else {
-                self.guard.note_suspect(&fingerprint)?;
+                self.guard.note_suspect(&judgement.losses)?;
             }
         }
         let mut snapshots = self.store.list().await?;

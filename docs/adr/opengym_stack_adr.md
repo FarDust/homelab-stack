@@ -43,16 +43,19 @@ The exception ends when openGym can keep its data in PostgreSQL and its uploads 
   its marker; only the `init` command creates one, and it refuses when the store already holds copies.
 - **Copies to RustFS.** One minute after a change, at least every 10 minutes, and once more after openGym has
   exited. They are restic snapshots: encrypted, deduplicated and versioned.
-- **Damage never replaces a good copy.** Each file is parsed and hashed before it is stored. Damaged data, or data that
-  lost a profile, goes in under its own tag, and is never chosen as the newest good copy. An intended loss, such as a deleted profile,
-  needs `opengym-keeper accept`, which covers only the state that was reported.
+- **Damage never replaces a good copy.** Each file is parsed and hashed before it is stored. Damaged data goes in under its own tag
+  and is never chosen as the newest good copy. The same holds for valid files that lost data: a profile is gone, a profile's workout file
+  (`state-<profile>.json`) is missing, or that file or its list of workouts shrank to less than half since the last good copy. An
+  intended loss needs `opengym-keeper accept`. It covers the reported losses, not the exact files, because openGym keeps writing in the
+  meantime; a further loss is reported again.
 - **The key cannot delete a copy.** Its bucket policy allows deleting only restic's lock files, and the bucket keeps old
   versions. `opengym-ops bootstrap-bucket` proves both at every run.
 - **Daily restore check** that restores the newest good copy and compares every hash.
 - **Off-site.** The RustFS volume is already in the daily encrypted off-host backup
   ([ADR](node_volume_restic_backup_adr.md)), so off-site copies can be up to 24 hours old.
 - **Move.** `opengym-ops move --to <tier>` stops, copies, restores on the target, compares, raises the epoch and deploys. A
-  failure before the target is ready starts the old node again.
+  failure before the target is ready starts the old node again. Before the stop it runs the source check of `cluster-utils`, because a
+  refused deploy after the stop would leave openGym down. `opengym-ops restore` does the same on one node, for damaged data.
 - **Alerts** (`opengym-data` in `alert.rules`): late copy (20 minutes), missing metrics, damage, suspect data, data
   not writable, restore check failed or old, too many copies.
 

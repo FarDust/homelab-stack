@@ -41,20 +41,27 @@ def final_since(snapshot: Snapshot | None, epoch: int, since: int) -> Snapshot:
     return snapshot
 
 
+def require_digest(image: str) -> None:
+    """A tag can point to another image tomorrow, and then a restart on a new node would run other code."""
+    if not re.search(r"@sha256:[0-9a-f]{64}$", image):
+        raise OpsError(f"the image {image} has no digest; set OPENGYM_API_IMAGE to name:tag@sha256:...")
+
+
 def read_variable(text: str, name: str) -> str:
-    found = re.findall(rf"^(?:export[ \t]+)?{name}=[\"']?([A-Za-z0-9._-]+)[\"']?[ \t]*$", text, re.M)
+    """A plain value, also when a comment follows it as in .env.example."""
+    found = re.findall(rf"^(?:export[ \t]+)?{name}=[\"']?([A-Za-z0-9._-]+)[\"']?[ \t]*(?:[ \t]#.*)?$", text, re.M)
     if len(found) != 1:
         raise OpsError(f"{name} must be assigned a plain value exactly once in the variables file")
     return found[0]
 
 
 def set_variables(text: str, values: dict[str, str]) -> str:
-    """Replaces literal assignments in a shell variables file and leaves every other byte alone."""
+    """Replaces literal assignments in a shell variables file and leaves every other byte alone, comments included."""
     for name, value in values.items():
         if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
             raise OpsError(f"{name}: refusing to write {value!r} into a shell file")
-        pattern = re.compile(rf"^((?:export[ \t]+)?{name}=).*$", re.M)
+        pattern = re.compile(rf"^((?:export[ \t]+)?{name}=).*?([ \t]+#.*)?$", re.M)
         if len(pattern.findall(text)) != 1:
             raise OpsError(f"{name} must be assigned exactly once in the variables file")
-        text = pattern.sub(lambda m, v=value: m[1] + v, text)
+        text = pattern.sub(lambda m, v=value: m[1] + v + (m[2] or ""), text)
     return text

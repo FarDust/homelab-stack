@@ -10,12 +10,11 @@ from pydantic import BaseModel, ValidationError
 
 from opengym_ops.application.ports import Clock, Cluster
 from opengym_ops.domain.errors import OpsError
-from opengym_ops.domain.models import ApiSpec, Job, Report, Restored, Task
-from opengym_ops.domain.rules import final_since, has_ended, the_node_of, usable_target, writers
-from opengym_ops.settings import Settings
+from opengym_ops.domain.models import ApiSpec, Job, Node, Report, Restored, Task
+from opengym_ops.domain.rules import final_since, has_ended, require_digest, the_node_of, usable_target, writers
+from opengym_ops.settings import START_LIMIT_SECONDS, Settings
 
 STOP_LIMIT_SECONDS = 240
-START_LIMIT_SECONDS = 420
 
 
 @dataclass(slots=True)
@@ -91,6 +90,7 @@ class Ops:
         """A new instance on the empty volume of the node the stack points at."""
         spec = self._cluster.spec({})
         usable_target(self._cluster.nodes(), spec.tier)
+        self._ready_to_deploy(spec)
         self._keeper_job(spec, "init", ("init",), volume=True)
 
     def report(self) -> Report:
@@ -120,6 +120,9 @@ class Ops:
             raise OpsError(f"only {free} addresses are left on {self._settings.shared_network}")
         after = self._cluster.spec({"OPENGYM_LOAD_TIER": tier, "OPENGYM_EPOCH": str(now.epoch + 1)})
 
+        with self._timed(steps, "check that the stack can be deployed"):
+            self._ready_to_deploy(after)
+
         # Both steps also fetch the images on the target while openGym still runs.
         with self._timed(steps, "fetch the web image on the target"):
             self._cluster.run_job(self._web_image_job(after))
@@ -142,28 +145,82 @@ class Ops:
                 self._cluster.scale(self._api, 1)
                 raise
         try:
-            with self._timed(steps, "restore and compare every hash"):
-                output = self._keeper_job(after, "restore", ("restore", "--snapshot", snapshot.id), volume=True)
-                restored = _parse(Restored, output)
-                if restored.restored.fingerprint != snapshot.fingerprint or restored.epoch != after.epoch:
-                    raise OpsError("the target restored something else than the chosen copy")
+            restored = self._restore_job(steps, after, snapshot.id)
         except OpsError:
             if not source_lost:
-                self._say(f"The variables are unchanged; openGym starts again on {source.name}.")
-                self._cluster.scale(self._api, 1)
+                self._start_again(source)
             raise
-        # From here the target owns the data: going back is another move.
-        with self._timed(steps, "deploy on the target"):
-            self._cluster.save_variables({"OPENGYM_LOAD_TIER": tier, "OPENGYM_EPOCH": str(after.epoch)})
-            self._cluster.deploy()
-            self._wait(
-                lambda: self._runs_on(target.name), START_LIMIT_SECONDS, f"openGym does not run on {target.name}"
-            )
-        downtime = self._clock.elapsed() - began
-        with self._timed(steps, "first copy from the target"):
-            self._wait(lambda: self._copied(after, snapshot.users), START_LIMIT_SECONDS, "the target made no good copy")
+        downtime = self._take_over(steps, after, target, restored.restored.users, began)
         age = 0 if not source_lost else max(0, stopped_at - snapshot.unix)
         return MoveResult(source.name, target.name, after.epoch, snapshot.id, snapshot.users, age, downtime, steps)
+
+    def restore(self, snapshot: str | None = None) -> MoveResult:
+        """Puts a good copy on the node openGym already runs on. The keeper keeps the replaced files in /state/aside."""
+        with self._cluster.exclusive():
+            return self._restore(snapshot)
+
+    def _restore(self, wanted: str | None) -> MoveResult:
+        steps: dict[str, float] = {}
+        now = self._cluster.spec({})
+        node = usable_target(self._cluster.nodes(), now.tier)
+        after = self._cluster.spec({"OPENGYM_EPOCH": str(now.epoch + 1)})
+        with self._timed(steps, "check that the stack can be deployed"):
+            self._ready_to_deploy(after)
+        with self._timed(steps, "check the store"):
+            if self._report(after).newest_verified is None:
+                raise OpsError("the store holds no verified copy")
+
+        stopped_at, began = self._clock.unix(), self._clock.elapsed()
+        with self._timed(steps, "stop"):
+            self._stop()  # its last copy is tagged damaged or suspect, so it is not chosen below
+        try:
+            if wanted is None:
+                newest = self._report(after).newest_verified
+                if newest is None:
+                    raise OpsError("the store holds no verified copy")
+                wanted = newest.id
+            chosen = self._restore_job(steps, after, wanted).restored
+        except OpsError:
+            self._start_again(node)
+            raise
+        downtime = self._take_over(steps, after, node, chosen.users, began)
+        age = max(0, stopped_at - chosen.unix)
+        return MoveResult(node.name, node.name, after.epoch, chosen.id, chosen.users, age, downtime, steps)
+
+    def _ready_to_deploy(self, spec: ApiSpec) -> None:
+        if self._settings.require_image_digest:
+            require_digest(spec.image)
+        self._cluster.check_deployable()
+
+    def _restore_job(self, steps: dict[str, float], after: ApiSpec, snapshot: str) -> Restored:
+        with self._timed(steps, "restore and compare every hash"):
+            output = self._keeper_job(after, "restore", ("restore", "--snapshot", snapshot), volume=True)
+            restored = _parse(Restored, output)
+            if not restored.restored.id.startswith(snapshot) or restored.epoch != after.epoch:
+                raise OpsError("the job restored something else than the chosen copy")
+            return restored
+
+    def _start_again(self, node: Node) -> None:
+        self._say(f"The variables are unchanged; openGym starts again on {node.name}.")
+        self._cluster.scale(self._api, 1)
+
+    def _take_over(self, steps: dict[str, float], after: ApiSpec, node: Node, users: int, began: float) -> float:
+        """From here the restored volume owns the data: going back is another move. Returns the downtime."""
+        with self._timed(steps, "deploy"):
+            self._cluster.save_variables({"OPENGYM_LOAD_TIER": after.tier, "OPENGYM_EPOCH": str(after.epoch)})
+            try:
+                self._cluster.deploy()
+            except OpsError:
+                self._say(
+                    f"The data are ready on {node.name} as epoch {after.epoch} and the variables are saved. Do not "
+                    "move or restore again: remove the cause below, then deploy the stack apps-opengym."
+                )
+                raise
+            self._wait(lambda: self._runs_on(node.name), START_LIMIT_SECONDS, f"openGym does not run on {node.name}")
+        downtime = self._clock.elapsed() - began
+        with self._timed(steps, "first copy after the start"):
+            self._wait(lambda: self._copied(after, users), START_LIMIT_SECONDS, f"{node.name} made no good copy")
+        return downtime
 
     def _stop(self) -> None:
         stopping = writers(self._cluster.tasks(self._api))

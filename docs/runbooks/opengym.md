@@ -7,12 +7,35 @@ variables loaded (`set -a; . ./.env; set +a`). No step prints a secret. `gym` be
 gym() { uv run --project tools/opengym-ops opengym-ops "$@"; }
 ```
 
+## Bring the merged files to the manager
+
+`cluster-utils` deploys only files that are byte-identical to `origin/main`, and the shared checkout can be behind it or hold other people's
+changes. Do not pull, reset or stash there. Take over only the files that a deploy needs, and only when nothing unpublished is lost:
+
+```bash
+take() {  # take <path>...: a local version that was never published stays, and is reported
+  local listed file
+  git fetch -q origin main && listed=$(git ls-tree -r --name-only origin/main -- "$@") && [ -n "$listed" ] || { echo "NOT TAKEN: $*"; return 1; }
+  while IFS= read -r file; do
+    if [ -e "$file" ] && [ -z "$(git log origin/main -m -1 --format=%h --find-object="$(git hash-object --no-filters "$file")" -- "$file")" ]; then
+      echo "KEPT, not published: $file"
+    else
+      git restore --source=origin/main --worktree -- "$file"
+      git ls-files --error-unmatch -- "$file" >/dev/null 2>&1 || git add --intent-to-add -- "$file"  # the check wants tracked files
+    fi
+  done <<< "$listed"
+}
+take stacks/apps/opengym.yml tools/opengym-ops tools/opengym-keeper
+```
+
+For a file that was kept, ask its owner to publish it first. Never use `--allow-unreviewed-source` to get past it.
+
 ## Create the instance
 
 Stop at the first step that fails.
 
 1. **Image.** Build it on the build node, never on the manager, push it to the private registry and set `OPENGYM_API_IMAGE` to the name with its
-   digest: `docker build -t <registry>/opengym-api-keeper:1.4.7-k0.1.0 tools/opengym-keeper`.
+   digest (`name:tag@sha256:...`); `gym init` and `gym move` refuse an image without one: `docker build -t <registry>/opengym-api-keeper:1.4.7-k0.1.0 tools/opengym-keeper`.
 2. **Variables.** Fill in the `OPENGYM_*` entries that `.env.example` describes. Leave `OPENGYM_ROUTE_ENABLED=false`.
 3. **Keycloak.** The first command also writes the client secret to `secrets/opengym/`.
 
@@ -37,12 +60,29 @@ Stop at the first step that fails.
    Save `restic_password` in the operator's password store **now**. Without it every copy is unreadable.
 5. **Bucket:** `gym bootstrap-bucket` must print `PROVED ... snapshot_delete=refused`.
 6. **Volume:** `gym init`. It refuses when the store already holds copies.
-7. **Deploy:** `uv run cluster-utils deploy stack apps-opengym`, then load the
-   scrape job and the alerts: raise `CONFIG_VERSION` and deploy `main-traefik`, whose stack holds the Prometheus configuration.
-8. **Drill before real data:** `gym move --to <other tier>` and back. Write both times in the ADR.
+7. **Deploy openGym:** `uv run cluster-utils deploy stack apps-opengym --timeout 420`.
+
+   **Load the scrape job and the alerts** by deploying Prometheus alone:
+
+   ```bash
+   take stacks/main/traefik.yml stacks/main/configs/prometheus stacks/main/configs/grafana
+   uv run cluster-utils deploy service prometheus --bump-config
+   ```
+
+   > **Do not deploy the stack `main-traefik`.** Its configs and secrets have `CONFIG_VERSION` in their names, so a full deploy also replaces
+   > Traefik, which serves every private app, and Portainer and Grafana. The command above changes only Prometheus. The Grafana files are
+   > taken over because the source check covers every file the stack names; Grafana itself is not deployed.
+
+   Check that `docker service ps main-traefik_traefik` shows the same task as before, and that Prometheus has the target `opengym`.
+8. **Drill before real data:** check the free space of the Docker disk on the target, then `gym move --to <other tier>` and back. Write both times in the ADR.
 9. **Route:** set `OPENGYM_ROUTE_ENABLED=true` and deploy again.
 10. **Probe:** in a pull request, remove `opengym` from `disabled` in `stacks/main/configs/gatus/probes.yml` and run `scripts/gatus_probes.py generate`.
-    After the merge, deploy `main-uptime`.
+    After the merge, deploy Gatus alone, not the stack `main-uptime`:
+
+    ```bash
+    take stacks/main/uptime.yml stacks/main/configs/gatus
+    uv run cluster-utils deploy service gatus --bump-config
+    ```
 
 ## Check
 
@@ -52,8 +92,12 @@ Stop at the first step that fails.
 
 ## Move to another node
 
-`gym move --to <load.tier of the target>`. It prints the time of each step. A failure before the target owns the data starts the old node
-again. After that point, going back is another move.
+`gym move --to <load.tier of the target>`. It prints the time of each step. Before it stops openGym it checks that `cluster-utils` will accept
+the deploy: the stack file is the reviewed one and GitHub answers. A failure before the target owns the data starts the old node again.
+After that point, going back is another move. If only the deploy fails, the data are already on the target: remove the cause and run
+`uv run cluster-utils deploy stack apps-opengym --timeout 420`; do not move again.
+
+If RustFS runs on the target node too, the live data and the copies share one machine until you move back.
 
 If the old node is down, **first switch it off or confirm that it is off**. Swarm also reports a node as down when only the network is cut, and openGym then
 keeps running there. Two running copies would each accept workouts, and one set would be lost. Then run `gym move --to <tier> --source-is-off <old node>`. It uses the
@@ -67,16 +111,16 @@ read the store. Keep that volume until someone has checked it for newer workouts
 | `OpenGymCopyLate` | Read the API log. If RustFS is down, repair it; copies continue by themselves. |
 | `OpenGymMetricsMissing` | Read the API log for `REFUSED`. Never run `init` over a volume that had data. |
 | `OpenGymDataDamaged` | Restore, see below. |
-| `OpenGymDataSuspect` | Was the loss intended, for example a deleted profile? Run `opengym-keeper accept` in the container. It accepts only the state that was reported; after another change, wait for the new report. Otherwise restore. |
+| `OpenGymDataSuspect` | A profile, or many of its workouts, disappeared; the log names the file. Was that intended, for example a deleted profile or "reset everything"? Then run `opengym-keeper accept` in the container. It takes effect with the next copy, within 10 minutes, also when openGym writes other data before that. It covers only the reported losses: a further one is reported again. Otherwise restore. |
 | `OpenGymDataNotWritable` | Check free space and the mount on the node. A restart does not help. |
 | `OpenGymRestoreCheckFailed`, `OpenGymRestoreCheckOld` | Read the log. Do not move or upgrade until a check passes. |
 | `OpenGymSnapshotsMany` | Run `restic forget --prune` with the RustFS root key, from a one-off job. The keeper's key cannot. |
 
 ## Recover
 
-- **Damaged data on a healthy node:** restore in place. `move` refuses here, because it needs a good last copy. Scale the API to 0, raise `OPENGYM_EPOCH` by
-  one, run the image's `restore` command as a one-off job with the service's volume, network and secrets (`restore --snapshot <id>` for a certain copy;
-  the default is the newest good one), and deploy. Damaged files stay in `/state/aside`.
+- **Damaged or lost data on a healthy node:** `gym restore`, or `gym restore --snapshot <id>` for an older good copy. It stops openGym, restores
+  the newest good copy, compares every hash, raises the epoch and deploys. The replaced files stay in `/state/aside`. If the restore fails,
+  openGym starts again with the data it had. `move` refuses here, because it needs a good last copy.
 - **RustFS lost:** restore its volume from the off-host backup first. Those copies can be 24 hours old, and the live volume is newer: do not
   overwrite it.
 

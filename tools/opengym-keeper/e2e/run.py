@@ -144,6 +144,7 @@ def scenario(rig: Rig, checks: Checks) -> None:
     checks.that("after a kill the session and the workout are still there", workouts(person) == [WORKOUT])
 
     store_outage(rig, checks, person)
+    lost_workouts(rig, checks, person)
     damage(rig, checks, person)
     move(rig, checks, person)
 
@@ -168,6 +169,31 @@ def store_outage(rig: Rig, checks: Checks, person: Person) -> None:
     wait_for("the copy after the outage", lambda: metric(rig, "last_verified_copy_timestamp_seconds") >= before, 240)
     checks.that("copies continue by themselves when the store is back", True, f"{time.time() - before:.0f} s")
     checks.facts["store_back_to_copy_seconds"] = round(time.time() - before, 1)
+
+
+def lost_workouts(rig: Rig, checks: Checks, person: Person) -> None:
+    """A profile whose workouts vanish while every remaining file is valid."""
+
+    def shell(command: str) -> str:
+        return docker("exec", rig.name("api"), "sh", "-c", command)
+
+    good = report(rig, 1)["newest_verified"]
+    state = shell("ls /state/data/state-*.json")
+    shell(f"cp {state} /tmp/kept && rm {state}")
+    wait_for("the report of the missing file", lambda: metric(rig, "data_suspect") == 1, 150)
+    checks.that("a missing workout file is suspect", "is missing, it had 2 workouts" in rig.logs("api"))
+    shell(f"printf '{{}}' > {state}")
+    wait_for("the report of the empty file", lambda: "lists 0 workouts, it had 2" in rig.logs("api"), 150)
+    checks.that("a valid but empty workout file is suspect", metric(rig, "data_suspect") == 1)
+    checks.that("neither becomes the newest good copy", report(rig, 1)["newest_verified"] == good)
+    docker("exec", rig.name("api"), "opengym-keeper", "accept")
+    shell("echo '{}' >> /state/data/audit.log")  # openGym writes other files before the next copy
+    wait_for("the accepted copy", lambda: metric(rig, "data_suspect") == 0, 150)
+    checks.that("an acceptance survives other writes", report(rig, 1)["newest_verified"] != good)
+    before = metric(rig, "last_verified_copy_timestamp_seconds")
+    shell(f"cp /tmp/kept {state}")
+    wait_for("the copy of the full file", lambda: metric(rig, "last_verified_copy_timestamp_seconds") > before, 150)
+    checks.that("the workouts are back", len(workouts(person)) == 2)
 
 
 def damage(rig: Rig, checks: Checks, person: Person) -> None:

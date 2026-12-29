@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use super::loss::Loss;
 use super::manifest::Manifest;
-use super::marker::Baseline;
+use super::marker::{Baseline, StateSize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -27,6 +28,8 @@ impl Verdict {
 pub struct Judgement {
     pub verdict: Verdict,
     pub reasons: Vec<String>,
+    /// The losses that make it suspect; an operator accepts these.
+    pub losses: Vec<Loss>,
     /// What the next copy is compared with, if this one is accepted.
     pub baseline: Baseline,
 }
@@ -51,13 +54,53 @@ fn upload_hash(path: &str) -> Option<&str> {
         .then_some(stem)
 }
 
+/// Compares every profile's workouts with the last good copy. A deleted profile also loses its file, on purpose or not.
+fn state_losses(
+    manifest: &Manifest,
+    now: &BTreeMap<String, StateSize>,
+    before: &BTreeMap<String, StateSize>,
+) -> Vec<(Loss, String)> {
+    let mut out = Vec::new();
+    for (path, old) in before {
+        let Some(new) = now.get(path) else {
+            if manifest.files.contains_key(path) {
+                continue; // it is there but damaged, which is already reported
+            }
+            out.push((
+                Loss::new(path, 0),
+                format!(
+                    "{path} is missing, it had {} workouts in {} bytes",
+                    old.workouts, old.bytes
+                ),
+            ));
+            continue;
+        };
+        if new.bytes < old.bytes / 2 {
+            out.push((
+                Loss::new(path, new.bytes),
+                format!("{path} shrank from {} to {} bytes", old.bytes, new.bytes),
+            ));
+        }
+        if new.workouts < old.workouts / 2 {
+            out.push((
+                Loss::new(format!("{path} workouts"), new.workouts),
+                format!(
+                    "{path} lists {} workouts, it had {}",
+                    new.workouts, old.workouts
+                ),
+            ));
+        }
+    }
+    out
+}
+
 pub fn judge(
     manifest: &Manifest,
     contents: &BTreeMap<String, Vec<u8>>,
     previous: &Baseline,
 ) -> Judgement {
     let mut damaged = Vec::new();
-    let mut suspect = Vec::new();
+    let mut suspect: Vec<(Loss, String)> = Vec::new();
     let mut baseline = Baseline {
         accepted_unreadable: manifest
             .files
@@ -77,6 +120,16 @@ pub fn judge(
             )),
             Ok(v) if path.starts_with("state-") && !v.is_object() => {
                 damaged.push(format!("{path} is not an object"))
+            }
+            Ok(v) if path.starts_with("state-") => {
+                let workouts = v.get("workouts").and_then(Value::as_array);
+                baseline.states.insert(
+                    path.clone(),
+                    StateSize {
+                        bytes: bytes.len() as u64,
+                        workouts: workouts.map_or(0, |list| list.len() as u64),
+                    },
+                );
             }
             Ok(v) if path == "db.json" => match v.get("users").and_then(Value::as_array) {
                 Some(users) => {
@@ -104,10 +157,11 @@ pub fn judge(
                 .as_ref()
                 .is_some_and(|old| *old != entry.sha256)
             {
-                suspect.push(
+                suspect.push((
+                    Loss::new(format!("secret {}", entry.sha256), 0),
                     "secret changed: every session ends and sealed settings cannot be opened"
                         .into(),
-                );
+                ));
             }
             baseline.secret_sha256 = Some(entry.sha256.clone());
         }
@@ -122,19 +176,29 @@ pub fn judge(
     }
 
     if baseline.users < previous.users {
-        suspect.push(format!(
-            "db.json lists {} profiles, it had {}",
-            baseline.users, previous.users
+        suspect.push((
+            Loss::new("profiles", baseline.users),
+            format!(
+                "db.json lists {} profiles, it had {}",
+                baseline.users, previous.users
+            ),
         ));
     } else if baseline.db_bytes < previous.db_bytes / 2 {
-        suspect.push(format!(
-            "db.json shrank from {} to {} bytes",
-            previous.db_bytes, baseline.db_bytes
+        suspect.push((
+            Loss::new("db.json", baseline.db_bytes),
+            format!(
+                "db.json shrank from {} to {} bytes",
+                previous.db_bytes, baseline.db_bytes
+            ),
         ));
     }
+    suspect.extend(state_losses(manifest, &baseline.states, &previous.states));
     for path in &baseline.accepted_unreadable {
         if !previous.accepted_unreadable.contains(path) {
-            suspect.push(format!("openGym found db.json unreadable and kept {path}"));
+            suspect.push((
+                Loss::new(path, 0),
+                format!("openGym found db.json unreadable and kept {path}"),
+            ));
         }
     }
 
@@ -143,10 +207,12 @@ pub fn judge(
         (true, false) => Verdict::Suspect,
         (true, true) => Verdict::Verified,
     };
-    damaged.append(&mut suspect);
+    let (losses, reported): (Vec<_>, Vec<_>) = suspect.into_iter().unzip();
+    damaged.extend(reported);
     Judgement {
         verdict,
         reasons: damaged,
+        losses,
         baseline,
     }
 }
@@ -276,6 +342,75 @@ mod tests {
             // Accepting it makes the same files good from then on.
             assert_eq!(judged(files, &j.baseline).verdict, Verdict::Verified);
         }
+    }
+
+    const STATE: &[u8] = br#"{"workouts":[{"id":"w1"},{"id":"w2"},{"id":"w3"},{"id":"w4"}],"routines":[],"unit":"kg"}"#;
+
+    /// The state of one profile after a copy in which it had four workouts.
+    fn after_workouts(state: Option<&[u8]>) -> Judgement {
+        let base = [("db.json", DB), ("secret", SECRET)];
+        let with = |s| [&base[..], &[("state-u1.json", s)]].concat();
+        let before = judged(&with(STATE), &good()).baseline;
+        match state {
+            Some(bytes) => judged(&with(bytes), &before),
+            None => judged(&base, &before),
+        }
+    }
+
+    #[test]
+    fn lost_workouts_are_suspect_although_every_file_is_valid() {
+        let same_size = format!(
+            r#"{{"workouts":[{{"id":"w1"}}],"notes":"{}"}}"#,
+            "x".repeat(80)
+        );
+        let cases: [(Option<&[u8]>, &str); 4] = [
+            (None, "state-u1.json is missing, it had 4 workouts"),
+            (Some(b"{}"), "state-u1.json shrank from"),
+            (Some(b"{}"), "lists 0 workouts, it had 4"),
+            (Some(same_size.as_bytes()), "lists 1 workouts, it had 4"),
+        ];
+        for (state, reason) in cases {
+            let j = after_workouts(state);
+            assert_eq!(j.verdict, Verdict::Suspect, "{:?}", j.reasons);
+            assert!(
+                j.reasons.iter().any(|r| r.contains(reason)),
+                "{:?}",
+                j.reasons
+            );
+            assert!(!j.losses.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_workout_more_or_less_is_normal_use() {
+        for state in [
+            STATE,
+            br#"{"workouts":[{"id":"w1"},{"id":"w2"},{"id":"w3"}],"routines":[],"unit":"kg"}"#,
+        ] {
+            let j = after_workouts(Some(state));
+            assert_eq!(j.verdict, Verdict::Verified, "{:?}", j.reasons);
+        }
+    }
+
+    #[test]
+    fn a_deleted_profile_takes_its_workouts_and_both_are_reported() {
+        let before = judged(
+            &[
+                ("db.json", DB),
+                ("secret", SECRET),
+                ("state-u1.json", STATE),
+            ],
+            &good(),
+        );
+        let j = judged(
+            &[("db.json", br#"{"users":[]}"#), ("secret", SECRET)],
+            &before.baseline,
+        );
+        assert_eq!(j.verdict, Verdict::Suspect);
+        assert_eq!(
+            j.losses,
+            [Loss::new("profiles", 0), Loss::new("state-u1.json", 0)]
+        );
     }
 
     #[test]

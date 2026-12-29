@@ -51,6 +51,15 @@ def status() -> None:
 
 
 @app.command()
+def restore(
+    snapshot: Annotated[str | None, typer.Option(help="Id of a verified copy; without it, the newest one")] = None,
+) -> None:
+    """Replace damaged data on the current node with a good copy. The replaced files stay on the volume in aside/."""
+    with _ops() as ops:
+        typer.echo(as_json(ops.restore(snapshot)))
+
+
+@app.command()
 def move(
     to: Annotated[str, typer.Option(help="load.tier label of the target node, for example heavy")],
     source_is_off: Annotated[

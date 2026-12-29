@@ -6,6 +6,7 @@ on:
       - 'tools/opengym-keeper/**'
       - 'tools/opengym-ops/**'
       - 'stacks/apps/opengym.yml'
+      - 'docs/runbooks/opengym.md'
       - 'stacks/main/configs/prometheus/**'
       - 'tests/test_opengym_stack.py'
       - 'tests/prometheus/opengym-alerts.test.yml'

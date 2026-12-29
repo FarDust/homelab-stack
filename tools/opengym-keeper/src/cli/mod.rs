@@ -145,7 +145,9 @@ async fn execute(command: Command) -> Result<Outcome> {
                 state.instance_id
             );
             guard.accept_suspect()?;
-            log("the next copy accepts a suspect state; a damaged one is never accepted");
+            log(
+                "the next copy accepts the losses that were reported; a further loss or damage is not accepted",
+            );
             Ok(Outcome::Clean)
         }
     }

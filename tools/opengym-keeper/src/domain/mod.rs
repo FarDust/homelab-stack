@@ -1,4 +1,5 @@
 pub mod exposure;
+pub mod loss;
 pub mod manifest;
 pub mod marker;
 pub mod metrics;

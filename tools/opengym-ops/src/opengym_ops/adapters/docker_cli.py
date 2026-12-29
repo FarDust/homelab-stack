@@ -14,10 +14,11 @@ from tenacity import RetryError, Retrying, retry_if_result, stop_after_delay, wa
 from opengym_ops.domain.errors import OpsError
 from opengym_ops.domain.models import ApiSpec, Job, Node, SecretFile, Task
 from opengym_ops.domain.rules import ENDED, read_variable, set_variables
-from opengym_ops.settings import Settings
+from opengym_ops.settings import START_LIMIT_SECONDS, Settings
 
 COMMAND_LIMIT_SECONDS = 60
-DEPLOY_LIMIT_SECONDS = 600
+CHECK_LIMIT_SECONDS = 180
+DEPLOY_LIMIT_SECONDS = START_LIMIT_SECONDS + 300  # its check, its submission and its wait
 MOVED = ("OPENGYM_LOAD_TIER", "OPENGYM_EPOCH")
 
 
@@ -216,6 +217,9 @@ class DockerCli:
         temporary.write_text(text, encoding="utf-8", newline="\n")
         temporary.replace(path)
         self._environment.update(values)
+
+    def check_deployable(self) -> None:
+        self._run(*self._settings.check_command, limit=CHECK_LIMIT_SECONDS)
 
     def deploy(self) -> None:
         self._run(*self._settings.deploy_command, limit=DEPLOY_LIMIT_SECONDS)

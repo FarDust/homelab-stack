@@ -1,12 +1,22 @@
 //! The instance marker on the volume and the rule that decides whether openGym may start on it.
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+/// One profile's `state-<profile>.json`, which holds all its workouts.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct StateSize {
+    pub bytes: u64,
+    pub workouts: u64,
+}
 
 /// What the last good copy looked like; the next copy is judged against it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Baseline {
     pub users: u64,
     pub db_bytes: u64,
+    pub states: BTreeMap<String, StateSize>,
     pub secret_sha256: Option<String>,
     /// `db.json.unreadable-*` files an operator has already accepted.
     pub accepted_unreadable: Vec<String>,

@@ -27,6 +27,9 @@ class Cluster(Protocol):
         """Standard output of the job; raises OpsError when it does not end with exit code 0."""
 
     def save_variables(self, values: dict[str, str]) -> None: ...
+    def check_deployable(self) -> None:
+        """Raises OpsError when `deploy` would refuse, for example because the stack file is not the reviewed one."""
+
     def deploy(self) -> None: ...
 
 

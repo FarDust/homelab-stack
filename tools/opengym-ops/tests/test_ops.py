@@ -11,7 +11,7 @@ from opengym_ops.adapters.docker_cli import DockerCli
 from opengym_ops.application.service import Ops
 from opengym_ops.domain.errors import OpsError
 from opengym_ops.domain.models import ApiSpec, Job, Node, SecretFile, Task
-from opengym_ops.domain.rules import read_variable, set_variables, the_node_of
+from opengym_ops.domain.rules import read_variable, require_digest, set_variables, the_node_of
 from opengym_ops.settings import Settings
 
 
@@ -44,6 +44,9 @@ class FakeCluster:
         self.replicas = 1
         self.final_copy = True
         self.restore_fails = False
+        self.deployable = True
+        self.deploy_fails = False
+        self.image = "image@sha256:" + "a" * 64
         self.free = 40
         self.restored_on: list[str] = []
         self.deploys = 0
@@ -65,7 +68,7 @@ class FakeCluster:
     def spec(self, overrides: dict[str, str]) -> ApiSpec:
         values = {**self.variables, **overrides}
         return ApiSpec(
-            image="image",
+            image=self.image,
             web_image="web",
             environment={
                 "KEEPER_EPOCH": values["OPENGYM_EPOCH"],
@@ -132,7 +135,13 @@ class FakeCluster:
     def save_variables(self, values: dict[str, str]) -> None:
         self.variables.update(values)
 
+    def check_deployable(self) -> None:
+        if not self.deployable:
+            raise OpsError("not the reviewed stack file")
+
     def deploy(self) -> None:
+        if self.deploy_fails:
+            raise OpsError("GitHub does not answer")
         self.deploys += 1
         self.replicas = 1
         self.copies.append(self._copy(int(self.variables["OPENGYM_EPOCH"]), self.clock.unix(), final=False))
@@ -154,7 +163,7 @@ def test_a_move_restores_the_last_copy_and_raises_the_epoch(cluster: FakeCluster
     assert cluster.restored_on == ["node.labels.load.tier == heavy"]
     assert cluster.variables == {"OPENGYM_LOAD_TIER": "heavy", "OPENGYM_EPOCH": "2"}
     assert (cluster.replicas, cluster.deploys) == (1, 1)
-    assert list(result.steps)[-1] == "first copy from the target"
+    assert list(result.steps)[-1] == "first copy after the start"
 
 
 def test_going_back_is_another_move(cluster: FakeCluster) -> None:
@@ -182,6 +191,8 @@ def test_a_failed_move_starts_the_old_node_again(cluster: FakeCluster, change: d
     ("change", "tier", "message"),
     [
         ({"free": 3}, "heavy", "only 3 addresses"),
+        ({"deployable": False}, "heavy", "not the reviewed stack file"),
+        ({"image": "image:1.0"}, "heavy", "has no digest"),
         ({}, "light", "already belongs"),
         ({}, "absent", "exactly one permanent node; it fits: none"),
         ({"known": [node("a", "light"), node("b", "heavy"), node("c", "heavy")]}, "heavy", "b, c"),
@@ -207,6 +218,51 @@ def test_a_lost_node_uses_the_newest_copy_and_says_how_old_it_is(cluster: FakeCl
         ops(cluster).move("heavy", source_off="b")
     result = ops(cluster).move("heavy", source_off="a")
     assert result.snapshot == "1-990" and result.data_age_seconds >= 10
+
+
+def test_a_deploy_that_fails_after_the_restore_says_what_to_do(cluster: FakeCluster) -> None:
+    said: list[str] = []
+    cluster.deploy_fails = True
+    with pytest.raises(OpsError, match="GitHub does not answer"):
+        Ops(cluster, cluster.clock, Settings(_env_file=None), said.append).move("heavy")
+    assert cluster.variables == {"OPENGYM_LOAD_TIER": "heavy", "OPENGYM_EPOCH": "2"}
+    assert any("Do not move or restore again" in line for line in said)
+
+
+def test_a_restore_in_place_uses_the_newest_good_copy_and_raises_the_epoch(cluster: FakeCluster) -> None:
+    cluster.final_copy = False  # the damaged data give no good last copy
+    result = ops(cluster).restore()
+    assert (result.source, result.target, result.epoch, result.snapshot) == ("a", "a", 2, "1-990")
+    assert result.data_age_seconds >= 10
+    assert cluster.restored_on == ["node.labels.load.tier == light"]
+    assert cluster.variables == {"OPENGYM_LOAD_TIER": "light", "OPENGYM_EPOCH": "2"}
+    assert (cluster.replicas, cluster.deploys) == (1, 1)
+
+
+def test_a_restore_can_use_an_older_copy(cluster: FakeCluster) -> None:
+    cluster.copies.insert(0, cluster._copy(1, 500, final=False))
+    assert ops(cluster).restore("1-500").snapshot == "1-500"
+
+
+def test_a_restore_that_cannot_work_stops_nothing(cluster: FakeCluster) -> None:
+    cluster.deployable = False
+    with pytest.raises(OpsError, match="not the reviewed stack file"):
+        ops(cluster).restore()
+    assert cluster.replicas == 1 and not cluster.restored_on
+
+
+def test_a_failed_restore_starts_the_old_data_again(cluster: FakeCluster) -> None:
+    cluster.restore_fails = True
+    with pytest.raises(OpsError, match="restored files differ"):
+        ops(cluster).restore()
+    assert cluster.replicas == 1 and cluster.variables["OPENGYM_EPOCH"] == "1"
+
+
+def test_only_an_image_with_a_digest_is_deployed() -> None:
+    require_digest("registry/name:1@sha256:" + "0" * 64)
+    for image in ("registry/name:1", "registry/name@sha256:12"):
+        with pytest.raises(OpsError, match="no digest"):
+            require_digest(image)
 
 
 def test_the_task_of_a_lost_node_does_not_block_a_later_move(cluster: FakeCluster) -> None:
@@ -240,6 +296,15 @@ def test_variables_are_replaced_in_place_and_only_once() -> None:
     ):
         with pytest.raises(OpsError):
             set_variables(bad_text, values)
+
+
+def test_a_line_copied_from_the_example_file_works_and_keeps_its_comment() -> None:
+    text = "export OPENGYM_EPOCH=1  # required literal: raised only by move.\n"
+    assert read_variable(text, "OPENGYM_EPOCH") == "1"
+    changed = set_variables(text, {"OPENGYM_EPOCH": "2"})
+    assert changed == "export OPENGYM_EPOCH=2  # required literal: raised only by move.\n"
+    with pytest.raises(OpsError, match="exactly once"):
+        read_variable("OPENGYM_EPOCH=1#2\n", "OPENGYM_EPOCH")
 
 
 def test_an_ephemeral_node_is_never_the_node_of_a_tier() -> None:
