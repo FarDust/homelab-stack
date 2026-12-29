@@ -81,6 +81,13 @@ filesystem, `/proc`, Docker CLI, JSONL ledger, textfile publisher), `cli` (compo
 
 Run the tests with `uv run --project tools/node-retention pytest`.
 
+Unused tagged images: `apply` removes an image that no container, service spec or unfinished job uses, once it is older
+than `NODE_RETENTION_IMAGE_UNUSED_DAYS` (14), or `NODE_RETENTION_IMAGE_UNUSED_PRESSURE_DAYS` (3) while Docker's filesystem
+is at least `NODE_RETENTION_DOCKER_PRESSURE_PERCENT` (85) full. It needs `NODE_RETENTION_SERVICE_IMAGES_FILE`. Tags that
+match `NODE_RETENTION_IMAGE_KEEP_GLOBS`, images without a registry digest and unknown cases stay; `plan` lists each reason.
+`NODE_RETENTION_IMAGE_UNUSED_ENABLED=false` turns the rule off. The manifest holds every tag and digest, so
+`docker pull <repository>@<digest>` brings a removed image back.
+
 ## Read-only handle inspection
 
 `inspect-handles` is separate from retention configuration and deletion. From a

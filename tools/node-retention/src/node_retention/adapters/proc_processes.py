@@ -15,6 +15,10 @@ PROCESS_SCAN_ATTEMPTS = 3
 _PF_KTHREAD = 0x00200000
 
 
+# The kernel sets this before it drops the task's cwd, files and memory, and never clears it.
+_PF_EXITING = 0x4
+
+
 class ProcIdentity(NamedTuple):
     """What /proc/<pid>/stat says about a process.
 
@@ -25,11 +29,12 @@ class ProcIdentity(NamedTuple):
     start: int
     state: str
     kthread: bool
+    exiting: bool = False
 
     @property
     def linkless(self) -> bool:
-        """Kernel threads and zombies have no cwd or exe link by design."""
-        return self.kthread or self.state == "Z"
+        """Kernel threads, zombies and tasks past the start of their exit have no cwd or exe link by design."""
+        return self.kthread or self.state == "Z" or self.exiting
 
 
 class _Unsettled(Exception):
@@ -107,7 +112,7 @@ class ProcProcesses:
                 return paths
             raise _Unsettled("process mappings vanished while process remains") from None
         now = self._same_process(base, before)
-        if threads and now is not None and now.state == "Z" and not now.kthread:
+        if threads and now is not None and now.linkless and not now.kthread:
             # A leader that called pthread_exit reads Z while its other threads run, and its own cwd, fd and maps are
             # empty; as decided in docs/adr/node_disk_retention_adr.md ("Zombie thread-group leaders (0.14.4)").
             paths |= self._thread_paths(base)
@@ -119,20 +124,25 @@ class ProcProcesses:
         Each thread has its own retry bound, so threads exiting in a busy pool reread only that thread, not the pid;
         as decided in docs/adr/node_disk_retention_adr.md ("Zombie thread-group leaders").
         """
-        try:
-            tids = os.listdir(f"{base}/task")
-        except PermissionError as exc:
-            raise IncompleteProcessScanError(f"cannot inspect process threads: {base}/task") from exc
-        except (FileNotFoundError, ProcessLookupError):
-            if self._identity(base) is None:
-                return set()
-            raise _Unsettled("process threads vanished while process remains") from None
         paths: set[str] = set()
-        for tid in tids:
-            if tid.isdigit():
+        read: set[str] = set()
+        for _ in range(self._attempts + 1):
+            try:
+                tids = {tid for tid in os.listdir(f"{base}/task") if tid.isdigit()} - read
+            except PermissionError as exc:
+                raise IncompleteProcessScanError(f"cannot inspect process threads: {base}/task") from exc
+            except (FileNotFoundError, ProcessLookupError):
+                if self._identity(base) is None:
+                    return paths
+                raise _Unsettled("process threads vanished while process remains") from None
+            if not tids:
+                return paths
+            for tid in tids:
                 thread = f"{base}/task/{tid}"
                 paths |= self._settled(thread, lambda thread=thread: self._read_process(thread, threads=False))
-        return paths
+            # A thread started after the listing may be the only one left holding a path: list again until none is new.
+            read |= tids
+        raise _Unsettled("process keeps starting threads")
 
     def _same_process(self, base: str, before: ProcIdentity) -> ProcIdentity | None:
         """The current identity, None once the process is gone; a reused pid is read again from the start."""
@@ -160,7 +170,7 @@ class ProcProcesses:
                 raise ValueError("invalid process identity")
         except (ValueError, IndexError) as exc:
             raise IncompleteProcessScanError(f"cannot verify process state: {base}") from exc
-        return ProcIdentity(start=start, state=state, kthread=bool(flags & _PF_KTHREAD))
+        return ProcIdentity(start=start, state=state, kthread=bool(flags & _PF_KTHREAD), exiting=bool(flags & _PF_EXITING))
 
     @staticmethod
     def _mapped_files(maps: str) -> set[str]:

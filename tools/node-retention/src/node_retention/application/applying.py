@@ -7,10 +7,18 @@ from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
+from node_retention.application import image_use
 from node_retention.application.build_outputs import prune_build_output
 from node_retention.application.cache_marker import read_cache_marker
-from node_retention.application.metrics import CHECK_FILE, RUN_FILE, render_metrics, render_run_metrics
-from node_retention.application.planning import Ports
+from node_retention.application.metrics import (
+    APPLY_FILE,
+    CHECK_FILE,
+    RUN_FILE,
+    render_apply_metrics,
+    render_metrics,
+    render_run_metrics,
+)
+from node_retention.application.planning_types import Ports
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.config import Settings
 from node_retention.domain.errors import (
@@ -20,7 +28,9 @@ from node_retention.domain.errors import (
     SourceCustodyUnknownError,
     TreeChangedError,
 )
+from node_retention.domain.images import ImageRecord, named_in
 from node_retention.domain.models import (
+    DOCKER_ACTIONS,
     Candidate,
     Category,
     Manifest,
@@ -29,11 +39,14 @@ from node_retention.domain.models import (
     Plan,
 )
 from node_retention.domain.ports import Ledger, Publisher
-from node_retention.domain.rules import in_use, job_lanes
+from node_retention.domain.rules import in_use, job_lanes, unfinished_job_texts
 
 
 def iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_MAX_IMAGE_FAILURES = 2
 
 
 class Applier:
@@ -41,6 +54,7 @@ class Applier:
         self._s = settings
         self._p = ports
         self._ledger = ledger
+        self._image_failures = 0
         self._pub = publisher
         self._what = "retention-apply"
 
@@ -112,6 +126,10 @@ class Applier:
                 owner_notice_paths=len(plan.owner_notices),
             ),
         )
+        if what == "retention-apply" and not plan.root_only:
+            # Only the full run cleans Docker; tmpfs and root-floor runs must not look like one.
+            used = p.fs.used_percent(p.docker.data_root())
+            self._pub.publish(APPLY_FILE, render_apply_metrics(s, now=manifest.finished_at, docker_used_percent=used))
         return manifest
 
     def _note_tree_gc(self, run_id: str, pid: int, manifest: Manifest) -> None:
@@ -164,6 +182,11 @@ class Applier:
                 if self._image_guard_failed(entry):
                     return
                 self._remove_planned_image(entry, c)
+            elif c.action == "docker_image_remove":
+                if self._docker_silent(entry) or self._io_saturated(entry) or self._image_guard_failed(entry):
+                    return
+                self._remove_unused_image(entry, c)
+                self._image_failures = 0
             elif c.action == "prune_stale_files":
                 if self._unsafe(entry, c, whole_path_resolves=True):
                     return
@@ -175,14 +198,17 @@ class Applier:
                 if not unsafe():
                     prune_build_output(self._s, self._p, entry, unsafe)
             elif c.action == "docker_builder_prune":
-                entry.freed_bytes = self._p.docker.prune_build_cache(self._s.docker_build_cache_days * 24)
+                entry.freed_bytes = self._p.docker.prune_build_cache(round(c.age_seconds / 3600))
                 entry.outcome = Outcome.DELETED
             else:
                 self._remove_path(entry, c)
         except ImageLookupError as exc:
             entry.outcome = Outcome.FAILED
             entry.detail = f"ImageLookupError: {exc}"
-            raise
+            # One tagged image whose state is unknown stays and is reported; it does not stop the other entries.
+            if c.action != "docker_image_remove":
+                raise
+            self._image_failures += 1
         except TreeChangedError as exc:
             # An entry vanished while the tree was re-read before removal: it is in use, so it stays.
             entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, f"changed during the removal checks: {exc}"
@@ -219,7 +245,7 @@ class Applier:
         p = self._p
         path = (
             p.docker.data_root()
-            if candidate.action in ("docker_image_prune", "docker_builder_prune")
+            if candidate.action in DOCKER_ACTIONS
             else candidate.path
         )
         try:
@@ -250,6 +276,57 @@ class Applier:
         # can affect the measured free-space change, so never count this observation as attributed reclaimed bytes.
         entry.observed_filesystem_delta_bytes = self._p.fs.free_bytes(root) - before
         entry.detail = "exact image ID removal verified; attributable reclaimed bytes unavailable"
+
+    def _docker_silent(self, entry: ManifestEntry) -> bool:
+        """After two failures in a row the rest is not tried: a hung daemon would use up the run call by call."""
+        if self._image_failures < _MAX_IMAGE_FAILURES:
+            return False
+        entry.outcome, entry.detail = Outcome.FAILED, "not tried: Docker failed on the images before it"
+        return True
+
+    def _io_saturated(self, entry: ManifestEntry) -> bool:
+        """Keep the image while host I/O is saturated or unknown; every later one is asked again."""
+        full, limit = self._p.pressure.full_avg10(), self._s.image_max_io_full_percent
+        if full is not None and full <= limit:
+            return False
+        entry.outcome = Outcome.SKIPPED_IO_PRESSURE
+        entry.detail = "I/O pressure cannot be read" if full is None else f"full I/O pressure {full:g} % over {limit:g} %"
+        return True
+
+    def _remove_unused_image(self, entry: ManifestEntry, candidate: Candidate) -> None:
+        image_id, docker = candidate.image_id, self._p.docker
+        if image_id is None or not candidate.image_refs:
+            raise ImageLookupError("image candidate lacks the exact planned immutable ID or tags")
+        # The plan may be minutes old: a service, job or container may have picked the image up since.
+        services = self._p.services.service_images()
+        record = ImageRecord(
+            image_id=image_id,
+            tags=tuple(candidate.image_refs),
+            digests=tuple(candidate.image_digests),
+            size_bytes=candidate.size_bytes,
+            placed_at=None,
+        )
+        if services is None or services.uses(record):
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "service use changed or became unknown after planning"
+            return
+        if named_in(record, unfinished_job_texts(self._p.jobs.rows(), self._p.procs.is_alive)) is not None:
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "a job names the image since the plan was made"
+            return
+        use = image_use.load(self._s)
+        gate = min(self._s.image_unused_days, self._s.image_unused_pressure_days) * 86400
+        if use is None or self._p.clock.now() - use.seen.get(image_id, 0.0) < gate:
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "image use since the plan is recent or unknown"
+            return
+        root = docker.data_root()
+        before = self._p.fs.free_bytes(root)
+        if not docker.remove_unused_image(image_id, candidate.image_refs):
+            entry.outcome = Outcome.SKIPPED_RECENT
+            entry.detail = "image is gone, in use or tagged differently since the plan was made"
+            return
+        entry.outcome = Outcome.DELETED
+        entry.observed_filesystem_delta_bytes = self._p.fs.free_bytes(root) - before
+        entry.detail = "exact image removal verified; attributable reclaimed bytes unavailable"
+        self._p.pressure.settle(self._s.image_pause_seconds)
 
     def _remove_path(self, entry: ManifestEntry, c: Candidate) -> None:
         p = self._p

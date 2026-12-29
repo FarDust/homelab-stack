@@ -22,7 +22,12 @@ class Category(StrEnum):
     CI_JOB = "ci-job-ended"
     BUILD_OUTPUT = "build-output"
     DOCKER_IMAGES = "docker-dangling-images"
+    DOCKER_UNUSED_IMAGES = "docker-unused-images"
     DOCKER_BUILD_CACHE = "docker-build-cache"
+
+
+# Actions whose bytes live on the filesystem of Docker's data root.
+DOCKER_ACTIONS = ("docker_image_prune", "docker_image_remove", "docker_builder_prune")
 
 
 class TreeStats(BaseModel):
@@ -69,7 +74,12 @@ class Candidate(BaseModel):
 
     category: Category
     action: Literal[
-        "remove_path", "prune_stale_files", "prune_build_output", "docker_image_prune", "docker_builder_prune"
+        "remove_path",
+        "prune_stale_files",
+        "prune_build_output",
+        "docker_image_prune",
+        "docker_image_remove",
+        "docker_builder_prune",
     ]
     path: str
     size_bytes: int = Field(ge=0)
@@ -85,6 +95,9 @@ class Candidate(BaseModel):
     kept: list[str] = Field(default_factory=list)
     # Only an exact image from the plan may be removed. Old aggregate manifests have no ID and are read-only.
     image_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    # `docker_image_remove` only: every tag the image had when planned, and the registry digests to pull it again.
+    image_refs: list[str] = Field(default_factory=list)
+    image_digests: list[str] = Field(default_factory=list)
 
 
 class OutputPartition(BaseModel):
@@ -177,6 +190,7 @@ class Outcome(StrEnum):
     SKIPPED_MISSING = "skipped-missing"
     SKIPPED_RUNNING_JOB = "skipped-running-job"
     SKIPPED_UNSAFE = "skipped-unsafe-path"
+    SKIPPED_IO_PRESSURE = "skipped-io-pressure"
     SKIPPED_UNPRESERVED_SOURCE = "skipped-unpreserved-source"
     SKIPPED_UNREPRODUCIBLE_SOURCE = "skipped-unreproducible-source"
     FAILED = "failed"

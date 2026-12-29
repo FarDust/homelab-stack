@@ -71,6 +71,13 @@ class Settings(BaseSettings):
     # (docs/adr/node_disk_retention_adr.md, "Stray tmpfs entries"). Directories only; an empty value disables the rule.
     shm_stray_root: Path | None = Path("/dev/shm")
     shm_stray_hours: float = Field(default=48.0, ge=25.0)
+    # A read protects a tree for this long only, once its last write is older than the window that applies to it: a scan
+    # that reads every file would otherwise keep the tree for ever. At least 25 h where the mount records only the first
+    # read of a day (`relatime`), because a recent read is not visible there
+    # ("Reads and forged times (0.21.0)").
+    shm_read_protect_hours: float = Field(default=12.0, ge=1)
+    # Job trees a person asked to keep for now; put the owner and the review date beside it in the private settings.
+    shm_job_keep_names: list[str] = []
     shm_stray_keep_names: list[str] = ["agent-jobs", "lt-*", "sem.*"]
     # Regenerable subtrees inside a tmpfs tree that source custody keeps (a bare repository, unpushed refs): swap-backed
     # pages of venvs and test scratch are the bulk of what such trees hold, and `uv sync` or the next run rebuilds them.
@@ -91,6 +98,24 @@ class Settings(BaseSettings):
     guard_futile_backoff_hours: float = Field(default=6.0, ge=0)
     guard_futile_drop_mib: int = Field(default=512, ge=0)
     docker_build_cache_days: int = 7
+
+    # Unused tagged images (docs/adr/node_disk_retention_adr.md, "Unused tagged images (0.21.0)"). The shorter ages
+    # apply while Docker's filesystem is at least this full; the run then stops when host I/O is saturated.
+    docker_pressure_percent: float = Field(default=85.0, gt=0, le=100)
+    docker_build_cache_pressure_days: int = Field(default=1, ge=1)
+    image_unused_enabled: bool = True
+    image_unused_days: float = Field(default=14.0, ge=1)
+    image_unused_pressure_days: float = Field(default=3.0, ge=1)
+    image_max_io_full_percent: float = Field(default=30.0, gt=0, le=100)
+    image_pause_seconds: float = Field(default=5.0, ge=0)
+    # An image with any tag that matches stays, whatever its age. `retained-*` are the tags of the maintenance job
+    # (stacks/main/configs/maintenance/image-retention.sh). Node-specific names go in the private settings, added to
+    # these, never instead of them.
+    image_keep_globs: list[str] = ["*:retained-*"]
+    # JSON written by tools/open-prs-feed from the Swarm manager; missing or older than the limit means unknown, and
+    # every tagged image then stays.
+    service_images_file: Path | None = None
+    service_images_max_age_hours: float = Field(default=2.0, gt=0)
 
     # Fixed-size volumes that hold pytest owned scratch (`HEADLESS_PYTEST_SCRATCH_ROOT`, for example an LV mounted at
     # `/ps`). Direct children named `run-<pid>-<random>` whose pid is dead go after `pytest_scratch_dead_hours`;
@@ -157,6 +182,11 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_disables_strays(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("image_keep_globs")
+    @classmethod
+    def _retained_tags_always_stay(cls, globs: list[str]) -> list[str]:
+        return list(dict.fromkeys(["*:retained-*", *globs]))
 
     @field_validator("shm_regenerable_names")
     @classmethod
