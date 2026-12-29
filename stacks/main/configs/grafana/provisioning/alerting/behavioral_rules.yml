@@ -1157,7 +1157,7 @@ groups:
         for: 1m
         annotations:
           summary: "OpenBao is sealed"
-          description: "Every credential read through the Trust Agent fails until the store is unsealed. Unseal it with the canonical command, then look for the task restart that caused it."
+          description: "The store has answered as sealed for more than 1 minute, so every credential read through the Trust Agent fails. Unseal it with the canonical command, then look for the task restart that caused it. To seal it on purpose, scale the unsealer to 0 first, or it can open the store again."
           runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md
         labels:
           tier: core
