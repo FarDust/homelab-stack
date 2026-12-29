@@ -13,6 +13,7 @@ from node_retention.domain.rules import FINISHED_EVENTS, JOB_PATH_FIELDS, is_wit
 class NamedTree:
     ended_at: float | None  # when the last job that named the tree ended; None while one is not over or its end is unknown
     lanes: frozenset[str]  # every lane whose jobs named it
+    open_pids: frozenset[int | None] = frozenset()  # processes of its jobs without a last row `end` or `refused`; None: unknown
 
 
 def named_trees(rows: list[dict[str, object]], roots: tuple[str, ...]) -> dict[str, NamedTree]:
@@ -41,7 +42,12 @@ def named_trees(rows: list[dict[str, object]], roots: tuple[str, ...]) -> dict[s
         times = [_ended_at(last[job]) for job in jobs]
         known = [ts for ts in times if ts is not None]
         ended_at = max(known) if len(known) == len(times) else None
-        found[tree] = NamedTree(ended_at=ended_at, lanes=frozenset(lanes.get(tree, ())))
+        still_open = [last[job].get("pid") for job in jobs if last[job].get("event") not in FINISHED_EVENTS]
+        found[tree] = NamedTree(
+            ended_at=ended_at,
+            lanes=frozenset(lanes.get(tree, ())),
+            open_pids=frozenset(pid if isinstance(pid, int) else None for pid in still_open),
+        )
     return found
 
 

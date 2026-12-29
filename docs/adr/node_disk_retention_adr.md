@@ -1250,3 +1250,22 @@ of a service that needs them.
 A `task-history-limit` of 0 would drop the copies at once, before the logs are known to be stored, on every node.
 
 **Verification.** `tests/test_stopped_tasks.py`.
+
+## Released tmpfs trees (0.24.0)
+
+**Context.** Fifty-seven finished full test runs left 2.3 GB in `/dev/shm/pc-full-*`, partly swapped out. Each holds a bare copy of the tested
+commit without a remote, so source custody keeps it for ever: from the node nobody can see that the commit is stored elsewhere.
+
+**Decision.** `NODE_RETENTION_SHM_RELEASE` holds one JSON record: who released the trees, where the receipts are, when that was checked, an
+end date, and for each tree its exact name and tested commit. A named tree goes without the custody check and without a second evidence copy.
+These rules still apply: it belongs to this user, no process, container or running job uses it, no job that named it is still open and none of their lanes has a job
+running, a detached `HEAD` of its repository is the commit of the record, and nothing in it changed since the check began (`verified_at`), by write time and by change time, both
+in the plan and again just before the removal. Reads do not count, because the check itself reads every file.
+
+**Limits.** The tool cannot verify the claim; it is the word of the person who signs the record. That is why only `pc-full-*` names are accepted, no
+globs, and a record lives at most 14 days. An invalid record stops every command. The rule can go once the test runner removes its own folder.
+
+**Alternatives.** Widening the allowed roots of the deletion tool on the node was rejected: that guard protects more than these trees. Asking the Git
+host from the node would need a credential there.
+
+**Verification.** `tests/test_released_trees.py`.

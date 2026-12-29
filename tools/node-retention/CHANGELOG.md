@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.0
+
+- tmpfs: `NODE_RETENTION_SHM_RELEASE` names finished `pc-full-*` trees that a person released after storing their commits and
+  receipts elsewhere. They go although they hold a repository copy, unless something uses them or wrote to them since the
+  check. A release ends at most 14 days after that check.
+
 ## 0.23.0
 
 - Remove the stopped copies that Swarm leaves behind after it replaces a task: at least an hour after the copy stopped, once a

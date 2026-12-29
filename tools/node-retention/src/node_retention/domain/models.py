@@ -40,6 +40,7 @@ class TreeStats(BaseModel):
     size_bytes: int = Field(ge=0)
     newest_mtime: float
     newest_atime: float
+    newest_ctime: float = 0.0  # newest change of any entry, the root and directories included
     # A Unix socket is a live IPC endpoint (tmux, ssh-agent, language servers): its holder is not visible as an
     # open path in /proc/<pid>/fd, so a tree that contains one is treated as in use.
     has_socket: bool = False
@@ -96,6 +97,9 @@ class Candidate(BaseModel):
     cache_marker: CacheMarker | None = None
     # Whole tmpfs trees: copy the evidence files to disk first; a failed copy keeps the tree.
     save_evidence: bool = False
+    # A released tmpfs tree: a person checked its commits and receipts at this time. A later write keeps it.
+    released_ts: float | None = None
+    released_commit: str | None = None
     # `prune_build_output` only: the exact paths to remove below `path`, and the artifacts that stay.
     removals: list[str] = Field(default_factory=list)
     kept: list[str] = Field(default_factory=list)
