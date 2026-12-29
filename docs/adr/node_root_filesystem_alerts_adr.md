@@ -30,6 +30,17 @@ The storage node keeps `/var/lib/docker` on its own disk (492 GB, 92 percent use
 
 The disk had 41 GB free that day and 38 GB at its lowest of the previous seven days. A percentage rule would page all the time, because the disk runs near 90 percent by design. 25 GB is several image pulls plus a CI build cache; at 10 GB one large pull can fill the disk. The 30-minute wait of the warning lets a build finish and be pruned. The rules name the storage node because on the GPU node the same mountpoint is covered by its own disk budget.
 
+### Fast rules for a disk that fills in minutes (2026-12-29)
+
+On 2026-12-29 the root filesystem of the storage node went from 3.9 GB free to 0.35 GB in 4 minutes, while a job copied a 3.6 GB repository, and came back 2 minutes later. The 4 GB rule waits 10 minutes, so it stayed silent. Two more rules in the same group wait 1 minute:
+
+| Rule | Condition | For | Labels |
+| --- | --- | --- | --- |
+| `node_root_fs_emergency_free_bytes` | `/` under 2.5 GB free, every node | 1 m | `severity=critical`, `tier=core`, `service=host-resources` |
+| `docker_data_fs_emergency_free_bytes` | `/var/lib/docker` of the storage node under 5 GB free | 1 m | `severity=critical`, `tier=core`, `service=host-resources` |
+
+They fire together with the 10-minute rules on purpose: the slow rule says that space is short, the fast one says that a writer must be stopped now. With the 1-minute evaluation and the 30-second group wait a message leaves within about 3 minutes. A faster writer than the one above can still win; the job that writes must check the free space first.
+
 ## Alternatives
 
 - Prometheus alert rules with the standalone Alertmanager: rejected by the ingress ADR (a second routing surface).
