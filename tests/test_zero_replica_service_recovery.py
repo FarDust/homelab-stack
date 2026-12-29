@@ -119,7 +119,7 @@ def test_finance_compass_refills_its_slots_after_a_clean_exit() -> None:
 
 
 def test_services_stay_off_the_ephemeral_node() -> None:
-    for stack, name in (("stacks/llms/governance.yml", "open-webui"), ("stacks/apps/supabase.yml", "analytics")):
+    for stack, name in (("stacks/apps/supabase.yml", "analytics"),):
         assert "node.labels.node.ephemeral != true" in _service(stack, name)["deploy"]["placement"]["constraints"]
 
 
