@@ -2,70 +2,30 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from node_retention.application.build_outputs import BuildOutputPolicy, UnobservedBuildOutputs
+from node_retention.application.build_outputs import BuildOutputPolicy
 from node_retention.application.floor_step_down import FloorStepDown
+from node_retention.application.image_retention import UnusedImagePolicy, under_pressure
+from node_retention.application.planning_types import (
+    Ports,
+    UnknownPullRequests,
+    UnobservedCustody,
+    UnobservedProvenance,
+)
 from node_retention.application.pytest_scratch import PytestScratchPolicy
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.application.shm_trees import ShmTreePolicy
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
-from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
-from node_retention.domain.models import Candidate, Category, OwnerNotice, Plan, Skipped, TreeProvenance
-from node_retention.domain.ports import (
-    BuildOutputs,
-    Clock,
-    Docker,
-    FileSystem,
-    JobLedger,
-    OpenPullRequests,
-    Processes,
-    SourceCustody,
-    TreeProvenanceProbe,
-)
-from node_retention.domain.rules import OpenPrs, in_use, is_within, matches_any, name_matches_any
+from node_retention.domain.errors import IncompleteTreeError
+from node_retention.domain.models import DOCKER_ACTIONS, Candidate, Category, OwnerNotice, Plan, Skipped
+from node_retention.domain.rules import in_use, is_within, matches_any, name_matches_any
+
+__all__ = ["Planner", "Ports", "UnknownPullRequests", "UnobservedCustody", "UnobservedProvenance"]
 
 HOUR = 3600.0
 DAY = 86400.0
-
-
-class UnknownPullRequests:
-    """Default answer when nothing reports open PRs: unknown, so every PR-tied dir is kept by the step-down."""
-
-    def open_prs(self) -> OpenPrs | None:
-        return None
-
-
-class UnobservedCustody:
-    """Default when no custody adapter is wired: custody is unknown, so no tmpfs tree is ever a candidate.
-
-    The production composition root (`cli._ports`) wires `GitCustody`; `tests/test_shm_custody.py` pins that wiring.
-    """
-
-    def unpreserved_work(self, path: str) -> str | None:
-        raise SourceCustodyUnknownError("no source custody adapter is configured")
-
-
-class UnobservedProvenance:
-    """Default when no provenance adapter is wired: unknown, so the step-down never takes a ci-job dir."""
-
-    def inspect(self, path: str) -> TreeProvenance:
-        raise SourceCustodyUnknownError("no tree provenance adapter is configured")
-
-
-@dataclass(frozen=True)
-class Ports:
-    fs: FileSystem
-    procs: Processes
-    docker: Docker
-    clock: Clock
-    jobs: JobLedger
-    prs: OpenPullRequests = field(default_factory=UnknownPullRequests)
-    custody: SourceCustody = field(default_factory=UnobservedCustody)
-    provenance: TreeProvenanceProbe = field(default_factory=UnobservedProvenance)
-    outputs: BuildOutputs = field(default_factory=UnobservedBuildOutputs)
 
 
 class Planner:
@@ -181,7 +141,7 @@ class Planner:
 
     def _on_root(self, cand: Candidate) -> bool:
         """True when deleting `cand` frees space on the floor's filesystem (same `st_dev` as `root_mount`)."""
-        if cand.action in ("docker_image_prune", "docker_builder_prune"):
+        if cand.action in DOCKER_ACTIONS:
             return self._docker_on_root()
         return self._path_on_root(cand.path)
 
@@ -203,7 +163,9 @@ class Planner:
         return self._docker_root_on_root
 
     def _root_bytes(self) -> int:
-        return sum(c.size_bytes for c in self.candidates if self._on_root(c))
+        # Tagged images share layers and may be skipped on I/O pressure: their sizes promise nothing to the floor.
+        firm = (c for c in self.candidates if c.action != "docker_image_remove")
+        return sum(c.size_bytes for c in firm if self._on_root(c))
 
     # -- selection helpers -------------------------------------------------------------
 
@@ -411,7 +373,7 @@ class Planner:
         return used
 
     def _docker(self, *, root_only: bool = False) -> None:
-        d, days = self._p.docker, self._s.docker_build_cache_days
+        d = self._p.docker
         # A drifted or missing protected image blocks every image prune and is reported as a failure.
         self._image_violations = protected_image_violations(self._s, d)
         if root_only and not self._docker_on_root():
@@ -423,6 +385,7 @@ class Planner:
                 )
             )
             return
+        pressure = under_pressure(self._s, self._p)
         dangling = d.dangling_images()
         if self._image_violations:
             for line in self._image_violations:
@@ -444,6 +407,9 @@ class Planner:
                 )
                 for row in dangling
             )
+            policy = UnusedImagePolicy(self._s, self._p, self.skipped, self._now, pressure=pressure)
+            self.candidates.extend(policy.candidates())
+        days = self._s.docker_build_cache_pressure_days if pressure else self._s.docker_build_cache_days
         cache = d.build_cache_reclaimable()
         if cache > 0:
             self.candidates.append(

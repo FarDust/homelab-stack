@@ -1092,3 +1092,71 @@ same-context composition, strict errors and the absence of broad fallback. `test
 exercises exact planned IDs, later arrivals, concurrent ownership, failure custody, and root-guard selection on both
 types of filesystem. Native verification uses the scoped read-only Engine request and the existing scheduler's real
 resource budget, without a live prune or a whole-daemon comparison during contention.
+
+## Unused tagged images (0.21.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Docker's filesystem on a build worker reached 99 % while its scheduled cleaners ran on time and freed
+nothing. Each cleaner handled only untagged images: this package by design, the maintenance job by its `until` filter on
+dangling images, and an older host script only when more than 50 containers were stopped. No mechanism owned tagged images
+that nothing uses. A pressure-based replacement of the host script had been installed on one other node only.
+
+**Decision.** This package owns them. `apply` proposes an exact image ID with its exact tags when all of this holds:
+
+1. no tag matches `image_keep_globs`. `*:retained-*` is always part of it: those tags are written by the maintenance job
+   ([image retention](deploy_source_binding_and_image_retention_adr.md)) on the newest three images of each repository, and
+   on managers on the service images. The two mechanisms stay apart: that job decides what is held, this one removes the rest;
+2. no container, running or stopped, uses it;
+3. it has a registry digest. An image without one may exist only on this node;
+4. the node was watched without a break for the whole age gate, and the image arrived, and was last seen under a
+   container, before it: 14 days, or 3 days while the filesystem is at
+   least 85 % full. Arrival is the time Docker wrote the image's config file in its store, because `LastTagTime` stays at
+   zero for a pulled image and the creation date is the publisher's. Docker keeps no last-use time, so the guard notes the
+   images of present containers every 10 minutes (`image-use.json` in the state directory). A gap over 2 hours, or a lost
+   record, starts a new watch, so nothing is removed in the first 3 days after an installation;
+5. a fresh feed of Swarm service specs exists and neither a current nor a previous spec names the image. A worker cannot
+   read specs, so [the feed](open_prs_feed_adr.md) brings them. `PreviousSpec` can hold the same image after a
+   configuration-only update; the three retained images of the repository then still hold the previous release;
+6. no running or waiting job of the ledger names it by tag, digest, ID or, for `latest`, repository;
+7. the repository of every tag still serves the digest, so a pulled image with a local alias stays: asked by this node, or listed by the feed for registries it has no login for.
+
+An unknown answer keeps the image, and `plan` lists the reason. Extra tags go by name and the last one by ID, never with force, so
+Docker itself refuses when a container or a new name appears; tags already taken are then given back. An image in an unknown
+state is reported as failed and the run goes on. Each removal first reads the
+host's `full` I/O pressure and is skipped above 30 %. The manifest holds tags and digests before anything is removed. The
+build cache age falls to one day under the same pressure.
+
+**Alternatives.** `docker image prune -a` with a filter knows only the creation date, and cannot see services, jobs or
+registries. A second script on the node repeats the condition that caused this. An SSH key from the worker to a manager
+gives a build node access to the control plane.
+
+**Consequences.** A service deployed after the last feed is not seen for up to 2 hours, and an extra tag that a build moves in
+the instant between its check and its removal is removed with it; both cost a pull or a rebuild. A removed image costs one pull at its next use. A container that lives between two guard runs is not
+noted. Local builds without a digest are never removed here; their owners remove them. `NodeRetentionDockerStillFull`
+fires when a run ends and the disk is still above the level, which means the rest is protected or in use.
+
+**Verification.** `tests/test_unused_images.py` covers each keep rule, both ages, changes after planning, I/O stops, refused
+removals and the adapters. The alert is covered by `tests/prometheus`.
+
+## Reads and forged times (0.21.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** The tmpfs collector ran every 10 minutes and removed nothing while about 60 finished trees stayed for up to a
+week. Idle time was the newest of the last write and the last read, and files 33 to 159 hours old had all been read 2 or 8
+hours before. A 48 h window that every scan of the node restarts never ends. One tree held files dated two thousand days ahead
+by a test, so its idle time was always zero. Strays with one root-owned file were passed over without a reason.
+
+**Decision.** Once a tree's last write is older than its window (24 h for job trees, 48 h for strays), a read protects it for
+`shm_read_protect_hours` (12 h) instead of the whole window. Where the mount records only the first read of a day
+(`relatime`), the limit is at least 25 h, because a later read is not visible. Open files, mounts, running jobs and source custody still protect
+it at any age. A read or write time more than 5 minutes ahead counts as the entry's change time, which cannot be set. A stray
+the user owns is collected when the files below belong to the user or to root, as its own containers leave them; any other
+owner keeps the tree and is listed. A thread past the start of its exit has no links in `/proc`, holds nothing, and no longer
+aborts the whole run as an unreadable process. `shm_job_keep_names` holds a job tree by name, with owner and review date in the settings.
+
+**Alternatives.** Ignoring reads would remove a tree that a job only reads between two steps. A shorter window for all trees
+would also shorten it for trees still being written.
+
+**Verification.** `tests/test_shm_reads_and_forged_times.py`.

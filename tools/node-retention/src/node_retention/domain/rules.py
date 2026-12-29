@@ -186,6 +186,23 @@ def running_job_paths(rows: list[dict[str, object]], is_alive: Callable[[int], b
     return held
 
 
+def unfinished_job_texts(rows: list[dict[str, object]], is_alive: Callable[[int], bool]) -> list[str]:
+    """Every text of the jobs that run or wait for admission: they may name an image they are about to start."""
+    last: dict[str, list[dict[str, object]]] = {}
+    for row in rows:
+        job_id = row.get("id")
+        # A note may come from another, finished process; it says nothing about the job.
+        if isinstance(job_id, str) and job_id and row.get("event") != "note":
+            last.setdefault(job_id, []).append(row)
+    texts: list[str] = []
+    for job in last.values():
+        pid = job[-1].get("pid")
+        if job[-1].get("event") in FINISHED_EVENTS or (isinstance(pid, int) and not is_alive(pid)):
+            continue
+        texts += [value for row in job for value in row.values() if isinstance(value, str)]
+    return texts
+
+
 def job_lanes(rows: list[dict[str, object]], is_alive: Callable[[int], bool]) -> tuple[set[str], set[str]]:
     """Return (every lane named by the ledger, lanes with a job running).
 

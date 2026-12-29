@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from node_retention.adapters.docker_cli import DockerCli
 from node_retention.adapters.docker_engine import DockerEngineBuildCache
 from node_retention.adapters.git_custody import GitCustody
 from node_retention.adapters.handle_tree import LinuxTargetInventory
+from node_retention.adapters.io_pressure import ProcIoPressure
 from node_retention.adapters.local import (
     JsonlLedger,
     LocalFileSystem,
@@ -31,16 +33,19 @@ from node_retention.adapters.open_prs import OpenPrsFile
 from node_retention.adapters.proc_processes import ProcProcesses
 from node_retention.adapters.procfs.namespaces import LinuxNamespaces
 from node_retention.adapters.procfs.references import ThreadReferences
+from node_retention.adapters.service_images import ServiceImagesFile
 from node_retention.adapters.textfile import TextfilePublisher
 from node_retention.adapters.tree_provenance import WalkTreeProvenance
-from node_retention.application import guard_backoff, skip_summary
+from node_retention.application import guard_backoff, image_use, skip_summary
 from node_retention.application.applying import Applier
 from node_retention.application.handle_scan import HandleScanner, HandleStatus
 from node_retention.application.metrics import (
     CHECK_FILE,
+    DOCKER_FILE,
     RUN_FILE,
     SHM_ATTEMPT_FILE,
     SHM_SUCCESS_FILE,
+    render_docker_metrics,
     render_metrics,
     render_run_metrics,
     render_shm_attempt_metrics,
@@ -50,7 +55,7 @@ from node_retention.application.namespaces import NamespaceInspector
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.safety import protected_image_violations
 from node_retention.config import Settings
-from node_retention.domain.errors import ImageLookupError
+from node_retention.domain.errors import ImageLookupError, MountScanError
 from node_retention.domain.models import Plan
 from node_retention.domain.ports import JobLedger
 from node_retention.inspection_settings import InspectionSettings
@@ -115,6 +120,8 @@ def _ports(settings: Settings) -> Ports:
         custody=GitCustody(),
         provenance=WalkTreeProvenance(),
         outputs=LocalBuildOutputs(),
+        services=ServiceImagesFile(settings.service_images_file, settings.service_images_max_age_hours * 3600, clock),
+        pressure=ProcIoPressure(),
     )
 
 
@@ -305,6 +312,21 @@ def _images_ok(settings: Settings, ports: Ports) -> bool:
     return not found
 
 
+def _watch_docker(settings: Settings, ports: Ports, publisher: TextfilePublisher) -> bool:
+    """Publish Docker's disk use and note the images under containers now; False when Docker cannot answer."""
+    try:
+        used = ports.fs.used_percent(ports.docker.data_root())
+        # With the rule off the feed is not needed, so its absence is not a fault.
+        feed_ok = not settings.image_unused_enabled or ports.services.service_images() is not None
+        publisher.publish(DOCKER_FILE, render_docker_metrics(settings, used_percent=used, feed_ok=feed_ok))
+        if settings.image_unused_enabled:
+            image_use.record(settings, ports.docker.container_image_ids(), ports.clock.now())
+    except (ImageLookupError, MountScanError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        err.print(f"[bold red]docker watch failed: {type(exc).__name__}: {exc}[/]")
+        return False
+    return True
+
+
 @app.command()
 def guard(
     as_json: JsonFlag = False,
@@ -325,6 +347,7 @@ def guard(
         CHECK_FILE,
         render_metrics(settings, free_bytes=free, now=ports.clock.now(), images_ok=_images_ok(settings, ports)),
     )
+    docker_ok = _watch_docker(settings, ports, publisher)
     # Scheduled deployments use the dedicated collector; preserve manual CLI behavior.
     # See docs/adr/node_disk_retention_adr.md, "Single scheduled tmpfs collector".
     shm_failed = False
@@ -345,5 +368,5 @@ def guard(
     else:
         err.print(f"[yellow]root free {_gib(free)} is under the floor {_gib(settings.floor_bytes)}; pruning[/]")
         _apply(settings, as_json=as_json, root_only=True)
-    if shm_failed:
+    if shm_failed or not docker_ok:
         raise typer.Exit(code=1)

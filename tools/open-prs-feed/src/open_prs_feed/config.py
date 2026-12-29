@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     detail_file: str = "open-prs.detail.json"
     gh_command: list[str] = Field(default_factory=lambda: ["gh"], min_length=1)
     ssh_command: list[str] = Field(default_factory=lambda: ["ssh"], min_length=1)
+    # `publish-service-images`: SSH alias of a Swarm manager, and the Artifact Registry repositories whose digests the
+    # consumer node has no login for.
+    swarm_manager: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][\w.@-]*$")
+    registry_repositories: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    service_images_file: str = "service-images.json"
+    gcloud_command: list[str] = Field(default_factory=lambda: ["gcloud"], min_length=1)
+    registry_timeout_s: float = Field(default=120.0, gt=0)
     limit: int = Field(default=500, ge=2)
     gh_timeout_s: float = Field(default=60.0, gt=0)
     ssh_timeout_s: float = Field(default=60.0, gt=0)
@@ -36,7 +43,7 @@ class Settings(BaseSettings):
     # Fewest repositories an owner query must return; catches a gh login that silently lost private-repo scope.
     min_owner_repos: int = Field(default=1, ge=1)
 
-    @field_validator("owners", "repos", mode="before")
+    @field_validator("owners", "repos", "registry_repositories", mode="before")
     @classmethod
     def _split(cls, v: object) -> object:
         if isinstance(v, str):
@@ -63,7 +70,7 @@ class Settings(BaseSettings):
             raise ValueError("owners repeat")
         return v
 
-    @field_validator("numbers_file", "detail_file")
+    @field_validator("numbers_file", "detail_file", "service_images_file")
     @classmethod
     def _plain_name(cls, v: str) -> str:
         if not v or "/" in v or "\\" in v or v.startswith("."):
@@ -74,8 +81,8 @@ class Settings(BaseSettings):
     def _paths(self) -> Settings:
         if not self.owners and not self.repos:
             raise ValueError("set OPEN_PRS_FEED_OWNERS or OPEN_PRS_FEED_REPOS (or both)")
-        if self.numbers_file == self.detail_file:
-            raise ValueError("numbers_file and detail_file must differ")
+        if len({self.numbers_file, self.detail_file, self.service_images_file}) != 3:
+            raise ValueError("numbers_file, detail_file and service_images_file must differ")
         if self.ssh_host is not None and (not self.ssh_host or self.ssh_host.startswith("-")):
             raise ValueError("ssh_host must be a host or ~/.ssh/config alias, not empty or an option")
         if self.ssh_forced_command and self.ssh_host is None:

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `tools/node-retention` 0.21.0 removes unused tagged images by age and disk pressure, and collects tmpfs trees that a
+  daily scan kept alive. `tools/open-prs-feed` 0.3.0 publishes the service images it needs. New alert
+  `NodeRetentionDockerStillFull`. See [the node retention ADR](docs/adr/node_disk_retention_adr.md).
+
 - 0.8.0: a user timer on the game node keeps the Pterodactyl game containers at a higher CPU weight than test containers; Open WebUI is no longer pinned off the ephemeral node until it can be moved with its image pre-pulled.
 
 - 0.7.2: finance-compass refills its slots after a clean exit; Neo4j starts as its own user, without the recursive ownership change, with a 300 s start period. Supabase analytics stays off the ephemeral node.

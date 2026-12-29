@@ -15,6 +15,10 @@ PROCESS_SCAN_ATTEMPTS = 3
 _PF_KTHREAD = 0x00200000
 
 
+# The kernel sets this before it drops the task's cwd, files and memory, and never clears it.
+_PF_EXITING = 0x4
+
+
 class ProcIdentity(NamedTuple):
     """What /proc/<pid>/stat says about a process.
 
@@ -25,11 +29,12 @@ class ProcIdentity(NamedTuple):
     start: int
     state: str
     kthread: bool
+    exiting: bool = False
 
     @property
     def linkless(self) -> bool:
-        """Kernel threads and zombies have no cwd or exe link by design."""
-        return self.kthread or self.state == "Z"
+        """Kernel threads, zombies and tasks past the start of their exit have no cwd or exe link by design."""
+        return self.kthread or self.state == "Z" or self.exiting
 
 
 class _Unsettled(Exception):
@@ -107,7 +112,7 @@ class ProcProcesses:
                 return paths
             raise _Unsettled("process mappings vanished while process remains") from None
         now = self._same_process(base, before)
-        if threads and now is not None and now.state == "Z" and not now.kthread:
+        if threads and now is not None and now.linkless and not now.kthread:
             # A leader that called pthread_exit reads Z while its other threads run, and its own cwd, fd and maps are
             # empty; as decided in docs/adr/node_disk_retention_adr.md ("Zombie thread-group leaders (0.14.4)").
             paths |= self._thread_paths(base)
@@ -160,7 +165,7 @@ class ProcProcesses:
                 raise ValueError("invalid process identity")
         except (ValueError, IndexError) as exc:
             raise IncompleteProcessScanError(f"cannot verify process state: {base}") from exc
-        return ProcIdentity(start=start, state=state, kthread=bool(flags & _PF_KTHREAD))
+        return ProcIdentity(start=start, state=state, kthread=bool(flags & _PF_KTHREAD), exiting=bool(flags & _PF_EXITING))
 
     @staticmethod
     def _mapped_files(maps: str) -> set[str]:

@@ -10,8 +10,39 @@ from node_retention.config import Settings
 
 CHECK_FILE = "node_retention.prom"
 RUN_FILE = "node_retention_run.prom"
+APPLY_FILE = "node_retention_apply.prom"
+DOCKER_FILE = "node_retention_docker.prom"
 SHM_SUCCESS_FILE = "node_retention_shm_success.prom"
 SHM_ATTEMPT_FILE = "node_retention_shm_attempt.prom"
+
+
+def render_apply_metrics(settings: Settings, *, now: float, docker_used_percent: float) -> str:
+    """End of the last full `apply` run, the only one that cleans Docker."""
+    host = settings.host
+    return (
+        "# HELP node_retention_apply_last_run_timestamp_seconds Unix time when the last full prune ended.\n"
+        "# TYPE node_retention_apply_last_run_timestamp_seconds gauge\n"
+        f'node_retention_apply_last_run_timestamp_seconds{{host="{host}"}} {int(now)}\n'
+        "# HELP node_retention_apply_docker_used_percent Used share of Docker's filesystem right after that run.\n"
+        "# TYPE node_retention_apply_docker_used_percent gauge\n"
+        f'node_retention_apply_docker_used_percent{{host="{host}"}} {docker_used_percent:.2f}\n'
+    )
+
+
+def render_docker_metrics(settings: Settings, *, used_percent: float, feed_ok: bool) -> str:
+    """Use of Docker's filesystem and the level at which the shorter image and build cache ages apply."""
+    host = settings.host
+    return (
+        "# HELP node_retention_docker_used_percent Used share of the filesystem that holds Docker's data root.\n"
+        "# TYPE node_retention_docker_used_percent gauge\n"
+        f'node_retention_docker_used_percent{{host="{host}"}} {used_percent:.2f}\n'
+        "# HELP node_retention_docker_pressure_percent Level at which the pressure ages apply.\n"
+        "# TYPE node_retention_docker_pressure_percent gauge\n"
+        f'node_retention_docker_pressure_percent{{host="{host}"}} {settings.docker_pressure_percent:g}\n'
+        "# HELP node_retention_service_feed_ok 1 when the list of service images is fresh; 0 keeps every tagged image.\n"
+        "# TYPE node_retention_service_feed_ok gauge\n"
+        f'node_retention_service_feed_ok{{host="{host}"}} {int(feed_ok)}\n'
+    )
 
 
 def render_shm_attempt_metrics(settings: Settings, *, now: float, success: bool) -> str:

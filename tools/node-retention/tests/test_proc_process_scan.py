@@ -313,6 +313,16 @@ def test_a_thread_caught_exiting_is_read_again_without_rereading_the_process(mon
     assert proc.reads["/proc/42/task/43"] > 2  # the thread alone was read again
 
 
+def test_a_task_past_the_start_of_its_exit_does_not_stop_the_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = _zombie_leader_with_a_live_thread(monkeypatch, [ZOMBIE])
+    proc.links.clear()
+    exiting = THREAD._replace(exiting=True)
+    monkeypatch.setattr(
+        ProcProcesses, "_identity", staticmethod(lambda base: exiting if "/task/" in base else ZOMBIE)
+    )
+    assert ProcProcesses().open_paths() == set()
+
+
 def test_attempts_below_one_are_refused() -> None:
     with pytest.raises(ValueError, match="at least 1"):
         ProcProcesses(attempts=0)

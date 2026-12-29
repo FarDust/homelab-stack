@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.21.0
+
+- Remove tagged images that nothing uses. An image goes only when no container, Swarm service spec (current or previous)
+  or unfinished job uses it, its registry still serves the digest, and it is older than 14 days, or 3 days while Docker's
+  filesystem is at least 85 % full. `retained-*` tags, local builds and every unknown case stay and are listed with the
+  reason. Needs the service image feed of `tools/open-prs-feed` 0.3.0; without it no tagged image is removed.
+- Build cache age drops from 7 days to 1 day under the same disk pressure.
+- A run stops removing images while host `full` I/O pressure is above 30 % or cannot be read.
+- Publish Docker's disk use every 10 minutes and after each run, for the alert "cleaner ran and disk is still full".
+- Fix (tmpfs): a read protects a tree for 12 hours only once its last write is older than the window that applies. A scan that
+  read every file kept finished trees for ever.
+- Fix: a thread caught in the middle of its exit no longer aborts a whole run.
+- Fix (tmpfs): a read or write time in the future no longer keeps a tree for ever; the change time stands in.
+- Fix (tmpfs): a stray directory with root-owned files of the user's own containers is collected, and one with another
+  user's files is listed instead of passed over in silence. New `NODE_RETENTION_SHM_JOB_KEEP_NAMES`.
+
 ## 0.20.0
 
 - Honor the canonical JRA cache-marker contract: a released cache with no

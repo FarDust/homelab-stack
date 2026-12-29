@@ -1,0 +1,41 @@
+rule_files: [/rules/alert.rules]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_apply_docker_used_percent{host="full"}'
+        values: '93x60'
+      - series: 'node_retention_docker_pressure_percent{host="full"}'
+        values: '85x60'
+      - series: 'node_retention_apply_docker_used_percent{host="fine"}'
+        values: '84x60'
+      - series: 'node_retention_docker_pressure_percent{host="fine"}'
+        values: '85x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NodeRetentionDockerStillFull
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: NodeRetentionDockerStillFull
+        exp_alerts:
+          - exp_labels: {host: full, severity: warning, tier: maintenance}
+            exp_annotations:
+              summary: "Docker's disk on full is still 93% full after cleaning"
+              description: "The last retention run on full finished and Docker's filesystem is still above the pressure level, so what is left is protected or in use. Read the skipped groups in the run's journal: retained tags, local builds and volumes need a decision or an owner."
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_apply_last_run_timestamp_seconds{host="stopped"}'
+        values: '0x600'
+      - series: 'node_retention_apply_last_run_timestamp_seconds{host="running"}'
+        values: '0+60x600'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: NodeRetentionApplyStale
+        exp_alerts: []
+      - eval_time: 8h30m
+        alertname: NodeRetentionApplyStale
+        exp_alerts:
+          - exp_labels: {host: stopped, severity: warning, tier: maintenance}
+            exp_annotations:
+              summary: "Retention prune on stopped has not run"
+              description: "The prune runs every 6 hours and has completed no run for more than 8 hours on stopped. Check node-retention-apply timer and service; a healthy guard does not prove it."

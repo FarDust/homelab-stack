@@ -43,7 +43,7 @@ from node_retention.domain.models import Candidate, Category, OwnerNotice, Skipp
 from node_retention.domain.rules import FINISHED_EVENTS, OpenPrs, is_within, pr_refs
 
 if TYPE_CHECKING:
-    from node_retention.application.planning import Ports
+    from node_retention.application.planning_types import Ports
 
 DAY = 86400.0
 _PATH_FIELDS = ("where_fs", "where", "workdir")
