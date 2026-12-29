@@ -1160,6 +1160,80 @@ groups:
           tier: core
           severity: warning
           service: openbao
+      # Matches the event text, which survives the log collector's escaping.
+      - uid: openbao_unsealer_acted
+        title: Trust Agent acted on a sealed OpenBao
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: P8E80F9AEF21F6940
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              datasource:
+                type: loki
+                uid: P8E80F9AEF21F6940
+              editorMode: code
+              expr: |-
+                sum by (event) (count_over_time({service_name="main-openbao-unsealer_openbao-unsealer"} |~ "openbao_unsealer[.](opened|rejected)" | regexp "openbao_unsealer[.](?P<event>opened|rejected)" [10m]))
+              intervalMs: 15000
+              maxDataPoints: 43200
+              queryType: instant
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              reducer: last
+              refId: B
+              settings:
+                mode: dropNN
+              type: reduce
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: B
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: KeepLast
+        for: 0s
+        annotations:
+          summary: "OpenBao restarted sealed: {{ $labels.event }} by the Trust Agent"
+          description: "opened: the store is available again; look for what restarted it. rejected: OpenBao refused the shares and the Trust Agent stopped trying, so a person must open the store."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md
+        labels:
+          tier: core
+          severity: warning
+          service: openbao
   - orgId: 1
     name: Ingress control-plane alerts
     folder: Behavioral

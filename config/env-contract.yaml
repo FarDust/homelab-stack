@@ -3024,10 +3024,47 @@ variables:
   owner: main/trust-agent
   used_by:
   - hobby/olympus
+  - main/openbao-unsealer
   - main/trust-agent
   required: true
   description: OpenBao API address (used by cluster-utils openbao commands)
   example: https://vault.${LOCAL_DOMAIN}
+- name: OPENBAO_UNSEALER_ENABLED
+  kind: literal
+  owner: main/openbao-unsealer
+  used_by:
+  - main/openbao-unsealer
+  required: false
+  default: 'false'
+  description: Whether the unsealer may open OpenBao after a restart.
+  example: 'false'
+- name: OPENBAO_UNSEALER_INPUT_FILE
+  kind: literal
+  owner: main/openbao-unsealer
+  used_by:
+  - main/openbao-unsealer
+  required: false
+  default: ./configs/openbao-unsealer/off.txt
+  description: Protected input file of the unsealer; the default is a placeholder used while it is off.
+  example: ./configs/openbao-unsealer/off.txt
+- name: OPENBAO_UNSEALER_INPUT_VERSION
+  kind: literal
+  owner: main/openbao-unsealer
+  used_by:
+  - main/openbao-unsealer
+  required: false
+  default: '0'
+  description: Version of the unsealer input secret.
+  example: '0'
+- name: OPENBAO_UNSEALER_REPLICAS
+  kind: literal
+  owner: main/openbao-unsealer
+  used_by:
+  - main/openbao-unsealer
+  required: false
+  default: '0'
+  description: Replicas of the unsealer, 0 or 1.
+  example: '0'
 - name: OPENDEVIN_GITHUB_TOKEN
   kind: secret-file
   owner: llms/agents
@@ -3841,6 +3878,7 @@ variables:
   - main/bridges
   - main/identity-gateway
   - main/maintenance
+  - main/openbao-unsealer
   - main/storage
   - main/trust-agent
   - main/uptime
@@ -3947,6 +3985,7 @@ variables:
   - main/identity
   - main/identity-gateway
   - main/maintenance
+  - main/openbao-unsealer
   - main/storage
   - main/traefik
   - main/trust-agent
@@ -4585,6 +4624,7 @@ variables:
   kind: literal
   owner: main/trust-agent
   used_by:
+  - main/openbao-unsealer
   - main/trust-agent
   required: true
   description: trust agent image setting for main/trust-agent.
@@ -4624,6 +4664,7 @@ variables:
   - main/identity-gateway
   - main/identity-replica
   - main/maintenance
+  - main/openbao-unsealer
   - main/storage
   - main/traefik
   - main/trust-agent

@@ -1,6 +1,6 @@
-# OpenBao opens itself after a restart: static-key seal
+# OpenBao opens itself after a restart: the Trust Agent, with a static-key seal as the alternative
 
-Status: proposed, 2026-12-29. The alerts can be deployed on their own. The upgrade and the seal change wait for the operator's approval.
+Status: revised 2026-12-29. The alerts are live. The Trust Agent unsealer ships switched off. Turning it on, upgrading OpenBao and changing its seal each wait for the operator's approval.
 
 ## Context
 
@@ -10,10 +10,36 @@ Reducing the worker's stalls is separate work. A restart must be harmless in any
 
 ## Decision
 
-1. Deploy the alerts below first. They work with the current version and seal.
-2. Upgrade OpenBao from 2.1.0 to 2.6.6, keeping the shares and the file storage.
-3. Move the seal from the shares to a [static key](https://openbao.org/docs/configuration/seal/static/): 32 random bytes, delivered as a Swarm secret, used as AES-256-GCM. A copy of the key stays in the operator's password manager.
-4. Keep the five shares for good. They become the recovery shares: the rollback and any later change of seal need them, and they open the backups taken before the change.
+1. The alerts below, already deployed. They work with any version and seal.
+2. **The Trust Agent owns unsealing.** A separate process of the Trust Agent, `openbao-unsealer`, watches the seal status and opens the store after a restart with the existing shares. It writes an audit line for each action, and a Grafana rule reports it.
+3. Upgrade OpenBao from 2.1.0 to 2.6.6 as separate work, for its security fixes. The unsealer works on both versions.
+4. The static-key seal stays prepared as the alternative.
+
+This replaces the first version of this decision, which chose the static key.
+
+### Why the Trust Agent first
+
+- It works on the version that runs today and changes nothing in the store. One setting switches it off.
+- Every backup keeps opening with the shares. A static key would add a second secret whose loss makes the store and its later backups unrecoverable.
+- It is the operator's preference that the Trust Agent has this task.
+- The unsealer needs neither Keycloak nor anything stored in OpenBao, and it runs on a different node than the store.
+
+It costs a few seconds more per restart than a static key, and one more process to keep running. If that process is down, the store stays sealed and `OpenBaoSealed` fires.
+
+The process leaves the store sealed when somebody sealed it on purpose, when the shares are refused, after 5 attempts in 30 minutes, and while a seal migration is pending. To keep the store sealed, scale the unsealer to 0 first.
+
+### Switching the unsealer on and off
+
+The stack is `stacks/main/openbao-unsealer.yml`. It is separate so that deploying it never restarts the Trust Agent or the store. It ships with `OPENBAO_UNSEALER_ENABLED=false`, zero replicas and a placeholder input file.
+
+- **On:** set `OPENBAO_UNSEALER_INPUT_FILE`, a new `OPENBAO_UNSEALER_INPUT_VERSION`, `OPENBAO_UNSEALER_ENABLED=true` and `OPENBAO_UNSEALER_REPLICAS=1`, then deploy the service. The private Trust Agent repository describes the input.
+- **Off:** `docker service scale main-openbao-unsealer_openbao-unsealer=0`. The store stays as it is, and the manual operation keeps working.
+
+## The alternative: a static-key seal
+
+1. Upgrade to 2.6.6, keeping the shares and the file storage.
+2. Move the seal from the shares to a [static key](https://openbao.org/docs/configuration/seal/static/): 32 random bytes, delivered as a Swarm secret, used as AES-256-GCM. A copy of the key stays in the operator's password manager.
+3. Keep the five shares for good. They become the recovery shares: the rollback and any later change of seal need them, and they open the backups taken before the change.
 
 Two windows, at least a day apart, so that a problem has one possible cause.
 
@@ -23,23 +49,23 @@ Two windows, at least a day apart, so that a problem has one possible cause.
 
 ## Options
 
-| | Static key | Cloud KMS (GCP) | Transit seal on a second OpenBao | Unseal through the Trust Agent |
+| | Static key | Cloud KMS (GCP) | Transit seal on a second OpenBao | Trust Agent unsealer |
 | --- | --- | --- | --- | --- |
-| Available in 2.1.0 | No, from 2.4.0 | Yes, built in up to 2.6; an external plugin from 2.7 | Yes, built in in all versions | Partly: the operation exists, but the caller must bring the shares |
-| Who holds what | Swarm holds the key (encrypted Raft log; memory of the node running the task). Operator: key copy and shares | Google holds the key. The storage node holds a service-account credential that can use it | The second node holds the transit key and its own shares. The storage node holds a token | Whatever submits the shares automatically has to hold three of them |
-| Attacker on the manager | Gets the key | Gets the credential and can ask KMS to decrypt; revocable | Gets the token; can decrypt while the second node answers | Gets the shares, if the automatic submitter runs there |
+| Available in 2.1.0 | No, from 2.4.0 | Yes, built in up to 2.6; an external plugin from 2.7 | Yes, built in in all versions | Yes |
+| Who holds what | Swarm holds the key (encrypted Raft log; memory of the node running the task). Operator: key copy and shares | Google holds the key. The storage node holds a service-account credential that can use it | The second node holds the transit key and its own shares. The storage node holds a token | The unsealer process holds the threshold of shares. Operator: all of them |
+| Attacker on the manager | Gets the key | Gets the credential and can ask KMS to decrypt; revocable | Gets the token; can decrypt while the second node answers | Gets the shares, if the unsealer runs there |
 | Attacker on the storage node, running | Everything: an open store has its root key in memory. The same holds for every option | Same | Same | Same |
 | Stolen storage disk, powered off | Ciphertext only: Swarm mounts secrets in memory | Ciphertext, if the credential is also a Swarm secret | Ciphertext, same condition | Ciphertext |
 | Attacker on the other party | None exists | Google, or an administrator of the project, can decrypt a stolen copy, and can destroy the key | Transit key; needs a copy of the store too | Needs a copy of the store or network access |
-| No internet | Works | A restart stays sealed until it returns; a running store continues | Works if the nodes reach each other | Works if Keycloak, ingress and the Trust Agent are up |
-| Provider down | No provider | As above | A restart stays sealed. The second store also starts sealed after its own restart, unless it gets a seal of its own | A restart stays sealed. Keycloak can fall in the same stall |
-| Monthly cost (list price) | 0 | 0.06 USD per active software key version plus 0.03 USD per 10,000 operations; 1 USD per version for an HSM key | 0, plus one more service to run, back up and upgrade | 0, plus code to write and keep |
+| No internet | Works | A restart stays sealed until it returns; a running store continues | Works if the nodes reach each other | Works if the ingress and the unsealer are up |
+| Provider down | No provider | As above | A restart stays sealed. The second store also starts sealed after its own restart, unless it gets a seal of its own | No provider. A restart stays sealed while the unsealer is down |
+| Monthly cost (list price) | 0 | 0.06 USD per active software key version plus 0.03 USD per 10,000 operations; 1 USD per version for an HSM key | 0, plus one more service to run, back up and upgrade | 0, plus a small process to keep |
 | Post-quantum | AES-256; no public-key step protects the key | AES-256 key, but the wrapped key crosses TLS, so the hop needs a hybrid key exchange | Same TLS concern, inside the private network | Shares cross TLS on each unseal |
 | Restore from backup | Store copy and seal key. The shares do not open it | Store copy, a credential and the KMS key. A destroyed key version is lost for good after its waiting period (30 days by default) | Store copy and a working second store | Store copy and shares |
 
 Sources: the OpenBao documentation at the tags `v2.1.0`, `v2.6.6` and `v2.7.4` ([seal concepts](https://openbao.org/docs/concepts/seal/), [transit](https://openbao.org/docs/configuration/seal/transit/), [gcpckms](https://openbao.org/docs/configuration/seal/gcpckms/)), [Docker secrets](https://docs.docker.com/engine/swarm/secrets/), [Cloud KMS pricing](https://cloud.google.com/kms/pricing) and [key destruction](https://docs.cloud.google.com/kms/docs/destroy-restore).
 
-### Why the static key
+### Why a static key rather than a provider
 
 - It adds no new trusted party. Whoever controls the Swarm manager decides which image and command run over the store, so the manager is inside its trust boundary with any seal.
 - It needs no internet, no second service and no account, so a cold start of the cluster depends only on the cluster.
@@ -47,9 +73,9 @@ Sources: the OpenBao documentation at the tags `v2.1.0`, `v2.6.6` and `v2.7.4` (
 
 What it does not give, and Cloud KMS does: revoking the key from outside after a node is stolen, and an outside log of each use. If either matters more than starting without internet, choose Cloud KMS. It can be applied to 2.1.0 without an upgrade, but from 2.7 it needs the external plugin.
 
-Transit is rejected because it moves the same question to a second store. Automatic unseal through the Trust Agent is rejected because it would store shares next to the service, which protects no better than the static key, and it adds Keycloak and the ingress to the start of the store.
+Transit is rejected because it moves the same question to a second store.
 
-### Risk to accept
+### Risk to accept with the static key
 
 **If every copy of the seal key is lost, the store and all backups made after the change are lost.** The shares do not help. The password-manager copy is therefore a precondition, and it is checked before the migration.
 
@@ -73,14 +99,14 @@ Rollout order: `blackbox-exporter`; the private targets file and `prometheus`; c
 
 To remove the alerts, delete the group from `behavioral_rules.yml`, add the uids `openbao_sealed`, `trust_agent_healthy_store_sealed` and `openbao_seal_unknown` to `deleteRules`, and deploy `grafana` first. Grafana keeps provisioned rules in its database otherwise.
 
-## Migration
+## Migration to the static key
 
 Use `cluster-utils deploy service` for the one service. A deploy of the whole identity stack also restarts the Keycloak database.
 
 **Before anything**
 
 - The alerts are live, and the last volume backup and its restore check passed.
-- The operation that submits shares can send `migrate: true`. The Trust Agent's recovery operation and `cluster-utils openbao unseal` cannot do that today: OpenBao refuses their shares during a seal migration. Add the flag to both and release them first.
+- The operation that submits shares can send `migrate: true`. This needs Trust Agent 0.19.0 and cluster-utils 0.12.0. The unsealer must be scaled to 0 during the migration.
 
 - An administrator can log in to OpenBao without the shares. From 2.5 the unauthenticated `rekey` and `generate-root` routes are closed by default, so shares alone no longer produce a root token. If no such login exists, create it before the upgrade.
 
@@ -131,7 +157,7 @@ Use `cluster-utils deploy service` for the one service. A deploy of the whole id
 
 A sealed container keeps running, so Swarm's automatic rollback does not trigger while the store waits for shares.
 
-## Rollback
+## Rollback of the static key
 
 - **After the seal change:** keep the secret mounted and point the config at the rollback file, under a new name because Swarm configs are immutable:
 
@@ -151,7 +177,7 @@ A sealed container keeps running, so Swarm's automatic rollback does not trigger
 
   Then deploy the previous image and configuration with one replica, and unseal with the shares. Writes made since the copy are lost, so check custody soon after each window. Starting 2.1.0 on data that 2.6.6 has written is not part of this plan and was not tested.
 
-## Verification
+## Verification of the static key
 
 `scripts/openbao_seal_drill.py` rehearses all of this on throwaway containers with generated keys. It mounts the configuration files of this repository and the Trust Agent's real policy and JWT role:
 
@@ -175,3 +201,5 @@ Result on 2026-12-29, on a Linux node with rootless Docker:
 The store in the drill is almost empty, so the times say nothing about the real one. The drill does not cover Swarm secret delivery, the ingress or Keycloak.
 
 Rule tests: `tests/prometheus/openbao-seal-alerts.test.yml` (promtool, in CI) and `tests/test_openbao_seal.py`.
+
+The unsealer has its own rehearsal in the Trust Agent repository, `scripts/openbao_unsealer_drill.py`.

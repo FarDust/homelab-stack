@@ -29,7 +29,7 @@ def test_every_probe_the_rules_read_has_an_example_target_and_a_module() -> None
 
 def test_grafana_sends_the_states_that_promtool_tests() -> None:
     (group,) = [g for g in _yaml(ALERTING)["groups"] if g["name"] == "OpenBao seal alerts"]
-    rules = {rule["uid"]: rule for rule in group["rules"]}
+    rules = {rule["uid"]: rule for rule in group["rules"] if rule["uid"] != "openbao_unsealer_acted"}
     recorded = {r["record"] for g in _yaml(CONFIGS / "prometheus" / "alert.rules")["groups"] for r in g["rules"] if "record" in r}
     assert {"openbao_seal:probe:state", "openbao_seal:held:state", "trust_agent:custody:state"} <= recorded
     expected = {
@@ -54,3 +54,18 @@ def test_prepared_seal_configs_differ_from_the_live_one_only_in_the_seal() -> No
     live = body("config.hcl").strip()
     assert body("config.static-seal.hcl").replace(seal + "}\n\n", "").strip() == live
     assert body("config.static-seal-rollback.hcl").replace(seal + '  disabled       = "true"\n}\n\n', "").strip() == live
+
+
+def test_the_unsealer_ships_switched_off_and_without_a_way_in() -> None:
+    stack = _yaml(ROOT / "stacks" / "main" / "openbao-unsealer.yml")
+    service = stack["services"]["openbao-unsealer"]
+    assert service["deploy"]["replicas"] == "${OPENBAO_UNSEALER_REPLICAS:-0}"
+    assert "OPENBAO_UNSEALER_ENABLED=${OPENBAO_UNSEALER_ENABLED:-false}" in service["environment"]
+    assert stack["secrets"]["openbao_unsealer_input"]["file"].endswith(":-./configs/openbao-unsealer/off.txt}")
+    assert "ports" not in service and "labels" not in service["deploy"]
+
+
+def test_the_unsealer_rule_reads_the_log_of_the_stack_that_ships() -> None:
+    (rule,) = [r for g in _yaml(ALERTING)["groups"] for r in g["rules"] if r["uid"] == "openbao_unsealer_acted"]
+    assert 'service_name="main-openbao-unsealer_openbao-unsealer"' in rule["data"][0]["model"]["expr"]
+    assert rule["labels"]["tier"] == "core"
