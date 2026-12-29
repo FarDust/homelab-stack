@@ -7,7 +7,7 @@ Test: `tests/test_langfuse_web_bind.py`.
 ## Context
 
 The Langfuse address answered 502 most of the time while the container was healthy. The Next.js server binds to the
-address that `HOSTNAME` resolves to, and Docker sets `HOSTNAME` to the container name. The service is on two overlay
+address that `HOSTNAME` resolves to, and Docker sets `HOSTNAME` to the container's own hostname. The service is on two overlay
 networks, so it listened on its `traefik-public` address only. The service names no network for Traefik, and Traefik mostly
 called the `traefik` address, which refused the connection.
 
@@ -21,7 +21,7 @@ upgraded the web service, with its database migrations, and left the worker on t
 
 ## Alternatives
 
-- Add `traefik.swarm.network=traefik-public`: fixes the route only while the container name resolves to that address, which
+- Add `traefik.swarm.network=traefik-public`: fixes the route only while the container hostname resolves to that address, which
   Docker does not promise.
 - Remove one network: other services may reach Langfuse through either one.
 
@@ -32,4 +32,5 @@ upgraded the web service, with its database migrations, and left the worker on t
 
 ## Rollback
 
-Revert and deploy `langfuse-web`. The image does not change, so no migration has to be undone.
+Remove only the `HOSTNAME` line and deploy `langfuse-web`. Keep both image pins: a full revert restores the tag `3`, and that
+deploy would upgrade the web service.

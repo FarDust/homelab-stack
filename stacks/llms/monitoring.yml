@@ -74,7 +74,7 @@ services:
       - traefik
     environment:
       <<: *langfuse-worker-env
-      # Next.js binds to the container name's address only; as decided in docs/adr/langfuse_web_bind_adr.md
+      # Next.js binds to the container hostname's address only; as decided in docs/adr/langfuse_web_bind_adr.md
       HOSTNAME: 0.0.0.0
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET?err}
       LANGFUSE_INIT_ORG_ID: ${ORG?err}

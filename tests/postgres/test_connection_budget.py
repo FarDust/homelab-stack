@@ -84,8 +84,14 @@ def test_near_limit_alert_averages_before_it_holds() -> None:
 
 def test_a_server_without_metrics_is_reported() -> None:
     rule = _rule("pg_exporter_missing")
-    for job in ("postgres-exporter", "keycloak-db-exporter"):
-        assert f'absent(pg_settings_max_connections{{job="{job}"}})' in _query(rule)
+    assert " ".join(_query(rule).split()) == (
+        'absent(pg_settings_max_connections{job="postgres-exporter"})'
+        ' or absent(pg_settings_max_connections{job="keycloak-db-exporter"})'
+    )
+    data = {item["refId"]: item for item in rule["data"]}
+    assert data["A"]["datasourceUid"] == "PBFA97CFB590B2093"
+    assert data["A"]["model"]["instant"] is True
+    assert data["C"]["model"]["expression"] == "A"
     assert rule["condition"] == "C"
     assert _threshold(rule) == {"params": [0], "type": "gt"}
     assert (rule["noDataState"], rule["execErrState"], rule["for"]) == ("OK", "Error", "10m")
