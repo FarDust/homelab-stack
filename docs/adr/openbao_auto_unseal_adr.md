@@ -26,7 +26,7 @@ This replaces the first version of this decision, which chose the static key.
 
 It costs a few seconds more per restart than a static key, and one more process to keep running. If that process is down, the store stays sealed and `OpenBaoSealed` fires.
 
-The process leaves the store sealed when somebody sealed it on purpose, when the shares are refused, after 5 attempts in 30 minutes, and while a seal migration is pending. **To keep the store sealed, scale the unsealer to 0 first.** Its memory of a deliberate seal lasts only while it runs: after its own restart, a sealed store is opened like any other.
+The process leaves the store sealed when somebody sealed it on purpose, when the shares are refused, after 5 attempts in 30 minutes (until the 30 minutes have passed), and while a seal migration is pending. **To keep the store sealed, scale the unsealer to 0 first.** Its memory of a deliberate seal lasts only while it runs: after its own restart, a sealed store is opened like any other.
 
 ### Switching the unsealer on and off
 
