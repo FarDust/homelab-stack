@@ -110,6 +110,7 @@ def job(event: str, job_id: str, where: str, hours_ago: float, pid: int, who: st
     [
         [job("end", "j1", TREE, 40, 1), job("start", "j2", "/elsewhere", 1, 7)],
         [job("start", "j1", TREE, 40, 7), job("note", "j1", "/elsewhere", 39, 7)],
+        [job("start", "j1", TREE, 40, 7, "unspecified"), job("deferred", "j1", "/elsewhere", 39, 7, "unspecified")],
     ],
 )
 def test_a_running_job_of_a_lane_that_named_the_tree_keeps_it(tmp_path: Path, rows: list[dict[str, object]]) -> None:

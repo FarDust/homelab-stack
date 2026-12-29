@@ -25,6 +25,6 @@ def why_kept(
     named = named_trees(rows, (PurePosixPath(path).parent.as_posix(),)).get(path)
     if named is not None and named.lanes & active:
         return "a lane that named it has a job running"
-    if named is not None and named.ended_at is None and not named.lanes:
-        return "a job without a lane named it and did not end"
+    if named is not None and any(pid is None or procs.is_alive(pid) for pid in named.open_pids):
+        return "a job that named it is not over"
     return None
