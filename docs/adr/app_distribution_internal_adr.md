@@ -203,5 +203,5 @@ Private values (host names, the client setup on devices, fingerprints) belong in
   2026-12-29 12:06-12:10 UTC read 36-61 MB/s from the node's disks while a CI gate was loading.
 - Decision: limit 256 MiB. The growth is reclaimable file cache; the reservation stays 16 MiB.
 - Alternatives: `directio` in nginx (avoids the cache, reads disk on every download); leaving it (keeps the reads).
-- Verification after deploy: `memory.events` `max` stays flat and `container_fs_reads_bytes_total` stays near zero
-  across repeated downloads of one APK. Rollback: restore 64M.
+- Verification after deploy: `memory.events` `max` stays flat and, after one warm-up download,
+  `increase(container_fs_reads_bytes_total[5m])` stays near zero across repeated downloads of the same APK. Rollback: restore 64M.
