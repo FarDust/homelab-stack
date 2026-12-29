@@ -10,13 +10,13 @@ from node_retention.domain.rules import FINISHED_EVENTS, JOB_PATH_FIELDS, is_wit
 
 
 @dataclass(frozen=True)
-class FinishedTree:
-    ended_at: float  # when the last job that named the tree ended
+class NamedTree:
+    ended_at: float | None  # when the last job that named the tree ended; None while one is not over or its end is unknown
     lanes: frozenset[str]  # every lane whose jobs named it
 
 
-def finished_trees(rows: list[dict[str, object]], roots: tuple[str, ...]) -> dict[str, FinishedTree]:
-    """Direct children of `roots` that ledger jobs named, when every one of those jobs is over.
+def named_trees(rows: list[dict[str, object]], roots: tuple[str, ...]) -> dict[str, NamedTree]:
+    """Direct children of `roots` that ledger jobs named, with their lanes and, when every job is over, the last end.
 
     A job is over when its last row (notes aside) is `end` or `refused`. A job whose process died without such a row ended
     at an unknown time, and so did one whose row has no readable time: their trees are left to the other rules.
@@ -36,12 +36,12 @@ def finished_trees(rows: list[dict[str, object]], roots: tuple[str, ...]) -> dic
                 named.setdefault(tree, set()).add(job_id)
                 if isinstance(who, str):
                     lanes.setdefault(tree, set()).add(who)
-    found: dict[str, FinishedTree] = {}
+    found: dict[str, NamedTree] = {}
     for tree, jobs in named.items():
         times = [_ended_at(last[job]) for job in jobs]
         known = [ts for ts in times if ts is not None]
-        if len(known) == len(times):
-            found[tree] = FinishedTree(ended_at=max(known), lanes=frozenset(lanes.get(tree, ())))
+        ended_at = max(known) if len(known) == len(times) else None
+        found[tree] = NamedTree(ended_at=ended_at, lanes=frozenset(lanes.get(tree, ())))
     return found
 
 
