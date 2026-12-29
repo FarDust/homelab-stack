@@ -4,6 +4,8 @@
 
 - 0.9.0: openGym as stack `apps-opengym`, with Keycloak sign-in, copies to RustFS, alerts, and a tested move between nodes. The route is off until `OPENGYM_ROUTE_ENABLED=true`. See [the ADR](docs/adr/opengym_stack_adr.md).
 
+- Fix: Langfuse web and worker follow the application-stack rule and stay off ephemeral nodes.
+
 - Fix: Langfuse web listens on both of its networks, which ends the 502 answers, and both Langfuse images are pinned. The
   PostgreSQL near-limit alert averages over 5 minutes again, and a missing PostgreSQL exporter raises its own alert. See
   [the bind ADR](docs/adr/langfuse_web_bind_adr.md).
