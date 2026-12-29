@@ -55,7 +55,13 @@ def test_near_limit_alert_compares_each_server_with_its_usable_slots() -> None:
     assert "/ on (job)" in query.replace("\n", " ").replace("  ", " ")
     assert "instance" not in query
     assert 'backend_type="client backend"' in query
-    assert "pg_settings_superuser_reserved_connections" in query
+    flat = " ".join(query.split())
+    assert (
+        "(max by (job) (pg_settings_max_connections) - max by (job) (pg_settings_superuser_reserved_connections)"
+        " - max by (job) (pg_settings_reserved_connections))"
+    ) in flat
+    assert rule["condition"] == "C"
+    assert "$values.A.Value" in rule["annotations"]["description"]
     assert _threshold(rule) == {"params": [0.85], "type": "gt"}
     assert rule["for"] == "10m"
 
@@ -67,6 +73,22 @@ def test_near_limit_alert_survives_a_refused_exporter() -> None:
     assert (rule["noDataState"], rule["execErrState"]) == ("KeepLast", "KeepLast")
     assert _query(rule).startswith("last_over_time((")
     assert _query(rule).rstrip().endswith(")[30m:1m])")
+
+
+def test_near_limit_alert_averages_before_it_holds() -> None:
+    """The raw count crosses the threshold so often that the 10-minute wait keeps restarting."""
+    query = " ".join(_query(_rule("pg_server_connections_near_limit")).split())
+    assert query.startswith("last_over_time(( avg_over_time(( sum by (job)")
+    assert query.endswith(")[5m:30s]) )[30m:1m])")
+
+
+def test_a_server_without_metrics_is_reported() -> None:
+    rule = _rule("pg_exporter_missing")
+    for job in ("postgres-exporter", "keycloak-db-exporter"):
+        assert f'absent(pg_settings_max_connections{{job="{job}"}})' in _query(rule)
+    assert rule["condition"] == "C"
+    assert _threshold(rule) == {"params": [0], "type": "gt"}
+    assert (rule["noDataState"], rule["execErrState"], rule["for"]) == ("OK", "Error", "10m")
 
 
 def test_rules_are_wired_to_their_data() -> None:

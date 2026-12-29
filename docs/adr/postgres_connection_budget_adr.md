@@ -35,10 +35,12 @@ adds both servers and overstates this one.
 1. `supavisor-apps` keeps 3 metadata connections. This pool serves tenant lookups, not tenant traffic.
 2. Marquez keeps 2 idle connections, starts with 1 and stops at 10.
 3. The Marquez configuration gets a versioned Swarm config name, because Swarm configs are immutable.
-4. Two Grafana-managed alerts: `pg_server_connections_near_limit` (over 85 % of the usable slots for 10 minutes, per server)
-   and `pg_connections_refused` (any refusal logged in 5 minutes). The second one catches bursts shorter than a scrape. A
-   full server refuses its exporter as well, so the first one holds each server's last ratio for up to 30 minutes and
-   groups by `job`, which stays the same when the exporter task moves.
+4. Three Grafana-managed alerts: `pg_server_connections_near_limit` (over 85 % of the usable slots for 10 minutes, per server),
+   `pg_connections_refused` (any refusal logged in 5 minutes) and `pg_exporter_missing` (a server without metrics for 10
+   minutes). The refusal alert catches bursts shorter than a scrape. The first alert reads a 5-minute average: the raw count
+   crosses the threshold so often that, replayed over three saturated days, it met the 10-minute condition for about half of
+   the time and changed state 167 times instead of 43. A full server can refuse an exporter that reconnects, so the alert
+   holds each server's last ratio for up to 30 minutes and groups by `job`, which stays the same when the exporter moves.
 5. The older alert `pg_role_connections_near_limit` matches on `job` and `rolname`. It matched on `rolname` alone, and every
    evaluation failed from the day the second exporter arrived (2026-12-24), because the built-in `pg_*` roles
    exist on both servers.
@@ -74,9 +76,9 @@ configs of PostgreSQL to the current `CONFIG_VERSION` and restarts the shared se
 - `sum by (usename) (pg_stat_activity_count{job="postgres-exporter",backend_type="client backend"})` shows at most 3 for
   `supavisor_apps` and 2 for an idle `marquez`.
 - No `remaining connection slots` line in the PostgreSQL log for 15 minutes after the deploy.
-- Both alert rules are listed as healthy in Grafana.
+- The three alert rules are listed as healthy in Grafana.
 
 ## Rollback
 
-Revert the change and deploy the same three services again, one at a time. Add the two rule uids to `deleteRules`, because
+Revert the change and deploy the same three services again, one at a time. Add the three rule uids to `deleteRules`, because
 Grafana keeps provisioned rules in its database.

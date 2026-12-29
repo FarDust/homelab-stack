@@ -143,7 +143,8 @@
 - [MLflow authentication through the mlflow-oidc-auth plugin](adr/mlflow_oidc_auth_adr.md)
 - [Pooler orphan connections and role connection limits](adr/pooler_orphan_connection_limits_adr.md)
 - [Portainer data on a local volume on the Swarm leader](adr/portainer_local_storage_adr.md)
-- [Connection budget of the shared PostgreSQL](adr/postgres_connection_budget_adr.md): pool sizes, the two connection alerts and the rule for a new client
+- [Connection budget of the shared PostgreSQL](adr/postgres_connection_budget_adr.md): pool sizes, the connection alerts and the rule for a new client
+- [Langfuse web listens on every network](adr/langfuse_web_bind_adr.md): the bind address behind the 502 answers and the pinned images
 - [Pooled databases opt out of the server-wide idle session timeout](adr/postgres_pooled_idle_session_adr.md)
 - [Pre-commit dotenv-linter without image builds](adr/pre_commit_dotenv_linter_prebuilt_adr.md)
 - [Private indicator guard](adr/private_indicator_guard_adr.md)
