@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from node_retention.domain.cache_marker import CacheMarker
+
 
 class Category(StrEnum):
     EVIDENCE = "ci-evidence"
@@ -20,7 +22,13 @@ class Category(StrEnum):
     CI_JOB = "ci-job-ended"
     BUILD_OUTPUT = "build-output"
     DOCKER_IMAGES = "docker-dangling-images"
+    DOCKER_UNUSED_IMAGES = "docker-unused-images"
     DOCKER_BUILD_CACHE = "docker-build-cache"
+    DOCKER_STOPPED_TASKS = "docker-stopped-tasks"
+
+
+# Actions whose bytes live on the filesystem of Docker's data root.
+DOCKER_ACTIONS = ("docker_image_prune", "docker_image_remove", "docker_builder_prune", "docker_container_remove")
 
 
 class TreeStats(BaseModel):
@@ -32,6 +40,7 @@ class TreeStats(BaseModel):
     size_bytes: int = Field(ge=0)
     newest_mtime: float
     newest_atime: float
+    newest_ctime: float = 0.0  # newest change of any entry, the root and directories included
     # A Unix socket is a live IPC endpoint (tmux, ssh-agent, language servers): its holder is not visible as an
     # open path in /proc/<pid>/fd, so a tree that contains one is treated as in use.
     has_socket: bool = False
@@ -51,6 +60,17 @@ class StaleFiles(BaseModel):
     count: int = Field(ge=0)
 
 
+class DanglingImage(BaseModel):
+    """An exact, untagged image observed by Docker during planning."""
+
+    model_config = ConfigDict(frozen=True)
+
+    image_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    size_bytes: int = Field(ge=0, strict=True)
+    # When this node stored it; None = cannot be read, which keeps it.
+    placed_at: float | None = None
+
+
 class Candidate(BaseModel):
     """One deletion the policy proposes. `action` says how it is carried out."""
 
@@ -58,7 +78,13 @@ class Candidate(BaseModel):
 
     category: Category
     action: Literal[
-        "remove_path", "prune_stale_files", "prune_build_output", "docker_image_prune", "docker_builder_prune"
+        "remove_path",
+        "prune_stale_files",
+        "prune_build_output",
+        "docker_image_prune",
+        "docker_image_remove",
+        "docker_builder_prune",
+        "docker_container_remove",
     ]
     path: str
     size_bytes: int = Field(ge=0)
@@ -68,9 +94,20 @@ class Candidate(BaseModel):
     # Newest read or write observed after the plan's own reads (the custody check reads `.git`, which can refresh
     # atimes). When set, apply skips the path only on activity newer than this, not on the idle window.
     activity_baseline_ts: float | None = None
+    cache_marker: CacheMarker | None = None
+    # Whole tmpfs trees: copy the evidence files to disk first; a failed copy keeps the tree.
+    save_evidence: bool = False
+    # A released tmpfs tree: a person checked its commits and receipts at this time. A later write keeps it.
+    released_ts: float | None = None
+    released_commit: str | None = None
     # `prune_build_output` only: the exact paths to remove below `path`, and the artifacts that stay.
     removals: list[str] = Field(default_factory=list)
     kept: list[str] = Field(default_factory=list)
+    # Only an exact image from the plan may be removed. Old aggregate manifests have no ID and are read-only.
+    image_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    # `docker_image_remove` only: every tag the image had when planned, and the registry digests to pull it again.
+    image_refs: list[str] = Field(default_factory=list)
+    image_digests: list[str] = Field(default_factory=list)
 
 
 class OutputPartition(BaseModel):
@@ -133,6 +170,8 @@ class Plan(BaseModel):
     root_floor_bytes: int
     budget_bytes: int
     budget_used_bytes: int
+    # Root guard observes only root-side cache use; scheduled maintenance measures and enforces the global budget.
+    root_only: bool = False
     floor_violated: bool
     # Bytes the candidates free on the floor's own filesystem (`st_dev` of `root_mount`); tmpfs, `/tmp` on
     # another volume and Docker's data root do not count toward the floor.
@@ -161,6 +200,7 @@ class Outcome(StrEnum):
     SKIPPED_MISSING = "skipped-missing"
     SKIPPED_RUNNING_JOB = "skipped-running-job"
     SKIPPED_UNSAFE = "skipped-unsafe-path"
+    SKIPPED_IO_PRESSURE = "skipped-io-pressure"
     SKIPPED_UNPRESERVED_SOURCE = "skipped-unpreserved-source"
     SKIPPED_UNREPRODUCIBLE_SOURCE = "skipped-unreproducible-source"
     FAILED = "failed"
@@ -171,6 +211,10 @@ class ManifestEntry(BaseModel):
     outcome: Outcome | None = None
     freed_bytes: int = 0
     removed_path_bytes_hex: list[str] = Field(default_factory=list)
+    # Per-image deletion reports no attributable reclaimed-byte total. Record the observed shared filesystem change.
+    observed_filesystem_delta_bytes: int | None = None
+    # A unique local temporary reference is declared before mutation; a stopped run can leave it as safe custody.
+    image_removal_ref: str | None = None
     detail: str = ""
 
 
@@ -180,6 +224,7 @@ class Manifest(BaseModel):
     started_at: float
     finished_at: float | None = None
     root_free_before: int
+    root_only: bool = False
     root_free_after: int | None = None
     entries: list[ManifestEntry]
     owner_notices: list[OwnerNotice] = []

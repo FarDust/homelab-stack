@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- `publish-service-images`: writes the images of every current and previous Swarm service spec, and the digests that
+  private registries still serve, for the image retention of `tools/node-retention` 0.21.0. A partial answer keeps the
+  previous file.
+
 ## 0.1.0
 
 - First release: `publish` and `show` commands, owner scope (one paginated GraphQL query over every non-archived

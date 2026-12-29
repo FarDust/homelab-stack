@@ -1,0 +1,14 @@
+[
+  {"text": "owner=lane-a\n", "owner": "lane-a", "release_requested": false},
+  {"text": "owner=lane-a\nrelease=requested\n", "owner": "lane-a", "release_requested": true},
+  {"text": "owner= lane-a \nrelease= requested \n", "owner": "lane-a", "release_requested": true},
+  {"text": "owner=lane-a\nowner=lane-b\nrelease=requested\nrelease=no\n", "owner": "lane-b", "release_requested": false},
+  {"text": "owner=lane=a\nignored\nunknown=value\n", "owner": "lane=a", "release_requested": false},
+  {"text": "owner=lane-a\nrelease=REQUESTED\n", "owner": "lane-a", "release_requested": false},
+  {"text": "owner=lane-a\r\nrelease=requested\r\n", "owner": "lane-a", "release_requested": true},
+  {"text": "", "error": true},
+  {"text": "release=requested\n", "error": true},
+  {"text": "owner= \n", "error": true},
+  {"text": " owner=lane-a\n", "error": true},
+  {"text": "owner=lane-a\nowner=\n", "error": true}
+]

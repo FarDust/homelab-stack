@@ -44,3 +44,31 @@
     service: keycloak
     monitor_group: identity_login
     module: oidc_token_endpoint
+
+# Optional managed desktop tunnel. Supply the real URL only in the private deployment checkout.
+- targets:
+  - https://desktop-tunnel.example.com/health
+  labels:
+    probe: desktop_tunnel_health
+    service: desktop-tunnel
+    monitor_group: ingress_control_plane
+    expected_status: "200"
+    module: desktop_tunnel_health
+
+# Read by the OpenBao seal alerts (docs/adr/openbao_auto_unseal_adr.md). Keep the query: sealedcode=299 tells a sealed store from
+# a proxy that answers 503 because the store is not running.
+- targets:
+  - https://vault.local.example.com/v1/sys/health?sealedcode=299&uninitcode=298
+  labels:
+    probe: openbao_seal
+    service: openbao
+    monitor_group: openbao_seal
+    module: openbao_unsealed
+
+- targets:
+  - https://trust-agent.local.example.com/health
+  labels:
+    probe: trust_agent_health
+    service: trust-agent
+    monitor_group: openbao_seal
+    module: http_2xx

@@ -4,12 +4,16 @@ on:
   pull_request:
     paths:
       - 'tools/pterodactyl-backup-retention/**'
+      - 'stacks/main/configs/grafana/provisioning/alerting/behavioral_rules.yml'
+      - 'tests/grafana/test_minecraft_backup_rules.py'
       - '.github/workflows/check-pterodactyl-backup-retention.yml'
   push:
     branches:
       - main
     paths:
       - 'tools/pterodactyl-backup-retention/**'
+      - 'stacks/main/configs/grafana/provisioning/alerting/behavioral_rules.yml'
+      - 'tests/grafana/test_minecraft_backup_rules.py'
 
 permissions:
   contents: read
@@ -41,3 +45,6 @@ jobs:
       - run: uv run --frozen ruff check .
       - run: uv run --frozen ruff format --check .
       - run: uv run --frozen pytest -q
+      - name: Alert rules
+        working-directory: .
+        run: uv run --no-project --python 3.13 --with pytest==8.4.2 --with pyyaml==6.0.3 pytest -q tests/grafana/test_minecraft_backup_rules.py

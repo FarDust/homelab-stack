@@ -44,6 +44,14 @@ class PartialPruneError(IncompleteTreeError):
         self.removed_path_bytes_hex = tuple(removed_path_bytes_hex)
 
 
+class EvidenceNotSavedError(RetentionError):
+    """The evidence of a tmpfs tree could not be copied to disk, so the tree stays."""
+
+
+class TaskLookupError(RetentionError):
+    """The state of a Swarm task container is unknown, so it stays."""
+
+
 class SourceCustodyUnknownError(RetentionError):
     """Whether a tree holds source work kept nowhere else could not be determined: keep the tree."""
 
@@ -62,6 +70,10 @@ class ProtectedImageError(RetentionError):
 
 class ImageLookupError(RetentionError):
     """The state of an image could not be determined (daemon error, empty or malformed answer): fail closed."""
+
+
+class BuildCacheLookupError(RetentionError):
+    """Scoped builder-cache usage cannot be determined, so planning fails explicitly."""
 
 
 class MountScanError(RetentionError):

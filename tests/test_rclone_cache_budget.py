@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,10 @@ def _size(text: str) -> int:
 
 
 def _allows(constraint: str) -> bool:
+    # Inventory the stock deployment, including optional whole placement constraints.
+    default = re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*:-(.+)\}", constraint)
+    if default is not None:
+        constraint = default.group(1)
     key, operator, value = constraint.split()
     return (NODE.get(key) == value) is (operator == "==")
 
@@ -55,6 +60,12 @@ def test_every_volume_of_the_gpu_node_has_a_cap_and_the_shared_floor() -> None:
             continue
         assert options.get("vfs_cache_max_size"), f"{name} has no size cap"
         assert options.get("vfs_cache_min_free_space") == "6G", f"{name} lacks the free-space floor"
+
+
+def test_optional_parent_placement_uses_the_stock_default_for_cache_inventory() -> None:
+    assert _allows("${COMFY_REGION_GPU_PARENT_NODE_CONSTRAINT:-node.labels.gpu.class == high-end}")
+    assert not _allows("${COMFY_REGION_GPU_PARENT_NODE_CONSTRAINT:-node.labels.gpu.class == low-end}")
+    assert "generation/comfyui_models" in _node_volumes()
 
 
 def _parents(volumes: dict[str, dict[str, str]]) -> set[str]:

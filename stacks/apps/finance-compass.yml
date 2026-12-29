@@ -64,8 +64,10 @@ services:
           memory: 512M
           cpus: '1.0'
       restart_policy:
-        condition: on-failure
-        delay: 5s
+        condition: any
+        delay: 35s
+        max_attempts: 10
+        window: 300s
       update_config:
         order: stop-first
         failure_action: rollback
@@ -134,8 +136,10 @@ services:
           memory: 384M
           cpus: '0.5'
       restart_policy:
-        condition: on-failure
-        delay: 30s
+        condition: any
+        delay: 35s
+        max_attempts: 10
+        window: 300s
       update_config:
         order: stop-first
         failure_action: rollback

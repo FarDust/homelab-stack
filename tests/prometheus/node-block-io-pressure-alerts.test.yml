@@ -18,6 +18,20 @@ tests:
         values: '0+999999999999x400'
       - series: 'container_fs_reads_bytes_total{job="cadvisor",instance="10.0.0.5:8080",name="main-db_postgres.1.abc",device="/dev/dm-5"}'
         values: '0+31457280x400'
+      - series: 'netdata_systemd_service_disk_io_KiB_persec_average{job="netdata",instance="build-node",service_name="docker",dimension="read",chart="systemd_docker.io"}'
+        values: '30000x400'
+      - series: 'netdata_systemd_service_disk_io_KiB_persec_average{job="netdata",instance="build-node",service_name="docker",dimension="read",chart="duplicate"}'
+        values: '29000x400'
+      - series: 'netdata_systemd_service_disk_io_KiB_persec_average{job="netdata",instance="build-node",service_name="docker",dimension="write",chart="systemd_docker.io"}'
+        values: '-5000x400'
+      - series: 'netdata_systemd_service_disk_io_KiB_persec_average{job="netdata",instance="build-node",service_name="backup",dimension="write",chart="systemd_backup.io"}'
+        values: '3000x400'
+      - series: 'netdata_systemd_service_disk_io_KiB_persec_average{job="netdata",instance="build-node",service_name="netdata",dimension="read",chart="systemd_netdata.io"}'
+        values: '20000x400'
+      - series: 'netdata_systemd_service_disk_io_KiB_persec_average{job="netdata",instance="other-node",service_name="other-service",dimension="read"}'
+        values: '999999x400'
+      - series: 'netdata_systemd_service_disk_io_KiB_persec_average{job="netdata",instance="build-node",service_name="idle",dimension="read"}'
+        values: '0x400'
     alert_rule_test:
       - eval_time: 2m
         alertname: NodeBlockIoPressureHigh
@@ -33,7 +47,7 @@ tests:
               nodename: build-node
             exp_annotations:
               summary: 'Block I/O pressure on build-node: 60 % of time some task waited on I/O (PSI some > 40 % for 3 min)'
-              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): il-gate-heavy 10MiB/s; main-db_postgres.1.abc 5MiB/s; top container readers: main-db_postgres.1.abc 2MiB/s; Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): il-gate-heavy 10MiB/s; main-db_postgres.1.abc 5MiB/s; top container readers: main-db_postgres.1.abc 2MiB/s; Top host service writers (Netdata, this node, names ranked by reported I/O): docker; backup; top host service readers: docker; netdata; Name the consumer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
               runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md
 
   # The pressure alone fires even when cAdvisor has no series (its task was replaced in the event): the writer lists are empty.
@@ -55,7 +69,7 @@ tests:
               nodename: build-node
             exp_annotations:
               summary: 'Block I/O pressure on build-node: 60 % of time some task waited on I/O (PSI some > 40 % for 3 min)'
-              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): top container readers: Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): top container readers: Top host service writers (Netdata, this node, names ranked by reported I/O): none reported; top host service readers: none reported; Name the consumer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
               runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md
 
   # 20 % of the time waiting on I/O is busy but below the 40 % threshold.
@@ -89,7 +103,7 @@ tests:
               nodename: build-node
             exp_annotations:
               summary: 'Block I/O pressure on build-node: 60 % of time some task waited on I/O (PSI some > 40 % for 3 min)'
-              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): top container readers: Name the writer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
+              description: 'Healthchecks start timing out at this level. Top container writers now (cAdvisor, all nodes, 2 min rate): top container readers: Top host service writers (Netdata, this node, names ranked by reported I/O): none reported; top host service readers: none reported; Name the consumer, then remove the cause (job cache or scratch placement, database write load); a lock or lower concurrency is not the fix.'
               runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/node_block_io_pressure_alert_adr.md
       - eval_time: 12m
         alertname: NodeBlockIoPressureHigh

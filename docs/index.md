@@ -1,11 +1,19 @@
 # Cluster documentation
 
+## Monitoring and logging
+
+- [Supabase analytics stays on a stable node](adr/stable_node_analytics_adr.md)
+- [Monitoring intervals](adr/monitoring_intervals_adr.md): how often Prometheus reads cAdvisor, Traefik and itself, and why a rate window holds at least four readings
+- [Minecraft keeps a higher CPU weight than test containers](adr/minecraft_cpu_weight_adr.md)
+- [Neo4j starts as its own user](adr/neo4j_non_root_start_adr.md)
+- [Traefik OAuth query credential redaction](adr/traefik_oauth_log_redaction_adr.md): sanitize access telemetry before persistent queues and Loki ingestion.
+
 ## Speech and model serving
 
+- [Managed desktop tunnel health](adr/desktop_tunnel_health_adr.md): external backend readiness, stable IPv4 probing and local connector diagnostics.
 - [Blackbox Exporter placement and zero-replica escalation](adr/blackbox_exporter_placement_adr.md): why the exporter stayed 0/1 for 13 h (ephemeral node, empty image cache, exhausted restart policy), the placement and restart fix, and the `SwarmServiceNoRunningReplicas` alert
 - [Recovery of services left at 0/1](adr/zero_replica_service_recovery_adr.md): why MinIO, MLflow, Firecrawl Playwright and the Firefly upload backup stayed at 0/1, the Chainguard MinIO image, `condition: any` restart policies and the recovery runbook (tests in `tests/test_zero_replica_service_recovery.py`).
 - [Health check tolerance](adr/health_check_tolerance_adr.md): why Firefly, the Olympus bridge, the Ollama text fallback and the Pterodactyl panel need ten failed checks before Swarm replaces them (tests in `tests/test_health_check_tolerance.py`).
-- [Monitoring intervals](adr/monitoring_intervals_adr.md): how often Prometheus reads cAdvisor, Traefik and itself, and why a rate window holds at least four readings
 - [Cluster feature-flag service](adr/feature_flags_service_adr.md): Unleash OSS as stack `main-feature-flags` (two replicas, Keycloak through oauth2-proxy on the panel, token route for SDKs and break-glass, same-origin frontend route), what "never fails" means, live failure tests, the `tools/flags-breakglass` CLI, Prometheus alerts and the Grafana "Errors by feature flag" dashboard (tests in `tests/test_feature_flags_service.py`, `tests/prometheus/feature-flags-alerts.test.yml`, `tools/flags-breakglass/tests`).
 - [LiteLLM local text-only fallback](adr/litellm_local_text_fallback_adr.md): local Gemma 3 4B as the last hop of text-only aliases, the no-tools rule, node-local weights (no GCS egress), placement, rollback (tests in `tests/test_litellm_local_text_fallback.py`).
 - [LiteLLM commit-headroom guard](adr/litellm_commit_headroom_guard_adr.md): pre-call hook that answers 503 + Retry-After instead of a cold Ollama load on gabriel-pc when Windows free virtual memory is below the floor (default 6 GiB), signal from memory-guard via the node-exporter textfile collector, per-key flag `LITELLM_COMMIT_GUARD_KEY_ALIASES`, [runbook](runbooks/litellm-commit-headroom-guard.md) (tests in `tests/test_litellm_commit_headroom_guard.py`).
@@ -14,15 +22,19 @@
 - [Low-end Ollama CPU budget](adr/ollama_low_end_cpu_budget_adr.md): the 2026-11-13 CPU saturation of the GPU worker, the alert-formatter caller, the CPU limit and the `HostCpuPressureSustained` alert (config in `stacks/llms/governance.yml`, rule in `stacks/main/configs/prometheus/alert.rules`).
 - [vLLM Gemma on demand](adr/vllm_gemma4_read_routes_adr.md): a static `/v1/models` list, reads that never wake the scale-to-zero engine, and a readiness healthcheck that fits the Sablier window; every other method, inference included, can start a Sablier session (tests in `tests/test_vllm_gemma4_read_routes.py`).
 - [STT runtime and credential decision](adr/cluster_stt_adr.md): official serving runtime, LiteLLM alias, exact-path custody, acceptance gates and rollback.
+- [Proposed on-demand STT and Chilean dictation benchmark](adr/stt_sablier_chilean_benchmark_adr.md): compare bilingual accuracy and first-request latency before moving speech recognition to Sablier.
 
 ## App distribution
 
 - [Inpainter data API deployment](adr/inpainter_data_stack_adr.md)
 - [Inpainter Web sync connection policy](adr/inpainter_web_sync_csp_adr.md)
+- [Image Review owner publication runtime](adr/image_review_owner_runtime_adr.md)
 
 - [Internal app-distribution origin](adr/app_distribution_internal_adr.md): circle 0 origin of the distribution circles, a signed F-Droid-style repository on a read-only host with Range/ETag and an add-only WebDAV publish host, rollback by republishing, no deletion by the publisher, index-key custody (tests in `tests/test_apps_dist_stack.py`).
 
 ## Placement and operations
+
+- [Decision Inbox migration-safe rollback](adr/decision_inbox_migration_rollback_adr.md): preserve an additive schema and the verified previous startup command across a schema-changing release.
 
 - [Swarm replica deficit monitoring](adr/swarm_replica_deficit_monitoring_adr.md): single-manager replica metrics, alert behavior and recovery checks.
 - [Manager admission guard](adr/manager_admission_guard_adr.md): login-slice CPU weight, ad-hoc container admission and caps on the Swarm manager, and the manager saturation alert ([tool](https://github.com/FarDust/homelab-stack/blob/main/tools/manager-admission-guard/README.md)).
@@ -59,6 +71,7 @@
 - [Rsyslog retention schedule](adr/rsyslog_retention_schedule_adr.md): restore daily/weekly rotation alongside the 5 GiB size limit, native debug regression checks, diagnostic preservation and activation/rollback requirements; source candidate only.
 - [Memory and swap budgeting](adr/2026-10-11-memory-swap-budgeting.md): every memory budget states its swap budget.
 - [Node-local state pinning](adr/node_local_state_pinning_adr.md): which volumes are node-local and how consumers are pinned.
+- [Roaming node placement](adr/roaming_node_placement_adr.md): which services stay off a roaming node (tests in `tests/test_roaming_node_placement.py`).
 - [Ephemeral rebalance Rust rollout](adr/ephemeral_rebalance_rust_rollout_adr.md): controller rollout and gates.
 - [rclone cache disk budget](adr/rclone_cache_disk_budget_adr.md): size caps and one free-space floor for every rclone volume of the GPU node, and the check for limits the plugin never applied (`scripts/rclone_volume_limits.py`, tests in `tests/test_rclone_cache_budget.py`).
 - [rclone-fixer cache scan budget](adr/rclone_fixer_cache_scan_budget_adr.md): the per-cycle VFS cache walk never finished and thrashed the controller's 64M cgroup and the root disk; scan bounded to one entry, memory budget unchanged (tests in `tests/test_rclone_fixer_scan_budget.py`).
@@ -66,9 +79,13 @@
 - [Open WebUI memory limit](adr/open_webui_memory_limit_adr.md): why Open WebUI is limited to 3 GiB with a 768 MiB reservation, the 7-day measurements, the swap statement and the rollback (config in `stacks/llms/governance.yml`).
 - [llama.cpp Qwen4 35B-A3B abliterated service](adr/llamacpp_qwen4_abliterated_adr.md): official llama.cpp CUDA server on the RTX 5090 node, scale-to-zero through Sablier, GGUF weights on the node's own disk, direct OpenAI-compatible route for OpenChamber (tests in `tests/test_llamacpp_qwen4.py`).
 - [LiteLLM route to LM Studio on delta-flyer](adr/litellm_lmstudio_delta_flyer_adr.md): `qwen4-35b-a3b-lmstudio` model entry endpoint from the environment, token as a Swarm secret fetched from trust-agent federated custody, entrypoint fails closed when either is missing (tests in `tests/test_litellm_lmstudio_delta_flyer.py`).
+- [ComfyUI local model storage](adr/comfyui_local_model_storage_adr.md): optional node-local read-only checkpoints alongside the existing shared store, model selection and rollback.
+- [ComfyUI input durability](adr/comfyui_input_durability_adr.md): node-local persistent upload references across task replacement, private storage scope and rollout.
+- [ComfyUI private CPU region worker](adr/comfyui_private_cpu_region_worker_adr.md): dark-by-default Stage A inference, isolated network, local model custody and owner qualification.
 - [ComfyUI idle model release](adr/comfyui_idle_release_adr.md): why ComfyUI unloads its models after 10 idle minutes, the commit measurements behind it and the whisper restart policy (tests in `tests/test_comfyui_idle_release.py`).
 - [Staggered start of GPU and AI services](adr/gpu_node_staggered_start_adr.md): uptime-slot startup gate and ordered restart delays so the ephemeral node's services come up one at a time after a VM start (tests in `tests/test_gpu_node_staggered_start.py`).
 - [Node disk retention policy](adr/node_disk_retention_adr.md): source custody for CI job dirs (owner notices), thresholds, protected set, the `tools/node-retention` planner and applier, timers, ledger row and textfile alert for a CI/build worker whose root filesystem fills with caches and job scratch; plus the measured state of dangling Docker volumes and a conservative rule for them.
+- [Read-only namespace handle inspection](adr/node_namespace_handle_inspection_adr.md): inode-matched references, per-process-root mount views, trusted PID scope, partial evidence and native validation; separate from deletion authority.
 - [Open PR feed for node-retention](adr/open_prs_feed_adr.md): `tools/open-prs-feed` writes the open pull request list that node-retention reads, fail-closed (any repository failure, malformed row or empty answer keeps the last good file), atomic over SSH from a host with an authenticated `gh`, every 15 minutes (tests in `tools/open-prs-feed/tests`).
 - [Memory guard for the Windows desktop](adr/memory_guard_adr.md): `tools/memory-guard` is a Task Scheduler watchdog that touches no process (every 5 minutes, BelowNormal) that alerts through agent-bridge when free virtual memory is under 8 GiB or free RAM under 1 GiB in two samples, with the top 10 private-bytes processes and the non-paged pool (tests in `tools/memory-guard/tests`). Addendum 2026-11-25 (0.2.0): opt-in WSL page-cache drop under sustained pressure, 6 per hour, kill switch `MEMORY_GUARD_RECLAIM_ENABLED=false`, `.wslconfig` untouched. Addendum 2026-11-27 (0.5.0): `available RAM (free + standby)` label, kernel non-paged pool above 20 % of physical RAM as its own condition, page reads/s and `File` pool tag count in every alert (`unknown (<reason>)` when unreadable), one alert per state change plus a 6 hour reminder.
 - [Bucket egress guard](adr/gcp_egress_guard_adr.md): Prometheus alerts on daily and hourly internet egress of one bucket from Cloud Monitoring (community Stackdriver exporter, read-only, deployed paused until its credential exists), why registry egress has no byte metric, activation steps and rollback (config in `stacks/main/monitoring.yml`, rules in `stacks/main/configs/prometheus/alert.rules`, tests in `tests/prometheus/gcp-egress-alerts.test.yml` and `tests/test_gcp_egress_guard.py`).
@@ -83,6 +100,7 @@
 
 ## Configuration and secrets
 
+- [OpenBao opens itself after a restart](adr/openbao_auto_unseal_adr.md): the Trust Agent unsealer (`stacks/main/openbao-unsealer.yml`, off), compared with a static key, Cloud KMS and transit; migration, rollback, seal alerts and the rehearsal `scripts/openbao_seal_drill.py` (tests in `tests/test_openbao_seal.py`).
 - [Android signing key custody policy](adr/openbao_android_signing_custody_adr.md): application-specific OpenBao permissions, effective policy verification and rollback.
 - [TechDocs and Backstage catalog files](adr/techdocs_backstage_adr.md): `docs/index.md` as the published entry point, link rules and the strict build (tests in `tests/test_docs_site.py`).
 - [Private deployment directory](homelab-private.md): `HOMELAB_PRIVATE_DIR`, the files each stack expects there, and the templates in `examples/homelab-private/`.
@@ -122,14 +140,18 @@
 - [Loki stores chunks and index natively in GCS](adr/loki_gcs_native_storage_adr.md)
 - [Loki primary store is local; GCS is a write-only backup; a second node holds a warm copy](adr/loki_local_primary_backup_adr.md)
 - [Loki is pinned to the storage-manager nodes](adr/loki_pinned_placement_adr.md)
+- [Loki sync concurrent transfer memory budget](adr/loki_sync_memory_budget_adr.md)
 - [MLflow authentication through the mlflow-oidc-auth plugin](adr/mlflow_oidc_auth_adr.md)
 - [Pooler orphan connections and role connection limits](adr/pooler_orphan_connection_limits_adr.md)
 - [Portainer data on a local volume on the Swarm leader](adr/portainer_local_storage_adr.md)
+- [Connection budget of the shared PostgreSQL](adr/postgres_connection_budget_adr.md): pool sizes, the connection alerts and the rule for a new client
+- [Langfuse web listens on every network](adr/langfuse_web_bind_adr.md): the bind address behind the 502 answers and the pinned images
 - [Pooled databases opt out of the server-wide idle session timeout](adr/postgres_pooled_idle_session_adr.md)
 - [Pre-commit dotenv-linter without image builds](adr/pre_commit_dotenv_linter_prebuilt_adr.md)
 - [Private indicator guard](adr/private_indicator_guard_adr.md)
 - [Private static journey hosting](adr/private_static_journey_adr.md)
 - [Scoped Rust recovery controller rollout](adr/rclone_fixer_rust_rollout_adr.md)
+- [Qdrant API key loaded from its secret at start](adr/qdrant_api_key_from_secret_adr.md)
 - [RustFS single-node storage](adr/rustfs_single_node_storage_adr.md)
 - [Independent secret gates in Linux CI](adr/secret_scan_ci_adr.md)
 - [Grafana-managed alerts for task churn, log storms and Loki archives](adr/workload_churn_log_storm_alerts_adr.md)

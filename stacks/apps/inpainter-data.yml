@@ -16,11 +16,23 @@ services:
         tmpfs:
           size: 16777216
     secrets:
+      - source: inpainter_data_s3_access
+        target: inpainter_data_s3_access
+        uid: '10001'
+        mode: 0400
+      - source: inpainter_data_s3_secret
+        target: inpainter_data_s3_secret
+        uid: '10001'
+        mode: 0400
       - source: inpainter_data_db_dsn
         target: inpainter_data_db_dsn
         uid: '10001'
         mode: 0400
     environment:
+      INPAINTER_DATA_RUSTFS: >-
+        {"endpoint":"${INPAINTER_DATA_S3_ENDPOINT:?required}","bucket":"${INPAINTER_DATA_S3_BUCKET:?required}",
+        "access_key_file":"/run/secrets/inpainter_data_s3_access",
+        "secret_key_file":"/run/secrets/inpainter_data_s3_secret"}
       INPAINTER_DATA_DATABASE_DSN_FILE: /run/secrets/inpainter_data_db_dsn
       # asyncpg needs an explicit CA bundle for verify-full. See docs/adr/inpainter_data_stack_adr.md.
       PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
@@ -73,6 +85,12 @@ networks:
   traefik-public:
     external: true
 secrets:
+  inpainter_data_s3_access:
+    external: true
+    name: inpainter_data_s3_access_v${INPAINTER_DATA_S3_SECRET_VERSION:-1}
+  inpainter_data_s3_secret:
+    external: true
+    name: inpainter_data_s3_secret_v${INPAINTER_DATA_S3_SECRET_VERSION:-1}
   inpainter_data_db_dsn:
     external: true
     name: inpainter_data_db_dsn_v${INPAINTER_DATA_DB_SECRET_VERSION:-1}
