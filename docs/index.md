@@ -105,7 +105,7 @@
 - [Private deployment directory](homelab-private.md): `HOMELAB_PRIVATE_DIR`, the files each stack expects there, and the templates in `examples/homelab-private/`.
 - [Required-variable messages in stack files](adr/swarm_interpolation_required_message_adr.md): `docker stack deploy` reads a hyphen in a `${VAR:?message}` as the default operator; messages stay hyphen-free, guarded by `tests/test_stack_interpolation_messages.py`.
 - [PR-Agent CI review](adr/pr_agent_ci_adr.md): A2A review server behind LiteLLM, the `scripts/pr-agent-review.py` client, tailnet-only reachability and key renewal.
-- [Cloudflare tunnel token as a file](adr/cloudflared_tunnel_token_secret_adr.md): the `cloudflared` connectors read their token from a Swarm secret or a root-only file, never from the command line (tests in `tests/test_cloudflared_tunnel_token.py`).
+- [Cloudflare tunnel token as a file](adr/cloudflared_tunnel_token_secret_adr.md): the `cloudflared` connectors read their token from a Swarm secret or a file that only the user of the unit can read, never from the command line (tests in `tests/test_cloudflared_tunnel_token.py`).
 - [Environment-variable contract](adr/env_contract_adr.md): typed contract in `config/env-contract.yaml`, `scripts/env_contract.py` (tests in `tests/test_env_contract.py`), the layered shell-script `.env`, and the secret-source recommendation (OpenBao via the Trust Agent, SOPS and Infisical compared).
 
 ## Observability and identity

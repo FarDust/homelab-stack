@@ -33,9 +33,10 @@ unit file is world-readable by default. Only the file form keeps the value out o
 1. Deploy `security/vendor` with the canonical tooling and wait for the service to converge.
 2. Check that the connector registers its connections and that the service behind it answers through the tunnel.
 3. Check that neither the arguments nor the environment of the service hold the token (look for the option names, not the value).
-4. Remove the export from the live `.env`.
+4. Remove the export from the live `.env`. This comes last, because the previous revision of `vendor.yml` needs it.
 
-Rollback: deploy the previous revision of `vendor.yml` before step 4.
+Rollback: deploy the previous revision of `vendor.yml` with the canonical tooling, with the export in place. The plan does not
+rely on `docker service rollback`, which only returns to the last definition that Swarm kept.
 
 ## Verification
 
