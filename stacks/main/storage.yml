@@ -94,7 +94,9 @@ services:
       - "ERL_AFLAGS=-proto_dist inet_tcp -kernel inet_default_connect_options [{keepalive,true}] inet_default_listen_options [{keepalive,true}]"
       - PROXY_PORT_SESSION=5432
       - PROXY_PORT_TRANSACTION=6543
-      - DB_POOL_SIZE=10
+      # Metadata pool only (tenant lookups, about one transaction every 30 s); tenant pools are set per tenant.
+      # As decided in docs/adr/postgres_connection_budget_adr.md
+      - DB_POOL_SIZE=3
       - MAX_CONNECTIONS=1000
       - NUM_ACCEPTORS=100
       - NAMED_PREPARED_STATEMENTS_ENABLED=true

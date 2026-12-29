@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix: return about 15 idle connections to the shared PostgreSQL by sizing the Marquez pool and the apps pooler metadata
+  pool, and alert before and when the server refuses clients. See [the connection budget ADR](docs/adr/postgres_connection_budget_adr.md).
+
 - `tools/node-retention` 0.21.0 removes unused tagged images by age and disk pressure, and collects tmpfs trees that a
   daily scan kept alive. `tools/open-prs-feed` 0.3.0 publishes the service images it needs. New alert
   `NodeRetentionDockerStillFull`. See [the node retention ADR](docs/adr/node_disk_retention_adr.md).
