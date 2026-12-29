@@ -2778,6 +2778,7 @@
       "targets": [
         {
           "expr": "sum by (name, image) (rate(container_cpu_usage_seconds_total{container_label_com_docker_swarm_service_name!~\".+\", id!=\"/\"}[$__rate_interval]))",
+          "interval": "30s",
           "legendFormat": "{{name}} ({{image}})",
           "refId": "A"
         }
@@ -3087,6 +3088,7 @@
             "uid": "PBFA97CFB590B2093"
           },
           "expr": "sum by(name, image) (rate(container_network_receive_bytes_total{container_label_com_docker_swarm_service_name!~\".+\", id!=\"/\"}[$__rate_interval]))",
+          "interval": "30s",
           "legendFormat": "{{name}} ({{image}})",
           "refId": "A"
         }
@@ -3189,6 +3191,7 @@
             "uid": "PBFA97CFB590B2093"
           },
           "expr": "sum by(name, image) (rate(container_network_transmit_bytes_total{container_label_com_docker_swarm_service_name!~\".+\", id!=\"/\"}[$__rate_interval]))",
+          "interval": "30s",
           "legendFormat": "{{name}} ({{image}})",
           "refId": "A"
         }

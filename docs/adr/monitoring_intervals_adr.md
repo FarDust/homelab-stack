@@ -16,7 +16,7 @@ The Swarm manager has two CPUs and averaged 70 to 85 % busy over two weeks. Moni
 | `traefik`, `prometheus` | 5 s | 15 s, the global default |
 | `cadvisor`, scrape and `--housekeeping_interval` | 15 s | 30 s |
 
-Every rate window must hold at least four scrapes. The 1 minute windows on `container_*` series become 2 minutes: the `Spike Radar 1h` alert and the CPU panels of the Docker dashboard, whose window selector now starts at 2 minutes. Windows on Traefik and Prometheus series were already 2 minutes or longer. `tests/test_monitoring_intervals.py` checks this for later changes.
+Every rate window must hold at least four scrapes. The 1 minute windows on `container_*` series become 2 minutes: the `Spike Radar 1h` alert and the CPU panels of the Docker dashboard, whose window selector now starts at 2 minutes. Windows on Traefik and Prometheus series were already 2 minutes or longer. The same holds for windows a dashboard chooses: the selector of the Swarm stacks dashboard also starts at 2 minutes, and the Docker panels that use `$__rate_interval` on `container_*` series have a minimum step of 30 s, because Grafana makes that window at least four steps long. `tests/test_monitoring_intervals.py` checks all of this for later changes.
 
 This removes about 115,000 samples a minute.
 
@@ -35,4 +35,4 @@ This removes about 115,000 samples a minute.
 
 After the deploy, compare the CPU of `cadvisor`, `prometheus` and `traefik` on the manager over 10 minutes with the values above, and check that `Spike Radar 1h` has data.
 
-Deploy `grafana` first (the wider windows work with both intervals), then `prometheus` and `cadvisor`. Roll back in the reverse order.
+Deploy `grafana` first (the wider windows work with both intervals), then `prometheus` and `cadvisor`. Swarm configs cannot be changed under the same name, so run `scripts/grafana-config-version.sh bump` before `grafana` (dashboards have their own version) and deploy `grafana` and `prometheus` with `--bump-config` (alert rules and Prometheus settings). Roll back in the reverse order.
