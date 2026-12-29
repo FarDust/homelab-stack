@@ -1164,3 +1164,19 @@ aborts the whole run as an unreadable process. `shm_job_keep_names` holds a job 
 would also shorten it for trees still being written.
 
 **Verification.** `tests/test_shm_reads_and_forged_times.py`.
+
+## Runs that free nothing under the floor (0.21.1)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** A run that freed nothing while root was under its floor exited 0, so systemd showed a healthy unit on a node
+that was running out of space.
+
+**Decision.** `apply`, `guard` and `shm-gc` then exit 3 and print the free space and the floor. The guard does so too while it
+holds back a repeated scan. Exit 1 keeps its meaning: an entry or a check failed. The metrics are unchanged: they say whether
+the collector itself works, and the root floor has its own alert.
+
+**Consequences.** The units show as failed every 10 minutes until root is above the floor; the timers keep running. `shm-gc`
+frees tmpfs, not root, so its failure says that the node is not helped, not that the collector is broken.
+
+**Verification.** `tests/test_futile_runs.py`.

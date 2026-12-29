@@ -86,7 +86,7 @@ def test_root_guard_does_not_scan_or_prune_a_separate_docker_volume(
     monkeypatch.setattr(cli, "TextfilePublisher", lambda *_args, **_kwargs: FakePublisher())
     monkeypatch.setattr(cli, "JsonlLedger", lambda _path: FakeLedger())
     result = CliRunner().invoke(cli.app, ["guard"])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == cli.EXIT_FLOOR_UNMET, result.output  # it freed nothing under the floor
     assert docker.calls == []
     assert docker.dangling_inventory
 

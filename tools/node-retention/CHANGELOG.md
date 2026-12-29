@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.1
+
+- `apply`, `guard` and `shm-gc` exit 3 when they free nothing while root is under its floor, also while the guard holds back
+  a repeated scan. Such a run used to exit 0 and looked healthy in systemd.
+
 ## 0.21.0
 
 - Remove tagged images that nothing uses. An image goes only when no container, Swarm service spec (current or previous)

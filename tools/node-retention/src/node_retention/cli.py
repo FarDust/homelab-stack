@@ -61,6 +61,8 @@ from node_retention.domain.ports import JobLedger
 from node_retention.inspection_settings import InspectionSettings
 
 app = typer.Typer(help="Standing disk retention policy for CI/build worker nodes.", no_args_is_help=True)
+# Nothing was freed while root is under its floor; 1 stays "an entry or a check failed".
+EXIT_FLOOR_UNMET = 3
 err = Console(stderr=True)
 JsonFlag = Annotated[bool, typer.Option("--json", help="Print the machine-readable result on stdout.")]
 
@@ -195,11 +197,22 @@ def plan(as_json: JsonFlag = False) -> None:
         raise typer.Exit(code=1)
 
 
+def _fail_if_futile(settings: Settings, *, root_free: int, freed: int) -> None:
+    """A run that freed nothing while root is under its floor did not do its job, so it must not look successful."""
+    if freed > 0 or root_free >= settings.floor_bytes:
+        return
+    err.print(
+        f"[bold red]nothing was freed and {settings.root_mount.as_posix()} is still under its floor: "
+        f"{_gib(root_free)} of {_gib(settings.floor_bytes)}; see the skipped reasons[/]"
+    )
+    raise typer.Exit(code=EXIT_FLOOR_UNMET)
+
+
 def _shm_gc(settings: Settings, *, dry_run: bool, as_json: bool) -> None:
     ports = _ports(settings)
     publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
     try:
-        _collect_shm(settings, ports, publisher, dry_run=dry_run, as_json=as_json)
+        freed = _collect_shm(settings, ports, publisher, dry_run=dry_run, as_json=as_json)
     except Exception:
         if not dry_run:
             publisher.publish(
@@ -210,9 +223,12 @@ def _shm_gc(settings: Settings, *, dry_run: bool, as_json: bool) -> None:
         publisher.publish(
             SHM_ATTEMPT_FILE, render_shm_attempt_metrics(settings, now=ports.clock.now(), success=True)
         )
+        # The metric above says that the collector itself works; the exit code says that the node is not helped.
+        _fail_if_futile(settings, root_free=ports.fs.free_bytes(settings.root_mount.as_posix()), freed=freed)
 
 
-def _collect_shm(settings: Settings, ports: Ports, publisher: TextfilePublisher, *, dry_run: bool, as_json: bool) -> None:
+def _collect_shm(settings: Settings, ports: Ports, publisher: TextfilePublisher, *, dry_run: bool, as_json: bool) -> int:
+    """Bytes freed."""
     result = Planner(settings, ports).build_shm()
     _warn_skipped_rows(ports.jobs)
     _render(result)
@@ -220,10 +236,10 @@ def _collect_shm(settings: Settings, ports: Ports, publisher: TextfilePublisher,
         err.print("[bold]dry run: nothing removed[/]")
         if as_json:
             sys.stdout.write(result.model_dump_json(indent=2) + "\n")
-        return
+        return 0
     if not result.candidates:
         publisher.publish(SHM_SUCCESS_FILE, render_shm_success_metrics(settings, now=ports.clock.now()))
-        return
+        return 0
     run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{os.getpid()}"
     applier = Applier(settings, ports, JsonlLedger(settings.ledger_path), publisher)
     manifest = applier.apply(result, run_id, os.getpid(), what="retention-shm-gc")
@@ -234,6 +250,7 @@ def _collect_shm(settings: Settings, ports: Ports, publisher: TextfilePublisher,
         raise typer.Exit(code=1)
     # Independent of root checks/full apply; see docs/adr/node_disk_retention_adr.md.
     publisher.publish(SHM_SUCCESS_FILE, render_shm_success_metrics(settings, now=ports.clock.now()))
+    return manifest.freed_bytes
 
 
 @app.command()
@@ -298,6 +315,9 @@ def _apply(settings: Settings, *, as_json: bool, root_only: bool = False) -> Non
         err.print(f"[bold red]image guard failed: {line}[/]")
     if manifest.protected_image_violations or any(e.outcome and e.outcome.value == "failed" for e in manifest.entries):
         raise typer.Exit(code=1)
+    # Docker reports no attributable bytes for images; the measured change stands in for them.
+    observed = sum(max(0, e.observed_filesystem_delta_bytes or 0) for e in manifest.entries)
+    _fail_if_futile(settings, root_free=manifest.root_free_after or 0, freed=manifest.freed_bytes + observed)
 
 
 def _images_ok(settings: Settings, ports: Ports) -> bool:
@@ -354,9 +374,13 @@ def guard(
     if collect_shm:
         try:
             _shm_gc(settings, dry_run=False, as_json=False)
+        except typer.Exit as exc:
+            # A tmpfs run that freed nothing is judged with the root run below.
+            shm_failed = exc.exit_code != EXIT_FLOOR_UNMET
         except Exception as exc:
             shm_failed = True
             err.print(f"[bold red]shm-gc failed: {type(exc).__name__}: {exc}[/]")
+    held: str | None = None
     if free >= settings.floor_bytes:
         err.print(f"root free {_gib(free)} is above the floor {_gib(settings.floor_bytes)}; nothing to do")
         if as_json:
@@ -370,3 +394,5 @@ def guard(
         _apply(settings, as_json=as_json, root_only=True)
     if shm_failed or not docker_ok:
         raise typer.Exit(code=1)
+    if held is not None:
+        _fail_if_futile(settings, root_free=free, freed=0)
