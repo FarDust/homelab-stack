@@ -2,6 +2,7 @@
 
 ## Monitoring and logging
 
+- [Open WebUI and analytics stay on a stable node](adr/stable_node_open_webui_analytics_adr.md)
 - [Neo4j starts as its own user](adr/neo4j_non_root_start_adr.md)
 - [Traefik OAuth query credential redaction](adr/traefik_oauth_log_redaction_adr.md): sanitize access telemetry before persistent queues and Loki ingestion.
 

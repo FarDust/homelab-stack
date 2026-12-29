@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- 0.7.2: finance-compass refills its slots after a clean exit; Neo4j starts as its own user, without the recursive ownership change, with a 300 s start period.
+- 0.7.2: finance-compass refills its slots after a clean exit; Neo4j starts as its own user, without the recursive ownership change, with a 300 s start period. Open WebUI and Supabase analytics stay off the ephemeral node.
 
 - 0.7.1: Raise the app-distribution web memory limit to 256 MiB so served APKs stay in page cache instead of being re-read from disk on every range of a download.
 

@@ -65,7 +65,7 @@ services:
           cpus: '1.0'
       restart_policy:
         condition: any
-        delay: 5s
+        delay: 35s
         max_attempts: 10
         window: 300s
       update_config:
@@ -137,7 +137,7 @@ services:
           cpus: '0.5'
       restart_policy:
         condition: any
-        delay: 30s
+        delay: 35s
         max_attempts: 10
         window: 300s
       update_config:

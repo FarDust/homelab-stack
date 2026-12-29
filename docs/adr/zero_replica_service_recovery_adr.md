@@ -145,4 +145,4 @@ the usual 5 s delay a database that starts slowly could use up ten attempts. Win
 ## Amendment 2026-12-29: finance-compass
 
 `apps-finance-compass_api` stayed at 0/1 from 2026-12-24 06:44 UTC: its task was stopped, exited 0 and `on-failure` did not
-replace it. Both finance-compass services now use `condition: any` with 10 attempts in a 300 s window.
+replace it. Both finance-compass services now use `condition: any` with 10 attempts, 35 s apart, so fast failures cannot use them up inside the 300 s window.

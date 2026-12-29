@@ -113,9 +113,14 @@ def test_gaming_panel_refills_its_slot_after_a_clean_exit() -> None:
 
 def test_finance_compass_refills_its_slots_after_a_clean_exit() -> None:
     """2026-12-24: a clean exit under `on-failure` left apps-finance-compass_api at 0/1 for five days."""
-    for name, delay in (("api", "5s"), ("sync", "30s")):
+    for name, delay in (("api", "35s"), ("sync", "35s")):
         policy = _service("stacks/apps/finance-compass.yml", name)["deploy"]["restart_policy"]
         assert policy == {"condition": "any", "delay": delay, "max_attempts": 10, "window": "300s"}
+
+
+def test_services_stay_off_the_ephemeral_node() -> None:
+    for stack, name in (("stacks/llms/governance.yml", "open-webui"), ("stacks/apps/supabase.yml", "analytics")):
+        assert "node.labels.node.ephemeral != true" in _service(stack, name)["deploy"]["placement"]["constraints"]
 
 
 def test_neo4j_starts_without_the_recursive_chown() -> None:
