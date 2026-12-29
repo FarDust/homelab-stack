@@ -62,6 +62,13 @@ CREATE TABLE hard_link (
     PRIMARY KEY (directory_id, ino)
 ) STRICT, WITHOUT ROWID;
 
+-- Inodes with one name, per directory: sorted, as differences in LEB128. Finds the directory whose file got a second
+-- name elsewhere.
+CREATE TABLE single_link (
+    directory_id INTEGER PRIMARY KEY,
+    inodes BLOB NOT NULL
+) STRICT;
+
 CREATE TABLE large_file (
     directory_id INTEGER NOT NULL,
     name BLOB NOT NULL,

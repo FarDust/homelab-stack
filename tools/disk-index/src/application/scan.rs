@@ -4,7 +4,7 @@
 //! ones; it lists the directories nobody listed yet; and it measures a share of the unchanged ones again, because a
 //! file that grows does not change its directory. As decided in docs/adr/disk_index_adr.md.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -58,6 +58,8 @@ pub struct Counters {
     /// Unchanged directories measured again in this run, and how many the share asked for.
     pub directories_reverified: u64,
     pub reverification_planned: u64,
+    /// Unchanged directories measured again because one of their files got a second name elsewhere.
+    pub directories_relinked: u64,
     /// Entries that disappeared while they were read.
     pub vanished: u64,
     pub stat_calls: u64,
@@ -295,7 +297,10 @@ impl Run<'_> {
         self.leave_new_mounts();
         let structure = settle(self.compare_known().and_then(|()| self.list_pending()))?;
         if structure {
-            settle(self.reverify(reverify_percent))?;
+            settle(
+                self.find_new_links()
+                    .and_then(|()| self.reverify(reverify_percent)),
+            )?;
         }
         let pass = self.pass.map(|pass| {
             if structure {
@@ -403,6 +408,35 @@ impl Run<'_> {
                     return Err(step);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// A new hard link changes the directory that gets the name, not the one that already has the file. When an inode
+    /// has more names than the index knows, the directory that holds it under one name is measured again.
+    fn find_new_links(&mut self) -> Walk {
+        self.flush()?;
+        let mut names: HashMap<u64, (i64, i64)> = HashMap::new();
+        for (_, link) in self.store.hard_links(&self.forest)? {
+            let (found, expected) = names.entry(link.ino).or_default();
+            *found += link.links_here;
+            *expected = link.nlink.max(*expected);
+        }
+        let open: HashSet<u64> = names
+            .into_iter()
+            .filter(|(_, (found, expected))| found < expected)
+            .map(|(ino, _)| ino)
+            .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        for index in self.store.holders(&self.forest, &open)? {
+            if self.forest.node(index).removed {
+                continue;
+            }
+            self.list(index)?;
+            self.counters.directories_relinked += 1;
+            self.maybe_flush()?;
         }
         Ok(())
     }

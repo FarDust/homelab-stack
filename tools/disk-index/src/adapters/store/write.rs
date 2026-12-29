@@ -1,5 +1,7 @@
 //! What a scan stores: small batches while it reads, the sums in one transaction at the end.
 
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use super::claim::ScanState;
@@ -104,6 +106,11 @@ fn store_file_rows(connection: &Connection, id: i64, rows: &FileRows) -> rusqlit
                 link.size
             ])?;
     }
+    if !rows.single.is_empty() {
+        connection
+            .prepare_cached("INSERT INTO single_link (directory_id, inodes) VALUES (?1, ?2)")?
+            .execute(params![id, super::inodes::encode(&rows.single)])?;
+    }
     for file in &rows.large {
         let stat = &file.stat;
         connection
@@ -129,6 +136,7 @@ fn store_file_rows(connection: &Connection, id: i64, rows: &FileRows) -> rusqlit
 fn delete_file_rows(connection: &Connection, id: i64) -> rusqlite::Result<()> {
     for sql in [
         "DELETE FROM hard_link WHERE directory_id = ?1",
+        "DELETE FROM single_link WHERE directory_id = ?1",
         "DELETE FROM large_file WHERE directory_id = ?1",
     ] {
         connection.prepare_cached(sql)?.execute([id])?;
@@ -282,6 +290,32 @@ impl Store {
         }
         transaction.commit()?;
         parent.ok_or(StoreError::Corrupt("directory.parent_id"))
+    }
+
+    /// Directories of a loaded tree that hold one of these inodes under its only known name.
+    pub fn holders(
+        &self,
+        forest: &Forest,
+        inodes: &HashSet<u64>,
+    ) -> Result<Vec<Index>, StoreError> {
+        let by_id: HashMap<i64, Index> = forest.alive().map(|(i, node)| (node.id, i)).collect();
+        let mut statement = self
+            .connection
+            .prepare("SELECT directory_id, inodes FROM single_link")?;
+        let mut rows = statement.query([])?;
+        let mut holders = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Some(index) = by_id.get(&row.get(0)?) else {
+                continue;
+            };
+            let stored: Vec<u8> = row.get(1)?;
+            let held =
+                super::inodes::decode(&stored).ok_or(StoreError::Corrupt("single_link.inodes"))?;
+            if held.iter().any(|ino| inodes.contains(ino)) {
+                holders.push(*index);
+            }
+        }
+        Ok(holders)
     }
 
     /// The hard links of a loaded tree, by position.

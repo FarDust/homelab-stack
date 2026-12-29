@@ -170,6 +170,21 @@ fn hard_links_count_once_and_only_free_space_with_their_last_name() {
 }
 
 #[test]
+fn a_second_name_elsewhere_is_counted_once_although_the_first_directory_did_not_change() {
+    let space = Fixture::new();
+    let file = space.file("cache/file", 100_000);
+    space.dir("project");
+    space.scan();
+    fs::hard_link(&file, space.path("project/file")).unwrap();
+    let scan = space.scan();
+    assert_eq!(scan.counters.directories_relinked, 1);
+    assert_eq!(space.sums(&space.root()).allocated_bytes, du(&space.root()));
+    let cache = space.sums(&space.path("cache"));
+    assert!(cache.allocated_bytes - cache.reclaimable_bytes >= 100_000);
+    assert_eq!(space.scan().counters.directories_relinked, 0);
+}
+
+#[test]
 fn a_sparse_file_counts_its_blocks() {
     let space = Fixture::new();
     let file = File::create(space.path("sparse")).unwrap();

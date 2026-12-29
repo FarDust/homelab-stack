@@ -2,6 +2,7 @@
 
 mod claim;
 mod docker;
+mod inodes;
 mod read;
 mod write;
 

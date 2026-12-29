@@ -156,6 +156,8 @@ pub struct LargeFile {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileRows {
     pub links: Vec<HardLink>,
+    /// Inodes with one name. A second name elsewhere does not change this directory, so they must be findable.
+    pub single: Vec<u64>,
     pub large: Vec<LargeFile>,
 }
 
@@ -202,6 +204,7 @@ pub fn measure(listing: &Listing, now_ns: i64) -> (OwnFacts, FileRows) {
                 size: if stat.regular { stat.size } else { 0 },
             });
         } else {
+            rows.single.push(stat.ino);
             own.allocated += stat.allocated;
             own.apparent += if stat.regular { stat.size } else { 0 };
         }
@@ -212,6 +215,7 @@ pub fn measure(listing: &Listing, now_ns: i64) -> (OwnFacts, FileRows) {
             });
         }
     }
+    rows.single.sort_unstable();
     rows.links.sort_by_key(|link| link.ino);
     rows.links.dedup_by(|next, kept| {
         let same = next.ino == kept.ino;

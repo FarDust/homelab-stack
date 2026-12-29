@@ -57,6 +57,10 @@ candidate live before it deletes; the index only finds candidates.
 2. List directories nobody listed yet, until none is left.
 3. Measure the share of unchanged directories again.
 
+A new hard link needs one more step between 2 and 3. It changes the directory that gets the name, not the one that already
+holds the file, so the file would count in both. When an inode has more names than the index knows, the directory that
+holds it under one name is looked up in the index and measured again.
+
 Then the sums of all subtrees are computed in memory and published in one transaction, so a reader never sees half of
 them. The work of steps 1 to 3 is stored every five seconds. After a crash or an exhausted budget the next scan goes on:
 the position of step 1 and the unlisted directories are in the index. `structure_as_of` is the *start* of the pass, also
@@ -82,9 +86,10 @@ call on a dead network mount can hang. They are counted.
 
 ### File rows
 
-There are none for ordinary files. An unchanged directory is taken over as a whole and a changed one is measured as a
+There are no rows for ordinary files. An unchanged directory is taken over as a whole and a changed one is measured as a
 whole, so sums per directory are enough. Two exceptions, both small: names of inodes with several links, without which no
-subtree could count them once, and files with 64 MiB or more, because people ask for those by name.
+subtree could count them once, and files with 64 MiB or more, because people ask for those by name. For the hard-link step
+each directory also keeps the inode numbers of its other files as one compressed list, not as rows.
 
 ### Cost
 
@@ -191,6 +196,6 @@ MEASUREMENTS
 ## Verification
 
 `tools/disk-index/tests` compares the incremental index with one that starts empty and with `du`, also over 40 rounds of
-random changes. It covers added, deleted, renamed and replaced directories, growth in place, hard links, sparse files,
+random changes; that test found the double count of new hard links. It covers added, deleted, renamed and replaced directories, growth in place, hard links, sparse files,
 closed directories, vanishing entries, links, mount points, names that are not UTF-8, budgets, a killed process and the
 claim. Not covered here: a run on the build worker's disks, which is part of the integration.
