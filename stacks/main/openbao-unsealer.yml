@@ -1,0 +1,57 @@
+# The Trust Agent process that opens OpenBao after a restart. Own stack, so that a deploy never touches the Trust Agent or
+# the store. Off by default, with zero replicas. As decided in docs/adr/openbao_auto_unseal_adr.md.
+version: "3.9"
+
+networks:
+  trust-internal:
+    external: true
+
+services:
+  openbao-unsealer:
+    image: ${TRUST_AGENT_IMAGE:?err}
+    entrypoint: ["/workspace/agents/trust-agent/.venv/bin/trust-agent-openbao-unsealer"]
+    networks:
+      - trust-internal
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      - OPENBAO_UNSEALER_ENABLED=${OPENBAO_UNSEALER_ENABLED:-false}
+      - OPENBAO_UNSEALER_ADDR=${OPENBAO_ADDR:?err}
+      - OPENBAO_UNSEALER_SHARES_FILE=/run/secrets/openbao_unsealer_input
+    secrets:
+      - source: openbao_unsealer_input
+        target: openbao_unsealer_input
+        uid: "0"
+        gid: "0"
+        mode: 0400
+    read_only: true
+    cap_drop:
+      - ALL
+    deploy:
+      mode: replicated
+      replicas: ${OPENBAO_UNSEALER_REPLICAS:-0}
+      # No attempt limit: this service exists for the moments when others fail.
+      restart_policy:
+        condition: any
+        delay: ${RESTART_DELAY_STANDARD}
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+      # stop-first: two unsealers would reset each other's progress.
+      update_config:
+        order: stop-first
+        failure_action: rollback
+        monitor: ${UPDATE_MONITOR_STANDARD}
+      rollback_config:
+        order: stop-first
+        monitor: ${ROLLBACK_MONITOR_STANDARD}
+      placement:
+        constraints:
+          - node.role == manager
+          - node.labels.swarm.leader == true
+
+secrets:
+  openbao_unsealer_input:
+    name: openbao_unsealer_input-${OPENBAO_UNSEALER_INPUT_VERSION:-0}
+    file: ${OPENBAO_UNSEALER_INPUT_FILE:-./configs/openbao-unsealer/off.txt}
