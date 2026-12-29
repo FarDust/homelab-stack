@@ -3,56 +3,50 @@
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 
-from node_retention.domain.rules import FINISHED_EVENTS, is_within
-
-_PATH_FIELDS = ("where_fs", "where", "workdir", "tmpdir")
+from node_retention.domain.rules import FINISHED_EVENTS, JOB_PATH_FIELDS, is_within
 
 
-@dataclass
-class FinishedTrees:
-    """Per tree: when a job that named it last wrote a row. A tree with any job that may still run is absent."""
-
-    last_row_ts: dict[str, float] = field(default_factory=dict)
-
-    def ended_at(self, tree: str) -> float | None:
-        return self.last_row_ts.get(tree)
+@dataclass(frozen=True)
+class FinishedTree:
+    ended_at: float  # when the last job that named the tree ended
+    lanes: frozenset[str]  # every lane whose jobs named it
 
 
-def finished_trees(
-    rows: list[dict[str, object]], roots: tuple[str, ...], is_alive: Callable[[int], bool]
-) -> FinishedTrees:
+def finished_trees(rows: list[dict[str, object]], roots: tuple[str, ...]) -> dict[str, FinishedTree]:
     """Direct children of `roots` that ledger jobs named, when every one of those jobs is over.
 
-    A job is over when its last row (notes aside) is `end` or `refused`, or its pid is gone. A row without a readable
-    time proves nothing about how long the job has been over, so its trees are left to the other rules.
+    A job is over when its last row (notes aside) is `end` or `refused`. A job whose process died without such a row ended
+    at an unknown time, and so did one whose row has no readable time: their trees are left to the other rules.
     """
     last: dict[str, dict[str, object]] = {}
     named: dict[str, set[str]] = {}
+    lanes: dict[str, set[str]] = {}
     for row in rows:
-        job_id = row.get("id")
+        job_id, who = row.get("id"), row.get("who")
         if not isinstance(job_id, str) or not job_id or row.get("event") == "note":
             continue
         last[job_id] = row
-        for name in _PATH_FIELDS:
+        for name in JOB_PATH_FIELDS:
             value = row.get(name)
             tree = _child_of(value, roots) if isinstance(value, str) else None
             if tree is not None:
                 named.setdefault(tree, set()).add(job_id)
-    found = FinishedTrees()
+                if isinstance(who, str):
+                    lanes.setdefault(tree, set()).add(who)
+    found: dict[str, FinishedTree] = {}
     for tree, jobs in named.items():
-        times = [_over_since(last[job], is_alive) for job in jobs]
-        if all(ts is not None for ts in times):
-            found.last_row_ts[tree] = max(ts for ts in times if ts is not None)
+        times = [_ended_at(last[job]) for job in jobs]
+        known = [ts for ts in times if ts is not None]
+        if len(known) == len(times):
+            found[tree] = FinishedTree(ended_at=max(known), lanes=frozenset(lanes.get(tree, ())))
     return found
 
 
-def _over_since(row: dict[str, object], is_alive: Callable[[int], bool]) -> float | None:
-    pid = row.get("pid")
-    if row.get("event") not in FINISHED_EVENTS and (not isinstance(pid, int) or is_alive(pid)):
+def _ended_at(row: dict[str, object]) -> float | None:
+    if row.get("event") not in FINISHED_EVENTS:
         return None
     try:
         when = datetime.fromisoformat(str(row.get("ts")))

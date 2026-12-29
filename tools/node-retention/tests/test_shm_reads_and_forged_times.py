@@ -38,7 +38,7 @@ def paths(p: Plan) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("written_h", "read_h", "goes"), [(85, 13, True), (85, 2.4, False), (47, 13, False), (47, 47, False)]
+    ("written_h", "read_h", "goes"), [(50, 13, True), (50, 2.4, False), (85, 2.4, True), (47, 13, False), (47, 47, False)]
 )
 def test_a_read_protects_an_old_stray_for_twelve_hours_only(
     tmp_path: Path, written_h: float, read_h: float, goes: bool
@@ -51,8 +51,8 @@ def test_a_read_protects_an_old_stray_for_twelve_hours_only(
 def test_a_mount_that_records_one_read_a_day_needs_a_full_day(tmp_path: Path) -> None:
     fs = FakeFs(100 * GIB)
     fs.strict_atime = False
-    fs.add("/dev/shm/a", 1, 85 * HOUR, read_age_s=24 * HOUR)
-    fs.add("/dev/shm/b", 1, 85 * HOUR, read_age_s=26 * HOUR)
+    fs.add("/dev/shm/a", 1, 72 * HOUR, read_age_s=24 * HOUR)
+    fs.add("/dev/shm/b", 1, 72 * HOUR, read_age_s=26 * HOUR)
     assert paths(plan(tmp_path, fs)) == ["/dev/shm/b"]
 
 
@@ -62,7 +62,7 @@ def test_a_job_tree_ceiling_covers_a_mount_that_records_one_read_a_day(
 ) -> None:
     fs = FakeFs(100 * GIB)
     fs.strict_atime = strict
-    fs.add("/dev/shm/agent-jobs/a", 1, 85 * HOUR, read_age_s=read_h * HOUR)
+    fs.add("/dev/shm/agent-jobs/a", 1, 35 * HOUR, read_age_s=read_h * HOUR)
     assert (paths(plan(tmp_path, fs)) == ["/dev/shm/agent-jobs/a"]) is goes
 
 

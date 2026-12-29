@@ -35,6 +35,7 @@ class JobLedgerRow(BaseModel):
     where: str | None = None
     where_fs: str | None = None
     workdir: str | None = None
+    tmpdir: str | None = None
 
     @model_validator(mode="after")
     def _job_rows_say_what_happened(self) -> JobLedgerRow:

@@ -374,7 +374,11 @@ class Applier:
             except EvidenceNotSavedError as exc:
                 entry.outcome, entry.detail = Outcome.SKIPPED_UNSAFE, f"evidence not saved: {exc}"
                 return
-            if p.fs.stats(c.path).newest_mtime > st.newest_mtime or in_use(c.path, p.procs.open_paths()):
+            # Copying takes time: a job, a mount or a process may have taken the tree meanwhile.
+            if self._unsafe(entry, c):
+                return
+            used = in_use(c.path, p.procs.open_paths()) or in_use(c.path, p.docker.mount_sources())
+            if used or p.fs.stats(c.path).newest_mtime > st.newest_mtime:
                 entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "used while its evidence was saved"
                 return
             entry.detail = f"evidence saved to {saved}" if saved else "holds no evidence file"

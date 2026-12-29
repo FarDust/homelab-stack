@@ -2,8 +2,8 @@
 
 ## 0.22.0
 
-- tmpfs: a tree under any name goes 2 hours after its last use once every ledger job that named its path has ended, was
-  refused or lost its process, and the last of them ended 2 hours ago. Such a tree used to wait for the 24 h or 48 h limit
+- tmpfs: a tree under any name goes 2 hours after its last use once every ledger job that named its path has ended or
+  was refused, the last of them ended 2 hours ago, and none of their lanes has another job running. Such a tree used to wait for the 24 h or 48 h limit
   when its name did not start with its lane.
 - Fix (tmpfs): reads extend a tree's life once, counted from the last write. A sweep every few hours kept restarting the 12 h
   read protection, so finished trees still stayed for ever.

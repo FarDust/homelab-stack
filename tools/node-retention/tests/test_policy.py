@@ -271,7 +271,7 @@ def test_old_evidence_that_was_read_in_the_last_24_hours_is_kept(tmp_path: Path)
 def test_dead_job_dir_read_minutes_ago_is_kept_one_hour_idle_window(tmp_path: Path) -> None:
     fs = FakeFs(root_free=20 * GIB)
     root = "/dev/shm/agent-jobs"
-    fs.add(f"{root}/20261113T021820Z-111", 100, 5 * HOUR, read_age_s=600)
+    fs.add(f"{root}/20261113T021820Z-111", 100, 1.5 * HOUR, read_age_s=600)
     _, _, planner = _planner(tmp_path, fs)
     assert planner.build().candidates == []
 

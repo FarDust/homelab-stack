@@ -12,8 +12,9 @@ import pytest
 from node_retention.adapters.evidence_archive import TarEvidenceArchive
 from node_retention.application.applying import Applier
 from node_retention.application.planning import Planner, Ports
-from node_retention.domain.errors import EvidenceNotSavedError
+from node_retention.domain.errors import EvidenceNotSavedError, LedgerRowInvalidError
 from node_retention.domain.job_trees import finished_trees
+from node_retention.domain.ledger_rows import check_row
 from node_retention.domain.models import Outcome, Plan
 from tests.fakes import (
     GIB,
@@ -63,7 +64,7 @@ def plan(tmp: Path, fs: FakeFs, rows: list[dict[str, object]], alive: set[int] |
         ("end", 4.5, 4.5, 0, False, True),  # read again and again: the extension is over
         ("deferred", 5, 5, 5, True, False),  # still waits for admission
         ("start", 5, 5, 5, True, False),
-        ("start", 5, 5, 5, False, True),  # its pid is gone
+        ("start", 5, 5, 5, False, False),  # its pid is gone, so nobody knows when it ended
     ],
 )
 def test_a_tree_goes_once_every_job_that_named_it_is_over(
@@ -94,12 +95,61 @@ def test_a_job_tree_without_a_ledger_row_goes_after_ceiling_and_extension(
 def test_one_unfinished_job_keeps_the_tree_and_a_note_changes_nothing() -> None:
     tree = f"{JOBS}/a"
     done, note = row("end", tree, 5), row("note", tree, 1)
-    assert finished_trees([done, note], (JOBS,), lambda pid: False).ended_at(tree) == pytest.approx(NOW - 5 * HOUR)
-    waiting = row("deferred", "/elsewhere", 1, job="j2", pid=7, tmpdir=f"{tree}/tmp")
-    assert finished_trees([done, waiting], (JOBS,), lambda pid: pid == 7).ended_at(tree) is None
+    assert finished_trees([done, note], (JOBS,))[tree].ended_at == pytest.approx(NOW - 5 * HOUR)
+    waiting = row("deferred", "/elsewhere", 1, job="j2", tmpdir=f"{tree}/tmp")
     undated = {**row("end", tree, 1, job="j3"), "ts": "yesterday"}
-    assert finished_trees([done, undated], (JOBS,), lambda pid: False).ended_at(tree) is None
-    assert finished_trees([row("end", JOBS, 5)], (JOBS, "/dev/shm"), lambda pid: False).last_row_ts == {}
+    assert finished_trees([done, waiting], (JOBS,)) == finished_trees([done, undated], (JOBS,)) == {}
+    assert finished_trees([row("end", JOBS, 5)], (JOBS, "/dev/shm")) == {}
+
+
+def test_another_running_job_of_the_same_lane_keeps_the_tree(tmp_path: Path) -> None:
+    fs = FakeFs(100 * GIB)
+    tree = f"{JOBS}/build-x"
+    fs.add(tree, 1, 5 * HOUR)
+    rows = [row("end", tree, 5), row("start", "/elsewhere", 1, job="j2", pid=7)]
+    assert plan(tmp_path, fs, rows, alive={7}).candidates == []
+    assert len(plan(tmp_path, fs, rows, alive=set()).candidates) == 1
+
+
+@pytest.mark.parametrize(("running", "goes"), [(True, False), (False, True)])
+def test_a_dead_creators_tree_is_kept_while_its_lane_reads_it(tmp_path: Path, running: bool, goes: bool) -> None:
+    fs = FakeFs(100 * GIB)
+    tree = f"{JOBS}/made-by-hand"
+    fs.add(tree, 1, 5 * HOUR, read_age_s=0)
+    fs.records[f"{tree}/.agent-job"] = "who=someone-else id=x created=t\n900 1\n"
+    rows = [row("start", "/elsewhere", 1, job="j2", pid=7)]
+    assert bool(plan(tmp_path, fs, rows, alive={7} if running else set()).candidates) is goes
+
+
+@pytest.mark.parametrize("value", [None, ["/dev/shm/agent-jobs/a"], 3])
+def test_a_malformed_tmpdir_stops_the_run(value: object) -> None:
+    with pytest.raises(LedgerRowInvalidError):
+        check_row({**row("start", "/h", 1), "tmpdir": value}, "line 1")
+
+
+@pytest.mark.parametrize("change", ["write", "open", "mount", "job"])
+def test_a_tree_taken_during_the_copy_stays(tmp_path: Path, change: str) -> None:
+    fs, tree = FakeFs(100 * GIB), f"{JOBS}/a"
+    fs.add(tree, 1, 100 * HOUR)
+    p, settings = ports(fs, []), make_settings(tmp_path)
+
+    def save(path: str) -> str:
+        if change == "write":
+            fs.add(tree, 1, 0)
+        elif change == "open":
+            p.procs.open = {f"{tree}/f"}
+        elif change == "mount":
+            p.docker.mounts = {tree}
+        else:
+            p.jobs.ledger.job_rows.append(row("start", tree, 0, pid=7))
+            p.procs.alive = {7}
+        return "saved"
+
+    p.evidence.save = save
+    planned = Planner(settings, p).build_shm()
+    assert len(planned.candidates) == 1
+    Applier(settings, p, FakeLedger(), FakePublisher()).apply(planned, "r", 1)
+    assert fs.removed == []
 
 
 def test_evidence_is_saved_first_and_a_failed_copy_keeps_the_tree(tmp_path: Path) -> None:
@@ -117,25 +167,48 @@ def test_evidence_is_saved_first_and_a_failed_copy_keeps_the_tree(tmp_path: Path
 
 
 def archive(tmp_path: Path, limit: int = 1000) -> TarEvidenceArchive:
-    return TarEvidenceArchive(tmp_path / "out", ["*.json", "*.log"], ["receipts"], limit)
+    return TarEvidenceArchive(tmp_path / "out", ["*.json", "*.log"], ["receipts", "evidence"], limit)
 
 
 def test_the_archive_holds_the_evidence_files_only(tmp_path: Path) -> None:
     tree = tmp_path / "tree"
-    (tree / "receipts").mkdir(parents=True)
+    (tree / "receipts" / "run1").mkdir(parents=True)
     (tree / "src").mkdir()
-    for name in ("abort.json", "run.log", "receipts/a.json", "src/b.json", "code.py"):
+    for name in ("abort.json", "run.log", "receipts/run1/a.bin", "src/b.json", "code.py"):
         (tree / name).write_text(name)
     os.link(tree / "abort.json", tree / "same.json")
     saved = archive(tmp_path).save(str(tree))
     assert saved is not None
     with tarfile.open(saved) as tar:
-        assert sorted(tar.getnames()) == ["abort.json", "receipts/a.json", "run.log", "same.json"]
+        assert sorted(tar.getnames()) == ["abort.json", "receipts/run1/a.bin", "run.log", "same.json"]
         member = tar.extractfile("same.json")
         assert member is not None and member.read() == b"abort.json"
     assert [p.name for p in (tmp_path / "out").iterdir()] == [Path(saved).name]
     if os.name != "nt":
         assert Path(saved).stat().st_mode & 0o777 == 0o600
+
+
+def test_a_second_attempt_never_replaces_the_first_archive(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    (tree / "receipts").mkdir(parents=True)
+    for name in ("a.json", "b.json"):
+        (tree / "receipts" / name).write_text(name)
+    first = archive(tmp_path).save(str(tree))
+    (tree / "receipts" / "a.json").unlink()
+    second = archive(tmp_path).save(str(tree))
+    assert first is not None and second is not None and first != second
+    with tarfile.open(first) as tar:
+        assert len(tar.getnames()) == 2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX links")
+@pytest.mark.parametrize("where", ["evidence", "receipts/link"])
+def test_a_link_among_the_evidence_keeps_the_tree(tmp_path: Path, where: str) -> None:
+    tree = tmp_path / "tree"
+    (tree / "receipts").mkdir(parents=True)
+    (tree / where).symlink_to(tmp_path)
+    with pytest.raises(EvidenceNotSavedError):
+        archive(tmp_path).save(str(tree))
 
 
 def test_no_evidence_makes_no_archive_and_too_much_raises(tmp_path: Path) -> None:

@@ -5,17 +5,23 @@ Decision record: docs/adr/node_disk_retention_adr.md, section "Finished jobs, bo
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import tarfile
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import IO
 
 from node_retention.domain.errors import EvidenceNotSavedError
 
 
 class TarEvidenceArchive:
-    """Writes `<directory>/<tree name>-<inode>-<change time>.tar.gz`, readable by its owner only, and reads it back."""
+    """Writes `<directory>/<tree name>-<inode>-<n>.tar.gz`, readable by its owner only, and reads it back.
+
+    Evidence is every file of the evidence folders, at any depth, and the files at the top of the tree that match a glob.
+    An earlier archive is never replaced: a second attempt on a half-removed tree would hold less than the first.
+    """
 
     def __init__(self, directory: Path, globs: list[str], subdirs: list[str], max_bytes: int) -> None:
         self._dir = directory
@@ -30,42 +36,87 @@ class TarEvidenceArchive:
             found = self._files(tree)
             if not found:
                 return None
-            total = sum(size for _, size in found)
+            total = sum(os.lstat(os.path.join(tree, name)).st_size for name in found)
             if total > self._max:
                 raise EvidenceNotSavedError(f"evidence of {total >> 20} MiB is over the limit of {self._max >> 20} MiB")
             self._dir.mkdir(parents=True, exist_ok=True)
-            root = os.lstat(tree)
-            target = self._dir / f"{os.path.basename(tree)}-{root.st_ino}-{int(root.st_ctime)}.tar.gz"
-            partial = target.with_name(f".{target.name}.{os.getpid()}")
+            stem = f"{os.path.basename(tree)}-{os.lstat(tree).st_ino}"
+            partial = self._dir / f".{stem}.{os.getpid()}"
             fd = os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with os.fdopen(fd, "wb") as raw:
                 with tarfile.open(fileobj=raw, mode="w:gz", dereference=True) as tar:  # hard links as content
-                    for name, _ in found:
+                    for name in found:
                         tar.add(os.path.join(tree, name), arcname=name, recursive=False)
                 raw.flush()
                 os.fsync(raw.fileno())
-            with tarfile.open(partial, "r:gz") as tar:
-                saved = {member.name: member.size for member in tar}
-            if saved != dict(found):
-                raise EvidenceNotSavedError("the archive does not hold every evidence file at its size")
-            os.replace(partial, target)
-            return str(target)
+            self._compare(partial, tree, found)
+            return str(self._publish(partial, stem))
         except (OSError, tarfile.TarError) as exc:
             raise EvidenceNotSavedError(f"{type(exc).__name__} while saving evidence") from exc
         finally:
             if partial is not None:
                 partial.unlink(missing_ok=True)
 
-    def _files(self, tree: str) -> list[tuple[str, int]]:
-        """(relative name, size) of the matching regular files at the top and, one level down, in the evidence folders."""
-        found: list[tuple[str, int]] = []
-        for folder in ("", *self._subdirs):
-            base = os.path.join(tree, folder) if folder else tree
-            if folder and (os.path.islink(base) or not os.path.isdir(base)):
-                continue
-            with os.scandir(base) as entries:
-                for entry in entries:
-                    info = entry.stat(follow_symlinks=False)
-                    if stat.S_ISREG(info.st_mode) and any(fnmatch(entry.name, glob) for glob in self._globs):
-                        found.append((f"{folder}/{entry.name}" if folder else entry.name, info.st_size))
+    def _publish(self, partial: Path, stem: str) -> Path:
+        """Link the finished file to the first free name; `os.link` fails on an existing one."""
+        number = 1
+        while True:
+            target = self._dir / f"{stem}-{number}.tar.gz"
+            try:
+                os.link(partial, target)
+                break
+            except FileExistsError:
+                number += 1
+        if hasattr(os, "O_DIRECTORY"):
+            fd = os.open(self._dir, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        return target
+
+    @staticmethod
+    def _compare(archive: Path, tree: str, found: list[str]) -> None:
+        with tarfile.open(archive, "r:gz") as tar:
+            saved: dict[str, str] = {}
+            for member in tar:
+                content = tar.extractfile(member)
+                if content is not None:
+                    saved[member.name] = _sha256(content)
+        for name in found:
+            with open(os.path.join(tree, name), "rb") as source:
+                if saved.get(name) != _sha256(source):
+                    raise EvidenceNotSavedError("the archive differs from the evidence files")
+
+    def _files(self, tree: str) -> list[str]:
+        """Relative names of the evidence files. Raises on anything in an evidence folder that a copy would lose."""
+        found: list[str] = []
+        with os.scandir(tree) as entries:
+            for entry in entries:
+                if entry.name in self._subdirs:
+                    if entry.is_symlink():
+                        raise EvidenceNotSavedError(f"evidence folder {entry.name} is a link")
+                    if entry.is_dir(follow_symlinks=False):
+                        found.extend(self._below(tree, entry.name))
+                        continue
+                if entry.is_file(follow_symlinks=False) and any(fnmatch(entry.name, glob) for glob in self._globs):
+                    found.append(entry.name)
         return sorted(found)
+
+    def _below(self, tree: str, folder: str) -> list[str]:
+        found: list[str] = []
+        with os.scandir(os.path.join(tree, folder)) as entries:
+            for entry in entries:
+                name = f"{folder}/{entry.name}"
+                mode = entry.stat(follow_symlinks=False).st_mode
+                if stat.S_ISDIR(mode):
+                    found.extend(self._below(tree, name))
+                elif stat.S_ISREG(mode):
+                    found.append(name)
+                else:
+                    raise EvidenceNotSavedError(f"{name} is neither a file nor a folder")
+        return found
+
+
+def _sha256(stream: IO[bytes]) -> str:
+    return hashlib.file_digest(stream, "sha256").hexdigest()
