@@ -40,6 +40,7 @@ def test_docker_data_disk_has_a_paged_rule(uid: str, bounds: list[str], severity
     [
         ("node_root_fs_emergency_free_bytes", "< 2.5e9", "/"),
         ("docker_data_fs_emergency_free_bytes", "< 5e9", "/var/lib/docker"),
+        ("docker_data_fs_exhausted_free_bytes", "< 2e9", "/var/lib/docker"),
     ],
 )
 def test_a_disk_that_fills_in_minutes_pages_after_one(uid: str, bound: str, mountpoint: str) -> None:
@@ -56,6 +57,7 @@ def test_a_full_disk_still_fires() -> None:
         "docker_data_fs_low_free_bytes",
         "docker_data_fs_critical_free_bytes",
         "docker_data_fs_emergency_free_bytes",
+        "docker_data_fs_exhausted_free_bytes",
         "node_root_fs_emergency_free_bytes",
     ):
         (condition,) = [d["model"] for d in _rules()[uid]["data"] if d["refId"] == "C"]
