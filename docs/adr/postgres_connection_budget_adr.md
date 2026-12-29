@@ -38,9 +38,10 @@ adds both servers and overstates this one.
 4. Three Grafana-managed alerts: `pg_server_connections_near_limit` (over 85 % of the usable slots for 10 minutes, per server),
    `pg_connections_refused` (any refusal logged in 5 minutes) and `pg_exporter_missing` (a server without metrics for 10
    minutes). The refusal alert catches bursts shorter than a scrape. The first alert reads a 5-minute average: the raw count
-   crosses the threshold so often that, replayed over three days with 3129 minutes above it, the
-   raw count met the 10-minute condition for 1597 minutes and changed state 167 times, the average for 3110 and 43. A full server can refuse an exporter that reconnects, so the alert
-   holds each server's last ratio for up to 30 minutes and groups by `job`, which stays the same when the exporter moves.
+   crosses the threshold so often that, replayed over three days with 3129 minutes above it, the raw count met the
+   10-minute condition for 1597 minutes and changed state 167 times, the average for 3110 minutes and 43 times. A full
+   server can refuse an exporter that reconnects, so the alert holds each server's last ratio for up to 30 minutes and
+   groups by `job`, which stays the same when the exporter moves.
 5. The older alert `pg_role_connections_near_limit` matches on `job` and `rolname`. It matched on `rolname` alone, and every
    evaluation failed from the day the second exporter arrived (2026-12-24), because the built-in `pg_*` roles
    exist on both servers.
