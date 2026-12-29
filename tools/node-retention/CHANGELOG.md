@@ -2,7 +2,9 @@
 
 ## 0.21.1
 
-- `apply`, `guard` and `shm-gc` exit 3 when they free nothing while root is under its floor, also while the guard holds back
+- An untagged image goes only 24 hours after this node stored it (`image_untagged_hours`), and stays when that time cannot be
+  read. It used to go at once, although a rebuild leaves the last build of a running lane untagged.
+- `apply`, `guard` and `shm-gc` exit 3 when they free nothing (for `apply` and `guard`: nothing on root) while root is under its floor, also while the guard holds back
   a repeated scan. Such a run used to exit 0 and looked healthy in systemd.
 
 ## 0.21.0

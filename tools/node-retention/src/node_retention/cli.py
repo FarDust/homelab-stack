@@ -202,7 +202,7 @@ def _fail_if_futile(settings: Settings, *, root_free: int, freed: int) -> None:
     if freed > 0 or root_free >= settings.floor_bytes:
         return
     err.print(
-        f"[bold red]nothing was freed and {settings.root_mount.as_posix()} is still under its floor: "
+        f"[bold red]nothing was freed for {settings.root_mount.as_posix()} and it is still under its floor: "
         f"{_gib(root_free)} of {_gib(settings.floor_bytes)}; see the skipped reasons[/]"
     )
     raise typer.Exit(code=EXIT_FLOOR_UNMET)
@@ -315,9 +315,9 @@ def _apply(settings: Settings, *, as_json: bool, root_only: bool = False) -> Non
         err.print(f"[bold red]image guard failed: {line}[/]")
     if manifest.protected_image_violations or any(e.outcome and e.outcome.value == "failed" for e in manifest.entries):
         raise typer.Exit(code=1)
-    # Docker reports no attributable bytes for images; the measured change stands in for them.
-    observed = sum(max(0, e.observed_filesystem_delta_bytes or 0) for e in manifest.entries)
-    _fail_if_futile(settings, root_free=manifest.root_free_after or 0, freed=manifest.freed_bytes + observed)
+    # Only root counts here: tmpfs and Docker's own disk do not help the floor.
+    after = manifest.root_free_after or 0
+    _fail_if_futile(settings, root_free=after, freed=after - manifest.root_free_before)
 
 
 def _images_ok(settings: Settings, ports: Ports) -> bool:
@@ -376,7 +376,9 @@ def guard(
             _shm_gc(settings, dry_run=False, as_json=False)
         except typer.Exit as exc:
             # A tmpfs run that freed nothing is judged with the root run below.
-            shm_failed = exc.exit_code != EXIT_FLOOR_UNMET
+            if exc.exit_code != EXIT_FLOOR_UNMET:
+                shm_failed = True
+                err.print("[bold red]shm-gc failed: an entry failed, see its manifest[/]")
         except Exception as exc:
             shm_failed = True
             err.print(f"[bold red]shm-gc failed: {type(exc).__name__}: {exc}[/]")
@@ -391,7 +393,13 @@ def guard(
             sys.stdout.write('{"action": "backoff"}\n')
     else:
         err.print(f"[yellow]root free {_gib(free)} is under the floor {_gib(settings.floor_bytes)}; pruning[/]")
-        _apply(settings, as_json=as_json, root_only=True)
+        try:
+            _apply(settings, as_json=as_json, root_only=True)
+        except typer.Exit:
+            # A failed check above is the more serious answer: it must not be hidden by "nothing freed".
+            if shm_failed or not docker_ok:
+                raise typer.Exit(code=1) from None
+            raise
     if shm_failed or not docker_ok:
         raise typer.Exit(code=1)
     if held is not None:

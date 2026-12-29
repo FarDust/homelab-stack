@@ -1173,10 +1173,23 @@ would also shorten it for trees still being written.
 that was running out of space.
 
 **Decision.** `apply`, `guard` and `shm-gc` then exit 3 and print the free space and the floor. The guard does so too while it
-holds back a repeated scan. Exit 1 keeps its meaning: an entry or a check failed. The metrics are unchanged: they say whether
+holds back a repeated scan. `apply` and `guard` count only space gained on root, `shm-gc` counts the tmpfs it freed.
+Exit 1 keeps its meaning, an entry or a check failed, and wins over 3. The metrics are unchanged: they say whether
 the collector itself works, and the root floor has its own alert.
 
 **Consequences.** The units show as failed every 10 minutes until root is above the floor; the timers keep running. `shm-gc`
 frees tmpfs, not root, so its failure says that the node is not helped, not that the collector is broken.
 
 **Verification.** `tests/test_futile_runs.py`.
+
+## Age of untagged images (0.21.1)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Untagged images without a container went at once. The first plan of 0.21.0 on a build node held a 3.6 GB image that
+a running lane had built two hours before and replaced under the same tag.
+
+**Decision.** An untagged image goes 24 hours after the node stored it (`image_untagged_hours`). An unknown time keeps it.
+Images with a digest are not untagged for this rule, so none that a service names by digest is a candidate.
+
+**Consequences.** The leftovers of a day of builds stay for that day. **Verification.** `tests/test_untagged_image_age.py`.

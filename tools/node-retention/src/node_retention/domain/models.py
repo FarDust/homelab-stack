@@ -65,6 +65,8 @@ class DanglingImage(BaseModel):
 
     image_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     size_bytes: int = Field(ge=0, strict=True)
+    # When this node stored it; None = cannot be read, which keeps it.
+    placed_at: float | None = None
 
 
 class Candidate(BaseModel):

@@ -35,18 +35,22 @@ class _Row(BaseModel):
     LastTagTime: datetime | None
 
 
-def _arrival(data_root: str, row: _Row) -> float | None:
-    """When this node last stored the image: Docker writes its config file when a pull, load or build stores it.
-
-    `LastTagTime` alone is not enough: a pull leaves it at the zero time. Unreadable config file means unknown.
-    """
-    digest = row.Id.removeprefix("sha256:")
+def stored_at(data_root: str, image_id: str) -> float | None:
+    """When this node stored the image: Docker writes its config file when a pull, load or build stores it."""
+    digest = image_id.removeprefix("sha256:")
     found = list(Path(data_root).glob(f"image/*/imagedb/content/sha256/{digest}"))
     if len(found) != 1:
         return None
     try:
-        stored = found[0].stat().st_mtime
+        return found[0].stat().st_mtime
     except OSError:
+        return None
+
+
+def _arrival(data_root: str, row: _Row) -> float | None:
+    """The later of storing and tagging. `LastTagTime` alone is not enough: a pull leaves it at the zero time."""
+    stored = stored_at(data_root, row.Id)
+    if stored is None:
         return None
     tagged = row.LastTagTime
     return max(stored, tagged.timestamp()) if tagged is not None and tagged.year > 1970 else stored

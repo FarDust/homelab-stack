@@ -201,6 +201,8 @@ class ImageDaemon:
     def run(self, argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         self.commands.append(argv)
         args = argv[1:]
+        if args[0] == "info":
+            return subprocess.CompletedProcess(argv, 0, stdout="/no-such-docker-root\n")
         if args[:2] == ["image", "ls"]:
             assert args[2:] == ["--filter", "dangling=true", "--no-trunc", "--quiet"]
             return subprocess.CompletedProcess(
@@ -284,7 +286,8 @@ def test_existing_digest_or_container_reference_is_kept(monkeypatch: pytest.Monk
     daemon = ImageDaemon(container_ref=ref_type == "container", digest_ref=ref_type == "digest")
     monkeypatch.setattr(subprocess, "run", daemon.run)
     docker = DockerCli("helper")
-    assert [image.image_id for image in docker.dangling_images()] == [ARRIVED]
+    found = docker.dangling_images()
+    assert [(image.image_id, image.placed_at) for image in found] == [(ARRIVED, None)]
     assert not docker.remove_dangling_image(PLANNED, TEMP)
     assert PLANNED in daemon.images
     assert not any(argv[1:3] in (["image", "tag"], ["image", "rm"]) for argv in daemon.commands)

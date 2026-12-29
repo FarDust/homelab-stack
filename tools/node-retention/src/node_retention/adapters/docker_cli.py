@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
 from node_retention.adapters.docker_engine import DockerEngineBuildCache
-from node_retention.adapters.docker_images import TaggedImages
+from node_retention.adapters.docker_images import TaggedImages, stored_at
 from node_retention.domain.errors import BuildCacheLookupError, ImageLookupError, MountScanError
 from node_retention.domain.images import ImageRecord
 from node_retention.domain.models import DanglingImage
@@ -210,10 +210,14 @@ class DockerCli:
         ids = sorted(self._dangling_ids())
         if not ids:
             return []
-        return [
-            DanglingImage(image_id=row.Id, size_bytes=row.Size)
+        rows = [
+            row
             for row in self._image_details(ids).values()
             if not row.referenced and not self._has_container_reference(row.Id)
+        ]
+        root = self.data_root() if rows else ""
+        return [
+            DanglingImage(image_id=row.Id, size_bytes=row.Size, placed_at=stored_at(root, row.Id)) for row in rows
         ]
 
     def _has_container_reference(self, image_id: str) -> bool:

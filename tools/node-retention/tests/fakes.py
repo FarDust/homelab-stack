@@ -158,6 +158,7 @@ class FakeDocker:
         self.mounts = mounts or set()
         self.dangling = dangling
         self.dangling_inventory = {"sha256:" + "c" * 64: dangling} if dangling else {}
+        self.dangling_placed: dict[str, float | None] = {}
         self.cache = cache
         self.calls: list[str] = []
         self.images: dict[str, str] = {}  # reference -> image id
@@ -195,7 +196,10 @@ class FakeDocker:
         return set(self.mounts)
 
     def dangling_images(self) -> list[DanglingImage]:
-        return [DanglingImage(image_id=image_id, size_bytes=size) for image_id, size in self.dangling_inventory.items()]
+        return [
+            DanglingImage(image_id=image_id, size_bytes=size, placed_at=self.dangling_placed.get(image_id, NOW - 7 * DAY))
+            for image_id, size in self.dangling_inventory.items()
+        ]
 
     def build_cache_reclaimable(self) -> int:
         return self.cache
