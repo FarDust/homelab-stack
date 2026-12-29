@@ -201,14 +201,41 @@ def test_a_second_attempt_never_replaces_the_first_archive(tmp_path: Path) -> No
         assert len(tar.getnames()) == 2
 
 
-@pytest.mark.skipif(os.name == "nt", reason="needs POSIX links")
-@pytest.mark.parametrize("where", ["evidence", "receipts/link"])
-def test_a_link_among_the_evidence_keeps_the_tree(tmp_path: Path, where: str) -> None:
+def test_the_same_evidence_reuses_its_archive(tmp_path: Path) -> None:
     tree = tmp_path / "tree"
-    (tree / "receipts").mkdir(parents=True)
-    (tree / where).symlink_to(tmp_path)
-    with pytest.raises(EvidenceNotSavedError):
+    tree.mkdir()
+    (tree / "a.json").write_text("1")
+    assert archive(tmp_path).save(str(tree)) == archive(tmp_path).save(str(tree))
+    assert len(list((tmp_path / "out").iterdir())) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX links")
+def test_links_among_the_evidence_lose_nothing(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    (tree / "receipts" / "run1").mkdir(parents=True)
+    (tree / "src").mkdir()
+    (tree / "src" / "real").write_text("content")
+    (tree / "latest.log").symlink_to("src/real")
+    (tree / "receipts" / "latest").symlink_to("run1")
+    (tree / "receipts" / "gone").symlink_to("nowhere")
+    (tree / "receipts" / "outside").symlink_to(tmp_path)
+    saved = archive(tmp_path).save(str(tree))
+    assert saved is not None
+    with tarfile.open(saved) as tar:
+        member = tar.extractfile("latest.log")
+        assert tar.getnames() == ["latest.log"] and member is not None and member.read() == b"content"
+    (tree / "receipts" / "other").symlink_to("../src")
+    with pytest.raises(EvidenceNotSavedError, match="not copied"):
         archive(tmp_path).save(str(tree))
+
+
+@pytest.mark.parametrize("tree", [f"{JOBS}/busy-x", "/dev/shm/busy-x", "/dev/shm/build-12345"])
+def test_every_read_counts_while_a_lane_of_the_tree_works(tmp_path: Path, tree: str) -> None:
+    rows = [row("end", tree, 90) | {"who": "busy"}, row("start", "/elsewhere", 1, job="j2", pid=7) | {"who": "busy"}]
+    fs = FakeFs(100 * GIB)
+    fs.add(tree, 1, 100 * HOUR, read_age_s=1.5 * HOUR)
+    assert plan(tmp_path, fs, rows, alive={7}).candidates == []
+    assert len(plan(tmp_path, fs, rows).candidates) == 1
 
 
 def test_no_evidence_makes_no_archive_and_too_much_raises(tmp_path: Path) -> None:
