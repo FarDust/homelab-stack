@@ -51,4 +51,5 @@ file, and no `_FILE` form for either: it ignores such a variable without a messa
 
 Keep the image of any rollback at v1.17.1 with the digest above. A revision of the file from before this decision names
 `latest`, which resolves to a newer version at deploy time, and Qdrant cannot go back from the storage of a newer version.
-A rollback of the start command also removes the key check, so treat it as a short step and deploy a corrected file next.
+Do not roll the start command back alone, because that removes the key check: deploy a corrected file, or scale the service to 0
+until there is one. A rollback of AnythingLLM keeps its image digest too, and changes only the address.

@@ -64,5 +64,5 @@ def test_anythingllm_gives_its_client_a_port_that_it_keeps():
     governance = STACK.parents[1] / "llms" / "governance.yml"
     service = yaml.safe_load(governance.read_text(encoding="utf-8"))["services"]["anythingllm"]
     assert "QDRANT_ENDPOINT=http://qdrant:6333" in service["environment"]
-    assert "traefik" in service["networks"]
+    assert "traefik" in service["networks"] and "traefik" in yaml.safe_load(STACK.read_text(encoding="utf-8"))["services"]["qdrant"]["networks"]
     assert "@sha256:" in service["image"]
