@@ -21,7 +21,7 @@ tests:
           - exp_labels: {host: full, severity: warning, tier: maintenance}
             exp_annotations:
               summary: "Docker's disk on full is still 93% full after cleaning"
-              description: "The last retention run on full finished and Docker's filesystem is still above the pressure level, so what is left is protected or in use. Read the skipped groups in the run's journal: retained tags, local builds and volumes need a decision or an owner."
+              description: "The last retention run on full finished and Docker's filesystem is still above the pressure level. The cleaning may be incomplete: read the skip and failure reasons in the last manifest first (I/O pressure, stale feed, short watch). What is then left is protected or in use: retained tags, local builds and volumes need a decision or an owner."
   - interval: 1m
     input_series:
       - series: 'node_retention_apply_last_run_timestamp_seconds{host="stopped"}'

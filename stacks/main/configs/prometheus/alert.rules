@@ -421,7 +421,7 @@ groups:
       tier: maintenance
     annotations:
       summary: "Docker's disk on {{ $labels.host }} is still {{ $value | printf \"%.0f\" }}% full after cleaning"
-      description: "The last retention run on {{ $labels.host }} finished and Docker's filesystem is still above the pressure level, so what is left is protected or in use. Read the skipped groups in the run's journal: retained tags, local builds and volumes need a decision or an owner."
+      description: "The last retention run on {{ $labels.host }} finished and Docker's filesystem is still above the pressure level. The cleaning may be incomplete: read the skip and failure reasons in the last manifest first (I/O pressure, stale feed, short watch). What is then left is protected or in use: retained tags, local builds and volumes need a decision or an owner."
 
   - alert: NodeRetentionApplyStale
     expr: time() - node_retention_apply_last_run_timestamp_seconds > 8 * 3600

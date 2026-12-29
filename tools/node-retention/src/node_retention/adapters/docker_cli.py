@@ -171,7 +171,8 @@ class DockerCli:
             except (subprocess.TimeoutExpired, OSError) as exc:
                 raise MountScanError(f"docker inspect could not run: {type(exc).__name__}: {exc}") from exc
             if done.returncode == 0:
-                return {line.strip() for line in done.stdout.splitlines() if line.strip()}
+                # Unstripped: a mounted directory may end in a space, and a shortened path would hide the mount.
+                return {line for line in done.stdout.splitlines() if line}
             gone = _gone_ids(done.stderr, remaining)
             if gone is None or not gone:
                 raise MountScanError(f"docker inspect failed ({done.returncode}): {done.stderr.strip()[-300:]}")

@@ -7,6 +7,7 @@ from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
+from node_retention.application import image_use
 from node_retention.application.build_outputs import prune_build_output
 from node_retention.application.cache_marker import read_cache_marker
 from node_retention.application.metrics import (
@@ -310,6 +311,11 @@ class Applier:
             return
         if named_in(record, unfinished_job_texts(self._p.jobs.rows(), self._p.procs.is_alive)) is not None:
             entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "a job names the image since the plan was made"
+            return
+        use = image_use.load(self._s)
+        gate = min(self._s.image_unused_days, self._s.image_unused_pressure_days) * 86400
+        if use is not None and self._p.clock.now() - use.seen.get(image_id, 0.0) < gate:
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "a container used the image since the plan was made"
             return
         root = docker.data_root()
         before = self._p.fs.free_bytes(root)

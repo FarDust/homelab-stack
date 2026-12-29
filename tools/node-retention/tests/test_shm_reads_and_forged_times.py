@@ -55,6 +55,16 @@ def test_a_mount_that_records_one_read_a_day_needs_a_full_day(tmp_path: Path) ->
     assert paths(plan(tmp_path, fs)) == ["/dev/shm/b"]
 
 
+@pytest.mark.parametrize(("strict", "read_h", "goes"), [(False, 24.5, False), (False, 25.5, True), (True, 24.5, True)])
+def test_a_job_tree_ceiling_covers_a_mount_that_records_one_read_a_day(
+    tmp_path: Path, strict: bool, read_h: float, goes: bool
+) -> None:
+    fs = FakeFs(100 * GIB)
+    fs.strict_atime = strict
+    fs.add("/dev/shm/agent-jobs/a", 1, 85 * HOUR, read_age_s=read_h * HOUR)
+    assert (paths(plan(tmp_path, fs)) == ["/dev/shm/agent-jobs/a"]) is goes
+
+
 @pytest.mark.parametrize(("options", "strict"), [("rw,nosuid", True), ("rw,relatime", False), ("rw,noatime", False)])
 def test_read_recording_comes_from_the_mount_that_holds_the_path(tmp_path: Path, options: str, strict: bool) -> None:
     table = tmp_path / "mountinfo"

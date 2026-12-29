@@ -160,8 +160,12 @@ class TaggedImages:
 
     def _gone_or_restored(self, image_id: str, removed: list[str]) -> bool:
         """True when the image is gone; otherwise give back the names this run took from it."""
-        if self._inspect([image_id]).get(image_id) is None:
-            return True
+        try:
+            if self._inspect([image_id]).get(image_id) is None:
+                return True
+        except ImageLookupError as exc:
+            names = ", ".join(removed) or "none"
+            raise ImageLookupError(f"{exc}; names taken and not checked: {names}") from exc
         lost = [ref for ref in removed if not self._restored(image_id, ref)]
         if lost:
             raise ImageLookupError(f"image {image_id} stayed but these tags could not be restored: {', '.join(lost)}")

@@ -193,6 +193,22 @@ def test_a_record_written_after_the_plan_started_still_counts(tmp_path: Path) ->
     assert [c.image_refs for c in policy.candidates()] == [["a:1"]]
 
 
+def test_an_image_seen_after_planning_stays(tmp_path: Path) -> None:
+    w = World(tmp_path, image(1, "a:1"))
+    plan = w.plan()
+    image_use.record(w.settings, {iid(1)}, NOW)
+    entry = Applier(w.settings, w.ports(), w.ledger, FakePublisher()).apply(plan, "retention-apply", 1, what="retention-apply").entries[0]
+    assert entry.outcome is Outcome.SKIPPED_RECENT and "since the plan" in entry.detail
+
+
+def test_sightings_outlive_a_long_age_gate(tmp_path: Path) -> None:
+    w = World(tmp_path, image_unused_days=180)
+    w.watch(days=300, seen={iid(1): NOW - 91 * DAY})
+    image_use.record(w.settings, set(), NOW)
+    use = image_use.load(w.settings)
+    assert use and iid(1) in use.seen
+
+
 def test_two_failures_in_a_row_end_the_image_removals(tmp_path: Path) -> None:
     w = World(tmp_path, *(image(n, f"a:{n}") for n in range(1, 5)))
     tried: list[str] = []

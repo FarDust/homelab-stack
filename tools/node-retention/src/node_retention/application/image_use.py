@@ -48,7 +48,8 @@ def load(settings: Settings) -> ImageUse | None:
 def record(settings: Settings, image_ids: set[str], now: float) -> None:
     """Add the images in use now and drop entries too old to matter; a break in the watch restarts it."""
     old = load(settings)
-    kept = {i: ts for i, ts in old.seen.items() if 0 <= now - ts < _KEEP_SECONDS} if old else {}
+    keep = max(_KEEP_SECONDS, settings.image_unused_days * 86400, settings.image_unused_pressure_days * 86400)
+    kept = {i: ts for i, ts in old.seen.items() if 0 <= now - ts < keep} if old else {}
     use = ImageUse(
         since=old.since if old and old.watched_for(now) > 0 else now,
         updated=now,

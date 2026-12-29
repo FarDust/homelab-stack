@@ -1134,7 +1134,9 @@ registries. A second script on the node repeats the condition that caused this. 
 gives a build node access to the control plane.
 
 **Consequences.** A service deployed after the last feed is not seen for up to 2 hours, and an extra tag that a build moves in
-the instant between its check and its removal is removed with it; both cost a pull or a rebuild. A removed image costs one pull at its next use. A container that lives between two guard runs is not
+the instant between its check and its removal is removed with it; both cost a pull or a rebuild. If a removal fails and a
+build creates the same name in the instant before it is given back, the name ends on the old image until the next build. Two
+guard runs at the same moment can lose one sighting; systemd starts only one, and the cost is one more pull. A removed image costs one pull at its next use. A container that lives between two guard runs is not
 noted. Local builds without a digest are never removed here; their owners remove them. `NodeRetentionDockerStillFull`
 fires when a run ends and the disk is still above the level, which means the rest is protected or in use.
 
@@ -1152,7 +1154,7 @@ by a test, so its idle time was always zero. Strays with one root-owned file wer
 
 **Decision.** Once a tree's last write is older than its window (24 h for job trees, 48 h for strays), a read protects it for
 `shm_read_protect_hours` (12 h) instead of the whole window. Where the mount records only the first read of a day
-(`relatime`), the limit is at least 25 h, because a later read is not visible. Open files, mounts, running jobs and source custody still protect
+(`relatime`), this limit and the 24 h ceiling are at least 25 h, because a later read is not visible. Open files, mounts, running jobs and source custody still protect
 it at any age. A read or write time more than 5 minutes ahead counts as the entry's change time, which cannot be set. A stray
 the user owns is collected when the files below belong to the user or to root, as its own containers leave them; any other
 owner keeps the tree and is listed. A thread past the start of its exit has no links in `/proc`, holds nothing, and no longer

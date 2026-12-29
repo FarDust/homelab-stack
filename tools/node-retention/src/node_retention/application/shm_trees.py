@@ -55,6 +55,9 @@ MINUTE = 60.0
 # gate(path, category, min_age_s, reason, idle_s) -> Candidate | None; records its own skip reason.
 Gate = Callable[[str, Category, float, str, float | None], Candidate | None]
 
+# `relatime` records at most one read a day.
+_RELATIME_READ_WINDOW = 25 * HOUR
+
 
 class ShmTreePolicy:
     def __init__(
@@ -184,7 +187,7 @@ class ShmTreePolicy:
     def _read_window(self, path: str) -> float:
         """Seconds a read protects a tree whose last write is old; longer where a repeated read is not recorded."""
         window = self._s.shm_read_protect_hours * HOUR
-        return window if self._p.fs.records_every_read(path) else max(window, 25 * HOUR)
+        return window if self._p.fs.records_every_read(path) else max(window, _RELATIME_READ_WINDOW)
 
     def _keep_unobserved(self, path: str, exc: IncompleteTreeError) -> None:
         self._skipped.append(unobserved_skip(path, exc))
@@ -241,9 +244,12 @@ class ShmTreePolicy:
             if owner is not None and not self._p.procs.is_alive(owner):
                 reason = f"creator pid {owner} of its .agent-job record is gone"
                 return self._gate(path, Category.SHM, 0.0, reason, s.shm_dead_idle_hours * HOUR), False
-        if idle >= s.shm_idle_hours * HOUR:
-            reason = f"tree untouched for {idle / HOUR:.1f} h (limit {s.shm_idle_hours:g} h, any lane)"
-            return self._gate(path, Category.SHM, 0.0, reason, s.shm_idle_hours * HOUR), False
+        ceiling = s.shm_idle_hours * HOUR
+        if not self._p.fs.records_every_read(path):
+            ceiling = max(ceiling, _RELATIME_READ_WINDOW)
+        if idle >= ceiling:
+            reason = f"tree untouched for {idle / HOUR:.1f} h (limit {ceiling / HOUR:g} h, any lane)"
+            return self._gate(path, Category.SHM, 0.0, reason, ceiling), False
         unwritten = self._now - st.newest_mtime
         if unwritten >= s.shm_idle_hours * HOUR and idle >= self._read_window(path):
             reason = f"tree not written for {unwritten / HOUR:.1f} h and not read for {idle / HOUR:.1f} h (any lane)"
