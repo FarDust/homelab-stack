@@ -2055,7 +2055,7 @@ groups:
         for: 5m
         annotations:
           summary: "PostgreSQL role {{ $labels.rolname }} uses over 75% of its CONNECTION LIMIT (53300 risk)"
-          description: "Role {{ $labels.rolname }} uses {{ $value }} of its connection limit. Check pooled sessions (pgpool or Supavisor) and idle connections before the role hits SQLSTATE 53300."
+          description: "Role {{ $labels.rolname }} ({{ $labels.job }}) uses {{ humanizePercentage $values.A.Value }} of its connection limit. Check pooled sessions (pgpool or Supavisor) and idle connections before the role hits SQLSTATE 53300."
         labels:
           severity: warning
           tier: maintenance

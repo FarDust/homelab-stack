@@ -82,7 +82,7 @@ def test_rules_are_wired_to_their_data() -> None:
 
 def test_messages_show_one_number() -> None:
     """In a Grafana-managed rule $value is a text with every query, not a number."""
-    for uid in ("pg_server_connections_near_limit", "pg_connections_refused"):
+    for uid in ("pg_server_connections_near_limit", "pg_connections_refused", "pg_role_connections_near_limit"):
         text = " ".join(_rule(uid)["annotations"].values())
         assert "$value " not in text
         assert "$values." in text
@@ -99,7 +99,7 @@ def test_a_single_refusal_fires() -> None:
 
 
 def test_role_alert_matches_roles_within_one_server() -> None:
-    """Two exporters report the same role names, so a match on rolname alone fails on every evaluation."""
+    """Two servers have the same built-in roles, so a match on rolname alone fails on every evaluation."""
     query = " ".join(_query(_rule("pg_role_connections_near_limit")).split())
     assert "sum by (job, rolname) (pg_role_activity_connections) / on (job, rolname)" in query
     assert "max by (job, rolname) (pg_roles_connection_limit) > 0" in query
