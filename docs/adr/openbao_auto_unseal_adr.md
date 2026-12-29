@@ -26,13 +26,13 @@ This replaces the first version of this decision, which chose the static key.
 
 It costs a few seconds more per restart than a static key, and one more process to keep running. If that process is down, the store stays sealed and `OpenBaoSealed` fires.
 
-The process leaves the store sealed when somebody sealed it on purpose, when the shares are refused, after 5 attempts in 30 minutes, and while a seal migration is pending. To keep the store sealed, scale the unsealer to 0 first.
+The process leaves the store sealed when somebody sealed it on purpose, when the shares are refused, after 5 attempts in 30 minutes, and while a seal migration is pending. **To keep the store sealed, scale the unsealer to 0 first.** Its memory of a deliberate seal lasts only while it runs: after its own restart, a sealed store is opened like any other.
 
 ### Switching the unsealer on and off
 
 The stack is `stacks/main/openbao-unsealer.yml`. It is separate so that deploying it never restarts the Trust Agent or the store. It ships with `OPENBAO_UNSEALER_ENABLED=false`, zero replicas and a placeholder input file.
 
-- **On:** set `OPENBAO_UNSEALER_INPUT_FILE`, a new `OPENBAO_UNSEALER_INPUT_VERSION`, `OPENBAO_UNSEALER_ENABLED=true` and `OPENBAO_UNSEALER_REPLICAS=1`, then deploy the service. The private Trust Agent repository describes the input.
+- **On:** use a `TRUST_AGENT_IMAGE` of version 0.19.0 or later, because older images do not contain the process. Set `OPENBAO_UNSEALER_INPUT_FILE`, a new `OPENBAO_UNSEALER_INPUT_VERSION`, `OPENBAO_UNSEALER_ENABLED=true` and `OPENBAO_UNSEALER_REPLICAS=1`, then deploy the service. The private Trust Agent repository describes the input.
 - **Off:** `docker service scale main-openbao-unsealer_openbao-unsealer=0`. The store stays as it is, and the manual operation keeps working.
 
 ## The alternative: a static-key seal
@@ -97,7 +97,7 @@ A stalling node often stops answering just after it seals. `openbao_seal:held:st
 
 Rollout order: `blackbox-exporter`; the private targets file and `prometheus`; check that `openbao_seal:probe:state` and `trust_agent:custody:state` are both 1; then `grafana`. Use `--bump-config` when the current `CONFIG_VERSION` already exists in Swarm, because its configs are immutable.
 
-To remove the alerts, delete the group from `behavioral_rules.yml`, add the uids `openbao_sealed`, `trust_agent_healthy_store_sealed` and `openbao_seal_unknown` to `deleteRules`, and deploy `grafana` first. Grafana keeps provisioned rules in its database otherwise.
+To remove the alerts, delete the group from `behavioral_rules.yml`, add the uids `openbao_sealed`, `trust_agent_healthy_store_sealed`, `openbao_seal_unknown` and `openbao_unsealer_acted` to `deleteRules`, and deploy `grafana` first. Grafana keeps provisioned rules in its database otherwise.
 
 ## Migration to the static key
 
