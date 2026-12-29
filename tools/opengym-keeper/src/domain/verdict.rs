@@ -1,0 +1,295 @@
+//! Whether a copy of openGym's files is good, looks wrong, or is damaged.
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use super::manifest::Manifest;
+use super::marker::Baseline;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Verified,
+    Suspect,
+    Damaged,
+}
+
+impl Verdict {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Verdict::Verified => "verified",
+            Verdict::Suspect => "suspect",
+            Verdict::Damaged => "damaged",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Judgement {
+    pub verdict: Verdict,
+    pub reasons: Vec<String>,
+    /// What the next copy is compared with, if this one is accepted.
+    pub baseline: Baseline,
+}
+
+/// Files whose content decides the verdict; everything else is judged by name and hash alone.
+pub fn needs_content(path: &str) -> bool {
+    path == "secret"
+        || path == "db.json.bak"
+        || (path.ends_with(".json") && !path.contains(".unreadable-"))
+}
+
+fn is_unreadable_copy(path: &str) -> bool {
+    path.starts_with("db.json.unreadable-")
+}
+
+/// `uploads/<profile>/<sha256>.<ext>`: openGym names a stored file by the hash of its bytes.
+fn upload_hash(path: &str) -> Option<&str> {
+    let mut parts = path.strip_prefix("uploads/")?.split('/');
+    let name = parts.nth(1)?;
+    let stem = name.split('.').next()?;
+    (parts.next().is_none() && stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then_some(stem)
+}
+
+pub fn judge(
+    manifest: &Manifest,
+    contents: &BTreeMap<String, Vec<u8>>,
+    previous: &Baseline,
+) -> Judgement {
+    let mut damaged = Vec::new();
+    let mut suspect = Vec::new();
+    let mut baseline = Baseline {
+        accepted_unreadable: manifest
+            .files
+            .keys()
+            .filter(|p| is_unreadable_copy(p))
+            .cloned()
+            .collect(),
+        ..Baseline::default()
+    };
+
+    for (path, bytes) in contents.iter().filter(|(p, _)| *p != "secret") {
+        match serde_json::from_slice::<Value>(bytes) {
+            Err(e) => damaged.push(format!(
+                "{path} is not valid JSON (line {}, column {})",
+                e.line(),
+                e.column()
+            )),
+            Ok(v) if path.starts_with("state-") && !v.is_object() => {
+                damaged.push(format!("{path} is not an object"))
+            }
+            Ok(v) if path == "db.json" => match v.get("users").and_then(Value::as_array) {
+                Some(users) => {
+                    baseline.users = users.len() as u64;
+                    baseline.db_bytes = bytes.len() as u64;
+                }
+                None => damaged.push("db.json has no list of users".into()),
+            },
+            Ok(_) => {}
+        }
+    }
+    if previous.users > 0 && !manifest.files.contains_key("db.json") {
+        damaged.push("db.json is missing".into());
+    }
+
+    match (contents.get("secret"), manifest.files.get("secret")) {
+        (Some(bytes), Some(entry)) => {
+            let text = String::from_utf8_lossy(bytes);
+            let text = text.trim();
+            if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+                damaged.push("secret is not 64 hexadecimal characters".into());
+            }
+            if previous
+                .secret_sha256
+                .as_ref()
+                .is_some_and(|old| *old != entry.sha256)
+            {
+                suspect.push(
+                    "secret changed: every session ends and sealed settings cannot be opened"
+                        .into(),
+                );
+            }
+            baseline.secret_sha256 = Some(entry.sha256.clone());
+        }
+        _ if previous.secret_sha256.is_some() => damaged.push("secret is missing".into()),
+        _ => {}
+    }
+
+    for (path, entry) in &manifest.files {
+        if upload_hash(path).is_some_and(|name| !name.eq_ignore_ascii_case(&entry.sha256)) {
+            damaged.push(format!("{path} does not match the hash in its name"));
+        }
+    }
+
+    if previous.users > 0 && baseline.users == 0 {
+        suspect.push(format!(
+            "db.json lists no profiles, it had {}",
+            previous.users
+        ));
+    } else if baseline.db_bytes < previous.db_bytes / 2 {
+        suspect.push(format!(
+            "db.json shrank from {} to {} bytes",
+            previous.db_bytes, baseline.db_bytes
+        ));
+    }
+    for path in &baseline.accepted_unreadable {
+        if !previous.accepted_unreadable.contains(path) {
+            suspect.push(format!("openGym found db.json unreadable and kept {path}"));
+        }
+    }
+
+    let verdict = match (damaged.is_empty(), suspect.is_empty()) {
+        (false, _) => Verdict::Damaged,
+        (true, false) => Verdict::Suspect,
+        (true, true) => Verdict::Verified,
+    };
+    damaged.append(&mut suspect);
+    Judgement {
+        verdict,
+        reasons: damaged,
+        baseline,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::manifest::FileEntry;
+    use sha2::{Digest, Sha256};
+
+    fn judged(files: &[(&str, &[u8])], previous: &Baseline) -> Judgement {
+        let mut manifest = Manifest::default();
+        let mut contents = BTreeMap::new();
+        for (path, bytes) in files {
+            let sha256 = hex::encode(Sha256::digest(bytes));
+            manifest.files.insert(
+                path.to_string(),
+                FileEntry {
+                    size: bytes.len() as u64,
+                    sha256,
+                },
+            );
+            if needs_content(path) {
+                contents.insert(path.to_string(), bytes.to_vec());
+            }
+        }
+        judge(&manifest, &contents, previous)
+    }
+
+    const SECRET: &[u8] = b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const DB: &[u8] = br#"{"users":[{"id":"u1","name":"Invented Lifter"}],"creds":[]}"#;
+
+    fn good() -> Baseline {
+        judged(&[("db.json", DB), ("secret", SECRET)], &Baseline::default()).baseline
+    }
+
+    #[test]
+    fn a_new_instance_and_a_used_one_are_verified() {
+        assert_eq!(
+            judged(&[("secret", SECRET)], &Baseline::default()).verdict,
+            Verdict::Verified
+        );
+        let used = judged(
+            &[
+                ("db.json", DB),
+                ("secret", SECRET),
+                ("state-u1.json", b"{}"),
+            ],
+            &good(),
+        );
+        assert_eq!(used.verdict, Verdict::Verified, "{:?}", used.reasons);
+        assert_eq!(used.baseline.users, 1);
+    }
+
+    #[test]
+    fn damage_is_found_in_every_kind_of_file() {
+        let cases: [&[(&str, &[u8])]; 7] = [
+            &[("db.json", b"{\"users\":["), ("secret", SECRET)],
+            &[("db.json", b"{}"), ("secret", SECRET)],
+            &[("secret", SECRET)],
+            &[("db.json", DB)],
+            &[("db.json", DB), ("secret", b"short")],
+            &[
+                ("db.json", DB),
+                ("secret", SECRET),
+                ("state-u1.json", b"\0\0\0"),
+            ],
+            &[
+                ("db.json", DB),
+                ("secret", SECRET),
+                (
+                    "uploads/u1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg",
+                    b"photo",
+                ),
+            ],
+        ];
+        for files in cases {
+            assert_eq!(
+                judged(files, &good()).verdict,
+                Verdict::Damaged,
+                "{:?}",
+                files[0].0
+            );
+        }
+    }
+
+    #[test]
+    fn an_upload_that_matches_its_name_is_good() {
+        let name = format!("uploads/u1/{}.jpg", hex::encode(Sha256::digest(b"photo")));
+        let files: [(&str, &[u8]); 4] = [
+            ("db.json", DB),
+            ("secret", SECRET),
+            (&name, b"photo"),
+            ("uploads/u1/.gc.json", b"{}"),
+        ];
+        assert_eq!(judged(&files, &good()).verdict, Verdict::Verified);
+    }
+
+    #[test]
+    fn valid_files_that_lost_data_are_suspect() {
+        let other_secret = [b'a'; 64];
+        let mut large = good();
+        large.db_bytes = 10_000;
+        type Files<'a> = &'a [(&'a str, &'a [u8])];
+        let cases: [(Files, Baseline); 4] = [
+            (
+                &[("db.json", br#"{"users":[]}"#), ("secret", SECRET)],
+                good(),
+            ),
+            (&[("db.json", DB), ("secret", &other_secret)], good()),
+            (&[("db.json", DB), ("secret", SECRET)], large),
+            (
+                &[
+                    ("db.json", DB),
+                    ("secret", SECRET),
+                    ("db.json.unreadable-1", b"{"),
+                ],
+                good(),
+            ),
+        ];
+        for (files, previous) in cases {
+            let j = judged(files, &previous);
+            assert_eq!(j.verdict, Verdict::Suspect, "{:?}", j.reasons);
+            // Accepting it makes the same files good from then on.
+            assert_eq!(judged(files, &j.baseline).verdict, Verdict::Verified);
+        }
+    }
+
+    #[test]
+    fn reasons_never_quote_file_content() {
+        let j = judged(
+            &[
+                ("db.json", b"{\"users\": private-name"),
+                ("secret", b"leak"),
+            ],
+            &good(),
+        );
+        assert!(
+            j.reasons
+                .iter()
+                .all(|r| !r.contains("private-name") && !r.contains("leak")),
+            "{:?}",
+            j.reasons
+        );
+    }
+}

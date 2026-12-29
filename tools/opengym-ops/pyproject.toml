@@ -1,0 +1,31 @@
+[project]
+name = "opengym-ops"
+version = "0.1.0"
+description = "Create, inspect, move and recover the openGym instance of this cluster"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.6,<3",
+    "rich>=13.9",
+    "tenacity>=9,<10",
+    "typer>=0.12",
+]
+
+[project.scripts]
+opengym-ops = "opengym_ops.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opengym_ops"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "RUF"]

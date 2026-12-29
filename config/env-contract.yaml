@@ -2096,6 +2096,7 @@ variables:
   - apps/japan-trip-backend
   - apps/japan-trip-mcp
   - apps/ntfy
+  - apps/opengym
   - apps/supabase
   - apps/web
   - compute/execution
@@ -3044,6 +3045,83 @@ variables:
   required: true
   description: LiteLLM API key used by OpenHands/OpenDevin agent
   secret_file: litellm/post_deploy_keys/liellm_api_key
+- name: OPENGYM_API_IMAGE
+  kind: literal
+  owner: apps/opengym
+  used_by:
+  - apps/opengym
+  required: true
+  description: openGym API image with restic and the keeper (tag and digest), built from tools/opengym-keeper/Dockerfile.
+  example: your_opengym_api_image_reference
+- name: OPENGYM_BACKUP_BUCKET
+  kind: literal
+  owner: apps/opengym
+  used_by:
+  - apps/opengym
+  required: false
+  default: opengym-backup
+  description: RustFS bucket of openGym's encrypted copies; a drill uses its own bucket.
+  example: opengym-backup
+- name: OPENGYM_EPOCH
+  kind: literal
+  owner: apps/opengym
+  used_by:
+  - apps/opengym
+  required: true
+  description: Generation of openGym's data; starts at 1 and is raised only by tools/opengym-ops move.
+  example: '1'
+- name: OPENGYM_INSTANCE_ID
+  kind: literal
+  owner: apps/opengym
+  used_by:
+  - apps/opengym
+  required: true
+  description: Name of this openGym instance, written on its volume and on every copy; it never changes.
+  example: opengym-main
+- name: OPENGYM_LOAD_TIER
+  kind: literal
+  owner: apps/opengym
+  used_by:
+  - apps/opengym
+  required: false
+  default: light
+  description: load.tier label of the node that holds openGym's volume; changed only by tools/opengym-ops move.
+  example: light
+- name: OPENGYM_PROXY_CIDR
+  kind: literal
+  owner: apps/opengym
+  used_by:
+  - apps/opengym
+  required: true
+  description: Subnet of the traefik-public overlay, whose forwarded client address openGym's nginx accepts.
+  example: 192.0.2.0/24
+- name: OPENGYM_ROUTE_ENABLED
+  kind: literal
+  owner: apps/opengym
+  used_by:
+  - apps/opengym
+  required: false
+  default: 'false'
+  description: Traefik route of openGym; true only after the checks in docs/runbooks/opengym.md.
+  example: 'false'
+- name: OPENGYM_SECRETS_DIR
+  kind: literal
+  owner: apps/opengym
+  used_by:
+  - apps/opengym
+  required: false
+  default: ../../secrets/opengym
+  description: Directory of openGym's four secret files, relative to stacks/apps; a drill uses its own.
+  example: ../../secrets/opengym
+- name: OPENGYM_SECRET_VERSION
+  kind: literal
+  owner: apps/opengym
+  used_by:
+  - apps/opengym
+  required: false
+  default: '1'
+  description: Version suffix of openGym's Swarm secrets.
+  example: '1'
 - name: OPENHANDS_DEFAULT_MODEL
   kind: literal
   owner: llms/agents

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 0.9.0: openGym as stack `apps-opengym`, with Keycloak sign-in, copies to RustFS, alerts, and a tested move between nodes. The route is off until `OPENGYM_ROUTE_ENABLED=true`. See [the ADR](docs/adr/opengym_stack_adr.md).
+
 - 0.8.0: a user timer on the game node keeps the Pterodactyl game containers at a higher CPU weight than test containers; Open WebUI is no longer pinned off the ephemeral node until it can be moved with its image pre-pulled.
 
 - 0.7.2: finance-compass refills its slots after a clean exit; Neo4j starts as its own user, without the recursive ownership change, with a 300 s start period. Supabase analytics stays off the ephemeral node.

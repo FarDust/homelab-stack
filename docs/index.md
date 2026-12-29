@@ -56,6 +56,8 @@
 - [Encrypted off-host backup of node-local volumes](adr/node_volume_restic_backup_adr.md): restic snapshots of the storage node's volumes and MongoDB and ClickHouse logical dumps to GCS (`stacks/main/backup.yml`), trust-agent key custody plus an independent recovery key, weekly restore checks and the `NodeVolumeBackup*` alerts.
 - [Append-only encrypted backup of the media disk to Coldline](adr/node_media_restic_backup_adr.md): restic over an append-only `rclone serve restic` server writing Coldline objects for `/srv/media` (`stacks/main/backup.yml`), monthly snapshot and metadata check, quarterly one-file restore, two keys, `NodeMediaBackup*` alerts.
 
+- [openGym data](adr/opengym_stack_adr.md): Keycloak sign-in, guarded file storage as a temporary exception with copies to RustFS, the move between nodes and the PostgreSQL fix that ends the exception ([runbook](runbooks/opengym.md), [keeper](https://github.com/FarDust/homelab-stack/blob/main/tools/opengym-keeper/README.md), [operations tool](https://github.com/FarDust/homelab-stack/blob/main/tools/opengym-ops/README.md); tests in `tests/test_opengym_stack.py`, `tests/prometheus/opengym-alerts.test.yml`).
+
 ## Game server backups
 
 - [Pterodactyl GCS backup proposal](adr/pterodactyl_gcs_backup_proposal_adr.md): proposed identity, staging, restore verification and rollback gates.
