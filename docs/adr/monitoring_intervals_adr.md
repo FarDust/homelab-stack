@@ -16,7 +16,7 @@ The Swarm manager has two CPUs and averaged 70 to 85 % busy over two weeks. Moni
 | `traefik`, `prometheus` | 5 s | 15 s, the global default |
 | `cadvisor`, scrape and `--housekeeping_interval` | 15 s | 30 s |
 
-Every rate window must hold at least four scrapes. The 1 minute windows on `container_*` series become 2 minutes: the `Spike Radar 1h` alert and and the CPU panels of the Docker dashboard, whose window selector now starts at 2 minutes. Windows on Traefik and Prometheus series were already 2 minutes or longer. `tests/test_monitoring_intervals.py` checks this for later changes.
+Every rate window must hold at least four scrapes. The 1 minute windows on `container_*` series become 2 minutes: the `Spike Radar 1h` alert and the CPU panels of the Docker dashboard, whose window selector now starts at 2 minutes. Windows on Traefik and Prometheus series were already 2 minutes or longer. `tests/test_monitoring_intervals.py` checks this for later changes.
 
 This removes about 115,000 samples a minute.
 
