@@ -16,7 +16,7 @@ server's priority and caps nothing. Wings may reset the value when it re-creates
 
 Install: copy the script to `~/.local/share/game-priority/`, the units to `~/.config/systemd/user/`, then
 `systemctl --user enable --now game-priority.timer` (linger is on). Rollback: disable the timer and
-`docker update --cpu-shares 0 <container>` (or restart the server at a planned time).
+`docker update --cpu-shares 1024 <container>` (weight 100; the Engine ignores 0).
 
 ## Alternatives
 
