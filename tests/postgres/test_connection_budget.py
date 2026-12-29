@@ -51,8 +51,9 @@ def test_marquez_config_can_change_in_place() -> None:
 def test_near_limit_alert_compares_each_server_with_its_usable_slots() -> None:
     rule = _rule("pg_server_connections_near_limit")
     query = _query(rule)
-    assert "sum by (job, instance)" in query
-    assert "/ on (job, instance)" in query
+    assert "sum by (job)" in query
+    assert "/ on (job)" in query.replace("\n", " ").replace("  ", " ")
+    assert "instance" not in query
     assert 'backend_type="client backend"' in query
     assert "pg_settings_superuser_reserved_connections" in query
     assert _threshold(rule) == {"params": [0.85], "type": "gt"}
@@ -60,11 +61,23 @@ def test_near_limit_alert_compares_each_server_with_its_usable_slots() -> None:
 
 
 def test_near_limit_alert_survives_a_refused_exporter() -> None:
-    """The query always returns a ratio, so a gap keeps the state and a normal value still resolves it."""
+    """One missing server is a missing series, not NoData, so the query itself holds the last ratio."""
     rule = _rule("pg_server_connections_near_limit")
     assert ">" not in _query(rule)
-    assert rule["noDataState"] == "KeepLast"
-    assert "avg_over_time(" in _query(rule)
+    assert (rule["noDataState"], rule["execErrState"]) == ("KeepLast", "KeepLast")
+    assert _query(rule).startswith("last_over_time((")
+    assert _query(rule).rstrip().endswith(")[30m:1m])")
+
+
+def test_rules_are_wired_to_their_data() -> None:
+    near = {item["refId"]: item for item in _rule("pg_server_connections_near_limit")["data"]}
+    assert near["A"]["datasourceUid"] == "PBFA97CFB590B2093"
+    assert near["C"]["model"]["expression"] == "A"
+    refused = {item["refId"]: item for item in _rule("pg_connections_refused")["data"]}
+    assert refused["A"]["datasourceUid"] == "P8E80F9AEF21F6940"
+    assert refused["A"]["model"]["queryType"] == "instant"
+    assert (refused["B"]["model"]["expression"], refused["B"]["model"]["reducer"]) == ("A", "last")
+    assert refused["C"]["model"]["expression"] == "B"
 
 
 def test_messages_show_one_number() -> None:

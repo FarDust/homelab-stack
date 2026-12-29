@@ -36,8 +36,9 @@ adds both servers and overstates this one.
 2. Marquez keeps 2 idle connections, starts with 1 and stops at 10.
 3. The Marquez configuration gets a versioned Swarm config name, because Swarm configs are immutable.
 4. Two Grafana-managed alerts: `pg_server_connections_near_limit` (over 85 % of the usable slots for 10 minutes, per server)
-   and `pg_connections_refused` (any refusal logged in 5 minutes). The second one catches bursts shorter than a scrape. The
-   first one keeps its state when data is missing, because a full server refuses the exporter as well.
+   and `pg_connections_refused` (any refusal logged in 5 minutes). The second one catches bursts shorter than a scrape. A
+   full server refuses its exporter as well, so the first one holds each server's last ratio for up to 30 minutes and
+   groups by `job`, which stays the same when the exporter task moves.
 5. Rule for a new client: set the pool's minimum and maximum explicitly, keep the idle minimum at 2 or less per replica, and
    count replicas times maximum against the free slots before the deploy.
 
