@@ -22,3 +22,8 @@ def test_web_and_worker_pin_the_same_version() -> None:
         assert match, name
         versions.add(match[1])
     assert len(versions) == 1
+
+
+def test_langfuse_stays_off_ephemeral_nodes() -> None:
+    for name in ("langfuse-web", "langfuse-worker"):
+        assert "node.labels.node.ephemeral != true" in SERVICES[name]["deploy"]["placement"]["constraints"], name

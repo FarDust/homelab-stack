@@ -64,6 +64,7 @@ services:
           memory: 4G
       placement:
         constraints:
+          - node.labels.node.ephemeral != true
           - node.platform.os == linux
           - node.platform.arch == x86_64
 
@@ -102,6 +103,7 @@ services:
           memory: 4G
       placement:
         constraints:
+          - node.labels.node.ephemeral != true
           - node.platform.os == linux
           - node.platform.arch == x86_64
         preferences:

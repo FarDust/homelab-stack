@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: Langfuse web and worker follow the application-stack rule and stay off ephemeral nodes.
+
 - Fix: Langfuse web listens on both of its networks, which ends the 502 answers, and both Langfuse images are pinned. The
   PostgreSQL near-limit alert averages over 5 minutes again, and a missing PostgreSQL exporter raises its own alert. See
   [the bind ADR](docs/adr/langfuse_web_bind_adr.md).
