@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, ResolveFlags, Stat};
@@ -15,6 +16,8 @@ use walkdir::os::unix::DirEntryExt;
 use crate::application::budget::Meter;
 use crate::application::ports::{Host, ProcessId, ReadError, TreeReader};
 use crate::domain::facts::{DirStat, Entry, EntryKind, FileStat, Listing};
+use crate::domain::filesystem::Filesystem;
+use crate::domain::paths::relative;
 
 const BLOCK: i64 = 512;
 
@@ -91,12 +94,15 @@ impl TreeReader for LocalTree {
         dir_stat(&rustix::fs::statat(CWD, path, flags)?)
     }
 
-    fn list(&self, path: &[u8], meter: &mut Meter<'_>) -> Result<Listing, ReadError> {
+    fn list(&self, path: &[u8], dev: u64, meter: &mut Meter<'_>) -> Result<Listing, ReadError> {
         if !meter.listing() {
             return Err(ReadError::Stopped);
         }
         let opened = open(path)?;
         let dir = dir_stat(&rustix::fs::fstat(opened.as_fd())?)?;
+        if dir.dev != dev {
+            return Err(ReadError::OtherFilesystem);
+        }
         let mut names: Vec<(u64, Vec<u8>, bool)> = Vec::new();
         let mut vanished = 0;
         let mut reader = opened.read_dir(ReadDirBuffer::new())?;
@@ -152,20 +158,61 @@ impl TreeReader for LocalTree {
     }
 
     fn mount_points(&self) -> io::Result<HashSet<Vec<u8>>> {
-        let table = std::fs::read("/proc/self/mountinfo")?;
-        table
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-            .map(|line| {
-                line.split(|byte| *byte == b' ')
-                    .nth(4)
-                    .map(unescape)
-                    .ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidData, "malformed mountinfo line")
-                    })
-            })
-            .collect()
+        Ok(mounts()?.into_iter().map(|it| it.mount_point).collect())
     }
+
+    fn filesystem(&self, path: &[u8], dev: u64) -> io::Result<Filesystem> {
+        let mut found = mounts()?
+            .into_iter()
+            .filter(|mount| relative(&mount.mount_point, path).is_some())
+            // Of several mounts in one place the last one is on top.
+            .max_by_key(|mount| mount.mount_point.len())
+            .ok_or_else(|| malformed("mountinfo names no mount for this path"))?;
+        found.uuid = uuid(dev, &found.source);
+        Ok(found)
+    }
+}
+
+fn malformed(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, what)
+}
+
+fn mounts() -> io::Result<Vec<Filesystem>> {
+    std::fs::read("/proc/self/mountinfo")?
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| mount(line).ok_or_else(|| malformed("malformed mountinfo line")))
+        .collect()
+}
+
+/// `id parent major:minor tree mount-point options [optional fields] - type source super-options`
+fn mount(line: &[u8]) -> Option<Filesystem> {
+    let fields: Vec<&[u8]> = line.split(|byte| *byte == b' ').collect();
+    let dash = fields.iter().skip(6).position(|field| *field == b"-")? + 6;
+    Some(Filesystem {
+        kind: String::from_utf8_lossy(fields.get(dash + 1)?).into_owned(),
+        uuid: None,
+        source: unescape(fields.get(dash + 2)?),
+        mount_point: unescape(fields.get(4)?),
+        mounted_tree: unescape(fields.get(3)?),
+    })
+}
+
+/// The UUID that udev found on the device. btrfs has device numbers of its own, so the mounted device is asked for too.
+fn uuid(dev: u64, source: &[u8]) -> Option<String> {
+    let number = |path: &Path| {
+        let device = std::fs::metadata(path).ok()?;
+        device.file_type().is_block_device().then(|| device.rdev())
+    };
+    let source = number(Path::new(OsStr::from_bytes(source)));
+    std::fs::read_dir("/dev/disk/by-uuid")
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            number(&entry.path()).is_some_and(|found| found == dev || Some(found) == source)
+        })
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .min()
 }
 
 /// mountinfo writes space, tab, newline and backslash as three octal digits.
@@ -321,6 +368,27 @@ mod tests {
     fn mountinfo_escapes_are_undone() {
         assert_eq!(unescape(br"/a\040b\134c"), b"/a b\\c");
         assert_eq!(unescape(br"/a\04"), br"/a\04");
+    }
+
+    #[test]
+    fn a_mountinfo_line_gives_the_filesystem() {
+        let found =
+            mount(br"36 35 98:0 /@data /mnt/a\040b rw,noatime shared:1 - btrfs /dev/sda1 rw")
+                .unwrap();
+        assert_eq!(found.kind, "btrfs");
+        assert_eq!(found.source, b"/dev/sda1");
+        assert_eq!(found.mount_point, b"/mnt/a b");
+        assert_eq!(found.mounted_tree, b"/@data");
+        assert_eq!(mount(b"36 35 98:0 / /mnt rw"), None);
+    }
+
+    #[test]
+    fn the_innermost_mount_holds_a_path() {
+        let found = LocalTree.filesystem(b"/proc/self", 0).unwrap();
+        assert_eq!(
+            (found.kind.as_str(), &found.mount_point[..]),
+            ("proc", &b"/proc"[..])
+        );
     }
 
     #[test]

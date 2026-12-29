@@ -37,6 +37,10 @@ pub enum Command {
         /// Percent of the known directories to measure again although their times did not change.
         #[arg(long, default_value_t = 5.0)]
         reverify_percent: f64,
+        /// Replace what is known about the root when it lies on another filesystem now. Without this the scan fails, because
+        /// a disk that is not mounted looks the same.
+        #[arg(long)]
+        accept_new_filesystem: bool,
         #[command(flatten)]
         budget: Budget,
     },

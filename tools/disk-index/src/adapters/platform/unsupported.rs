@@ -7,6 +7,7 @@ use std::io;
 use crate::application::budget::Meter;
 use crate::application::ports::{Host, ProcessId, ReadError, TreeReader};
 use crate::domain::facts::{DirStat, Listing};
+use crate::domain::filesystem::Filesystem;
 
 fn unsupported<T>() -> io::Result<T> {
     Err(io::Error::new(
@@ -23,8 +24,12 @@ impl TreeReader for LocalTree {
         Ok(unsupported()?)
     }
 
-    fn list(&self, _path: &[u8], _meter: &mut Meter<'_>) -> Result<Listing, ReadError> {
+    fn list(&self, _path: &[u8], _dev: u64, _meter: &mut Meter<'_>) -> Result<Listing, ReadError> {
         Ok(unsupported()?)
+    }
+
+    fn filesystem(&self, _path: &[u8], _dev: u64) -> io::Result<Filesystem> {
+        unsupported()
     }
 
     fn mount_points(&self) -> io::Result<HashSet<Vec<u8>>> {

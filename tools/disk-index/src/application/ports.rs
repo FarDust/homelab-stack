@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::budget::Meter;
 use crate::domain::facts::{DirStat, Listing};
+use crate::domain::filesystem::Filesystem;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
@@ -16,6 +17,8 @@ pub enum ReadError {
     Denied,
     #[error("the budget ran out")]
     Stopped,
+    #[error("the directory belongs to another filesystem")]
+    OtherFilesystem,
     #[error("{0}")]
     Failed(#[from] io::Error),
 }
@@ -24,8 +27,12 @@ pub trait TreeReader {
     /// Identity and times of a directory, without following a link in the last name.
     fn stat_dir(&self, path: &[u8]) -> Result<DirStat, ReadError>;
 
-    /// Reads one directory and measures its entries. Every filesystem call is charged to `meter`, which may stop it.
-    fn list(&self, path: &[u8], meter: &mut Meter<'_>) -> Result<Listing, ReadError>;
+    /// Reads one directory of the filesystem `dev` and measures its entries. Every filesystem call is charged to `meter`,
+    /// which may stop it. A directory of another filesystem is not read.
+    fn list(&self, path: &[u8], dev: u64, meter: &mut Meter<'_>) -> Result<Listing, ReadError>;
+
+    /// The filesystem that holds `path`, whose device number is `dev`.
+    fn filesystem(&self, path: &[u8], dev: u64) -> io::Result<Filesystem>;
 
     /// Every place where another filesystem (or a bind mount) starts, so that no call ever touches one.
     fn mount_points(&self) -> io::Result<HashSet<Vec<u8>>>;

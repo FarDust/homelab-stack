@@ -4,11 +4,12 @@ use super::ports::Host;
 use super::scan::{Counters, ScanError, ScanResult};
 use crate::adapters::store::{DirectoryRow, Listed, RootRow, Store, StoreError};
 use crate::contract::{
-    ExportAnswer, LargeFile, LastScan, ListingState, PathName, QueryAnswer, RootSummary, Staleness,
-    StalenessKind, Status, Tree, TreeSums,
+    ExportAnswer, LargeFile, LastScan, ListingState, PathName, Protection, ProtectionState,
+    QueryAnswer, RootSummary, Staleness, StalenessKind, Status, Tree, TreeSums,
 };
 use crate::domain::facts::{DirState, Owner};
-use crate::domain::paths::relative;
+use crate::domain::paths::{join, relative};
+use crate::domain::protection::{Protected, protected_file, protected_path};
 
 const SECOND: i64 = 1_000_000_000;
 
@@ -31,12 +32,31 @@ fn known(time: i64) -> Option<i64> {
     (time != 0).then_some(time)
 }
 
+fn protection(found: Option<Protected>, complete: bool) -> Protection {
+    let state = match (&found, complete) {
+        (Some(_), _) => ProtectionState::Protected,
+        (None, true) => ProtectionState::NoneFound,
+        (None, false) => ProtectionState::Unknown,
+    };
+    Protection {
+        state,
+        rule: found.as_ref().map(|found| found.rule),
+        path: found.map(|found| PathName::new(&found.path)),
+    }
+}
+
 pub fn tree(root: &RootRow, item: &Listed, now_ns: i64) -> Tree {
     let node = &item.row.node;
     let sums = item.row.sums.as_ref();
     let missing = sums.map_or(1, |sums| sums.missing);
     let unreadable = sums.map_or(0, |sums| sums.unreadable);
-    let complete = missing == 0 && unreadable == 0;
+    let complete = missing == 0 && unreadable == 0 && node.state == DirState::Listed;
+    // The path alone can decide it, also before the tree was read.
+    let protection = protection(
+        sums.and_then(|sums| sums.protection.clone())
+            .or_else(|| protected_path(&item.path)),
+        complete,
+    );
     Tree {
         path: PathName::new(&item.path),
         depth: item.depth,
@@ -50,6 +70,7 @@ pub fn tree(root: &RootRow, item: &Listed, now_ns: i64) -> Tree {
             DirState::Pending => ListingState::Pending,
             DirState::Denied => ListingState::Denied,
             DirState::Failed => ListingState::Failed,
+            DirState::OtherFilesystem => ListingState::OtherFilesystem,
         },
         own_allocated_bytes: node.own.allocated,
         complete,
@@ -58,7 +79,8 @@ pub fn tree(root: &RootRow, item: &Listed, now_ns: i64) -> Tree {
         sums: sums.map(|sums| TreeSums {
             allocated_bytes: sums.allocated,
             apparent_bytes: sums.apparent,
-            reclaimable_bytes: sums.reclaimable,
+            reclaimable_bytes: (protection.state == ProtectionState::NoneFound)
+                .then_some(sums.reclaimable),
             entries: sums.files + sums.directories,
             files: sums.files,
             directories: sums.directories,
@@ -73,6 +95,7 @@ pub fn tree(root: &RootRow, item: &Listed, now_ns: i64) -> Tree {
             mount_points: sums.mount_points,
             sockets: sums.sockets,
         }),
+        protection,
         staleness: staleness(root, &item.row, now_ns),
     }
 }
@@ -90,7 +113,9 @@ fn staleness(root: &RootRow, row: &DirectoryRow, now_ns: i64) -> Staleness {
     let structure = root.structure_as_of_ns.max(measured);
     let age = |time_ns: i64| known(time_ns).map(|time| ((now_ns - time) / SECOND).max(0));
     Staleness {
-        kind: if never_listed {
+        kind: if root.unavailable_since_ns != 0 {
+            StalenessKind::RootUnavailable
+        } else if never_listed {
             StalenessKind::Unknown
         } else if measured < root.structure_as_of_ns {
             StalenessKind::FileFactsOlderThanStructure
@@ -101,6 +126,7 @@ fn staleness(root: &RootRow, row: &DirectoryRow, now_ns: i64) -> Staleness {
         structure_age_seconds: age(structure),
         files_measured_since: known(measured).map(|time| time / SECOND),
         files_age_seconds: age(measured),
+        unavailable_since: known(root.unavailable_since_ns).map(|time| time / SECOND),
     }
 }
 
@@ -109,10 +135,12 @@ pub fn status(tree: &Tree, max_age: &MaxAge) -> Status {
     let older = |age: Option<i64>, limit: i64| age.is_none_or(|age| age > limit);
     if !tree.complete {
         Status::Partial
-    } else if older(
-        tree.staleness.structure_age_seconds,
-        max_age.structure_seconds,
-    ) || older(tree.staleness.files_age_seconds, max_age.files_seconds)
+    } else if tree.staleness.kind == StalenessKind::RootUnavailable
+        || older(
+            tree.staleness.structure_age_seconds,
+            max_age.structure_seconds,
+        )
+        || older(tree.staleness.files_age_seconds, max_age.files_seconds)
     {
         Status::Stale
     } else {
@@ -149,6 +177,15 @@ pub fn one(store: &Store, path: &[u8], now_ns: i64) -> Result<Tree, ScanError> {
     Ok(tree(&root, &item, now_ns))
 }
 
+/// Where the scan of `path` stopped at another filesystem.
+pub fn skipped(store: &Store, path: &[u8]) -> Result<Vec<PathName>, StoreError> {
+    let Some(root) = store.root_of(path)? else {
+        return Ok(Vec::new());
+    };
+    let found = store.other_filesystems(&root, path)?;
+    Ok(found.iter().map(|path| PathName::new(path)).collect())
+}
+
 pub fn query(
     store: &Store,
     path: &[u8],
@@ -168,6 +205,7 @@ pub fn query(
         .into_iter()
         .map(|(path, file)| LargeFile {
             path: PathName::new(&path),
+            protection: protection(protected_large_file(&path, &file.name, file.size), true),
             inode: file.ino,
             links: file.nlink,
             owner_uid: file.uid,
@@ -187,8 +225,20 @@ pub fn query(
         trees,
         truncated,
         large_files,
+        skipped_filesystems: skipped(store, path)?,
     };
     Ok((status, answer))
+}
+
+fn protected_large_file(path: &[u8], name: &[u8], size: i64) -> Option<Protected> {
+    let folder = &path[..path.len() - name.len() - 1];
+    protected_path(path).or_else(|| {
+        let rule = protected_file(folder, name, size)?;
+        Some(Protected {
+            rule,
+            path: join(folder, name).into(),
+        })
+    })
 }
 
 /// Every indexed root whose first scan stored something.
@@ -213,14 +263,17 @@ pub fn roots(
     max_age: &MaxAge,
     now_ns: i64,
 ) -> Result<(Status, QueryAnswer), ScanError> {
-    let trees: Vec<Tree> = root_trees(store, now_ns)?
-        .into_iter()
-        .map(|(_, tree)| tree)
-        .collect();
+    let mut trees = Vec::new();
+    let mut skipped_filesystems = Vec::new();
+    for (root, tree) in root_trees(store, now_ns)? {
+        skipped_filesystems.extend(skipped(store, &root.path)?);
+        trees.push(tree);
+    }
     let answer = QueryAnswer {
         trees,
         truncated: false,
         large_files: Vec::new(),
+        skipped_filesystems,
     };
     let status = worst(answer.trees.iter().map(|tree| status(tree, max_age)));
     Ok((status, answer))
@@ -252,6 +305,7 @@ pub fn export(
             host: name.clone(),
             root,
             pass_open: row.pass.is_some(),
+            skipped_filesystems: skipped(store, &row.path)?,
             last_scan,
         });
     }

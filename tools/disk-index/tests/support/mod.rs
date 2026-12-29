@@ -4,18 +4,22 @@
 //! unchanged. `Fixture::scan` waits a moment instead, so that a later change gets another timestamp.
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashSet};
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use disk_index::adapters::platform::{LocalHost, LocalTree, SystemClock};
 use disk_index::adapters::store::Store;
-use disk_index::application::budget::Limits;
-use disk_index::application::ports::{Clock, TreeReader};
+use disk_index::application::budget::{Limits, Meter};
+use disk_index::application::ports::{Clock, ReadError, TreeReader};
 use disk_index::application::query::{self, MaxAge, Selection};
-use disk_index::application::scan::{Outcome, ScanResult, Scanner};
-use disk_index::contract::{QueryAnswer, Status, Tree, TreeSums};
+use disk_index::application::scan::{Outcome, ScanError, ScanResult, Scanner};
+use disk_index::contract::{Protection, QueryAnswer, Status, Tree, TreeSums};
+use disk_index::domain::facts::{DirStat, Listing};
+use disk_index::domain::filesystem::Filesystem;
 use tempfile::TempDir;
 
 pub struct SettledClock(pub SystemClock);
@@ -31,6 +35,9 @@ impl Clock for SettledClock {
         self.0.sleep(time);
     }
 }
+
+/// What the index says about one directory, without the ages.
+pub type Facts = (u64, bool, Option<TreeSums>, Protection);
 
 pub struct Fixture {
     space: TempDir,
@@ -84,6 +91,18 @@ impl Fixture {
         reverify_percent: f64,
         refresh: Option<&Path>,
     ) -> ScanResult {
+        self.attempt(reader, limits, reverify_percent, refresh, false)
+            .unwrap()
+    }
+
+    pub fn attempt(
+        &self,
+        reader: &dyn TreeReader,
+        limits: Limits,
+        reverify_percent: f64,
+        refresh: Option<&Path>,
+        accept_new_filesystem: bool,
+    ) -> Result<ScanResult, ScanError> {
         let mut store = Store::open(&self.db()).unwrap();
         let mut scanner = Scanner {
             reader,
@@ -92,14 +111,15 @@ impl Fixture {
             store: &mut store,
             limits,
             reverify_percent,
+            accept_new_filesystem,
         };
         let outcome = match refresh {
             Some(path) => scanner.refresh(path.as_os_str().as_bytes()),
             None => scanner.scan(self.root().as_os_str().as_bytes()),
         };
         std::thread::sleep(Duration::from_millis(25));
-        match outcome.unwrap() {
-            Outcome::Finished(result) => result,
+        match outcome? {
+            Outcome::Finished(result) => Ok(result),
             Outcome::AlreadyRunning { .. } => panic!("no other scan runs"),
         }
     }
@@ -133,18 +153,17 @@ impl Fixture {
         self.tree(path).sums.unwrap()
     }
 
-    /// Everything the index says, without the ages.
-    pub fn everything(&self) -> BTreeMap<String, (u64, bool, Option<TreeSums>)> {
+    pub fn everything(&self) -> BTreeMap<String, Facts> {
         self.query(&self.root(), u32::MAX)
             .1
             .trees
             .into_iter()
-            .map(|tree| (tree.path.base64, (tree.inode, tree.complete, tree.sums)))
+            .map(facts)
             .collect()
     }
 
     /// The same from an index that starts empty.
-    pub fn everything_from_scratch(&self) -> BTreeMap<String, (u64, bool, Option<TreeSums>)> {
+    pub fn everything_from_scratch(&self) -> BTreeMap<String, Facts> {
         let fresh = Self {
             space: tempfile::tempdir().unwrap(),
             clock: SettledClock(SystemClock::default()),
@@ -157,6 +176,7 @@ impl Fixture {
             store: &mut store,
             limits: Limits::default(),
             reverify_percent: 0.0,
+            accept_new_filesystem: false,
         };
         scanner.scan(self.root().as_os_str().as_bytes()).unwrap();
         let selection = Selection {
@@ -172,8 +192,106 @@ impl Fixture {
             .1
             .trees
             .into_iter()
-            .map(|tree| (tree.path.base64, (tree.inode, tree.complete, tree.sums)))
+            .map(facts)
             .collect()
+    }
+}
+
+fn facts(tree: Tree) -> (String, Facts) {
+    (
+        tree.path.base64,
+        (tree.inode, tree.complete, tree.sums, tree.protection),
+    )
+}
+
+/// The real filesystem with a change or a boundary that a test cannot make without privileges or luck.
+#[derive(Default)]
+pub struct Altered {
+    pub mounts: Vec<PathBuf>,
+    /// Another filesystem starts here and no mount says so.
+    pub foreign: Option<PathBuf>,
+    pub vanishes: Option<PathBuf>,
+    /// Panics at the listing after this many.
+    pub fails_after: Option<Cell<u32>>,
+    /// After this many listings the disk of this root is gone, and an empty directory is in its place.
+    pub unmounts_after: Option<(PathBuf, Cell<u32>)>,
+    /// Changes the filesystem the root seems to be on.
+    pub place: RefCell<Option<Filesystem>>,
+}
+
+impl Altered {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn is_foreign(&self, path: &[u8]) -> bool {
+        self.foreign.as_ref().is_some_and(|foreign| {
+            Path::new(std::ffi::OsStr::from_bytes(path)).starts_with(foreign)
+        })
+    }
+
+    fn is_unmounted(&self, path: &[u8]) -> bool {
+        self.unmounts_after.as_ref().is_some_and(|(root, left)| {
+            left.get() == 0 && Path::new(std::ffi::OsStr::from_bytes(path)).starts_with(root)
+        })
+    }
+}
+
+impl TreeReader for Altered {
+    fn stat_dir(&self, path: &[u8]) -> Result<DirStat, ReadError> {
+        if self.is_unmounted(path) {
+            let (root, _) = self.unmounts_after.as_ref().unwrap();
+            if path != root.as_os_str().as_bytes() {
+                return Err(ReadError::Vanished);
+            }
+        }
+        let mut stat = LocalTree.stat_dir(path)?;
+        if self.is_foreign(path) || self.is_unmounted(path) {
+            stat.dev += 1;
+        }
+        Ok(stat)
+    }
+
+    fn list(&self, path: &[u8], dev: u64, meter: &mut Meter<'_>) -> Result<Listing, ReadError> {
+        for mount in &self.mounts {
+            assert_ne!(path, mount.as_os_str().as_bytes(), "a mount was touched");
+        }
+        if self.is_foreign(path) {
+            return Err(ReadError::OtherFilesystem);
+        }
+        if self.is_unmounted(path) {
+            return Err(ReadError::Vanished);
+        }
+        if let Some((_, left)) = &self.unmounts_after {
+            left.set(left.get() - 1);
+        }
+        if let Some(gone) = &self.vanishes
+            && path == gone.as_os_str().as_bytes()
+        {
+            std::fs::remove_dir_all(gone).unwrap();
+        }
+        if let Some(left) = &self.fails_after {
+            if left.get() == 0 {
+                panic!("the scan is killed here");
+            }
+            left.set(left.get() - 1);
+        }
+        LocalTree.list(path, dev, meter)
+    }
+
+    fn mount_points(&self) -> io::Result<HashSet<Vec<u8>>> {
+        Ok(self
+            .mounts
+            .iter()
+            .map(|path| path.as_os_str().as_bytes().to_vec())
+            .collect())
+    }
+
+    fn filesystem(&self, path: &[u8], dev: u64) -> io::Result<Filesystem> {
+        match &*self.place.borrow() {
+            Some(place) => Ok(place.clone()),
+            None => LocalTree.filesystem(path, dev),
+        }
     }
 }
 

@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use super::{Store, StoreError};
 use crate::application::ports::{Host, ProcessId};
+use crate::domain::filesystem::Filesystem;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanKind {
@@ -41,6 +42,9 @@ pub struct ClaimRequest<'a> {
     pub kind: ScanKind,
     pub root: &'a [u8],
     pub dev: u64,
+    pub filesystem: &'a Filesystem,
+    /// Drops everything known about the root: the caller accepted another filesystem in its place.
+    pub replace: bool,
     pub now_ns: i64,
 }
 
@@ -106,11 +110,9 @@ impl Store {
             .optional()?;
         let root_id = match known {
             Some(id) => {
-                // Device numbers of volumes change with a restart. Inodes and change times still prove what is known.
-                transaction.execute(
-                    "UPDATE root SET dev = ?2 WHERE id = ?1",
-                    params![id, super::signed(request.dev)],
-                )?;
+                if request.replace {
+                    super::write::forget_directories(&transaction, id)?;
+                }
                 id
             }
             None => {
@@ -121,6 +123,22 @@ impl Store {
                 transaction.last_insert_rowid()
             }
         };
+        // Device numbers of volumes change with a restart. The caller compared the filesystem, and inodes and change times
+        // still prove what is known.
+        let filesystem = request.filesystem;
+        transaction.execute(
+            "UPDATE root SET dev = ?2, fs_kind = ?3, fs_uuid = ?4, fs_source = ?5, fs_mount_point = ?6,
+                 fs_mounted_tree = ?7, unavailable_since_ns = 0 WHERE id = ?1",
+            params![
+                root_id,
+                super::signed(request.dev),
+                filesystem.kind,
+                filesystem.uuid,
+                filesystem.source,
+                filesystem.mount_point,
+                filesystem.mounted_tree
+            ],
+        )?;
         transaction.execute(
             "INSERT INTO scan (root_id, kind, state, started_at_ns, updated_at_ns, boot_id, pid, process_started, disks)
              VALUES (?1, ?2, 'running', ?3, ?3, ?4, ?5, ?6, ?7)",
@@ -143,6 +161,15 @@ impl Store {
         )?;
         transaction.commit()?;
         Ok(Claim::Granted { scan_id, root_id })
+    }
+
+    /// The root was not found on its filesystem. Everything known about it stays and is called stale from now on.
+    pub fn mark_unavailable(&self, root_id: i64, now_ns: i64) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE root SET unavailable_since_ns = ?2 WHERE id = ?1 AND unavailable_since_ns = 0",
+            params![root_id, now_ns],
+        )?;
+        Ok(())
     }
 
     /// Ends a claim that produced no sums.

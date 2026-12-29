@@ -4,12 +4,16 @@ on:
   pull_request:
     paths:
       - 'tools/disk-index/**'
+      - 'tools/shared/protection_cases.json'
+      - 'tools/node-retention/src/node_retention/domain/protection.py'
       - '.github/workflows/check-disk-index.yml'
   push:
     branches:
       - main
     paths:
       - 'tools/disk-index/**'
+      - 'tools/shared/protection_cases.json'
+      - 'tools/node-retention/src/node_retention/domain/protection.py'
       - '.github/workflows/check-disk-index.yml'
 
 permissions:
@@ -46,7 +50,7 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --target "$TARGET"
           rustup override set "$RUST_VERSION"
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends musl-tools strace
+          sudo apt-get install -qy --no-install-recommends musl-tools strace btrfs-progs
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: |
@@ -61,6 +65,16 @@ jobs:
           cargo run --locked --quiet --target "$TARGET" -- schema > dist/disk-index.v1.schema.json
       - name: Tests
         run: cargo test --locked --target "$TARGET"
+      - name: The same protection cases through the rules of node-retention
+        run: |
+          rules="$GITHUB_WORKSPACE/tools/node-retention/src"
+          if [ ! -f "$rules/node_retention/domain/protection.py" ]; then
+            # Not on main yet: pull request 324 brings the module.
+            git fetch --quiet --depth 1 origin refs/pull/324/head
+            git -C "$GITHUB_WORKSPACE" archive FETCH_HEAD tools/node-retention/src | tar -x -C "$RUNNER_TEMP"
+            rules="$RUNNER_TEMP/tools/node-retention/src"
+          fi
+          PYTHONPATH="$rules" uv run --script bench/check_protection.py
       - name: Static binary with its checksum
         run: |
           cargo build --locked --release --target "$TARGET"
@@ -70,6 +84,8 @@ jobs:
           (cd dist && sha256sum "$name" | tee "$name.sha256")
       - name: Real answers match the schema
         run: uv run --script bench/check_schema.py "target/$TARGET/release/disk-index"
+      - name: Real ext4 and btrfs filesystems, mounted and not
+        run: uv run --script bench/check_filesystems.py "target/$TARGET/release/disk-index"
       - name: Modules stay below 1,000 lines
         run: |
           find . -path ./target -prune -o \( -name '*.rs' -o -name '*.py' -o -name '*.sql' \) -print0 |

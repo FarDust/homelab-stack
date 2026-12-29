@@ -7,15 +7,18 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::write::Pass;
 use super::{Store, StoreError, unsigned};
 use crate::domain::facts::{DirState, OwnFacts, Owner};
+use crate::domain::filesystem::Filesystem;
 use crate::domain::forest::{Forest, Index, Node};
-use crate::domain::paths::join;
+use crate::domain::paths::{join, relative};
+use crate::domain::protection::{Protected, ProtectionRule};
 use crate::domain::rollup::Rollup;
 
 const COLUMNS: &str = "d.id, d.parent_id, d.name, d.ino, d.mtime_ns, d.ctime_ns, d.uid, d.state, d.measured_at_ns,
     d.own_allocated, d.own_apparent, d.own_files, d.own_newest_mtime, d.own_newest_atime,
     d.own_newest_atime_outside_git, d.own_owner, d.own_mount_points, d.own_sockets, d.own_unreadable,
     d.allocated, d.apparent, d.reclaimable, d.files, d.directories, d.newest_mtime, d.newest_atime,
-    d.newest_atime_outside_git, d.owner, d.mount_points, d.sockets, d.unreadable, d.missing, d.oldest_measured_at_ns";
+    d.newest_atime_outside_git, d.owner, d.mount_points, d.sockets, d.unreadable, d.missing, d.oldest_measured_at_ns,
+    d.protection, d.protected_by, d.deferred";
 
 const BELOW: &str = "WITH RECURSIVE below (id) AS (
     SELECT ?1 UNION ALL SELECT c.id FROM below b JOIN directory c ON c.parent_id = b.id)";
@@ -27,6 +30,10 @@ pub struct RootRow {
     pub dev: u64,
     pub pass: Option<Pass>,
     pub structure_as_of_ns: i64,
+    /// Where the root was at the last scan, absent before the first one.
+    pub filesystem: Option<Filesystem>,
+    /// Since when it could not be found there, 0 when the last attempt found it.
+    pub unavailable_since_ns: i64,
 }
 
 /// One stored directory with its sums, which are absent until the scan that found it ends.
@@ -68,6 +75,14 @@ pub struct LargeFileRow {
 
 fn directory_row(row: &Row<'_>) -> Result<(Option<i64>, DirectoryRow), StoreError> {
     let state = DirState::from_code(row.get(7)?).ok_or(StoreError::Corrupt("directory.state"))?;
+    let protection = match row.get(33)? {
+        0 => None,
+        code => Some(Protected {
+            rule: ProtectionRule::from_code(code)
+                .ok_or(StoreError::Corrupt("directory.protection"))?,
+            path: row.get::<_, Vec<u8>>(34)?.into_boxed_slice(),
+        }),
+    };
     let sums = match row.get::<_, Option<i64>>(19)? {
         None => None,
         Some(allocated) => Some(Rollup {
@@ -85,6 +100,7 @@ fn directory_row(row: &Row<'_>) -> Result<(Option<i64>, DirectoryRow), StoreErro
             unreadable: row.get(30)?,
             missing: row.get(31)?,
             oldest_measured_at_ns: row.get(32)?,
+            protection,
         }),
     };
     let node = Node {
@@ -109,6 +125,7 @@ fn directory_row(row: &Row<'_>) -> Result<(Option<i64>, DirectoryRow), StoreErro
             sockets: row.get(17)?,
             unreadable: row.get(18)?,
         },
+        deferred: row.get(35)?,
         children: Vec::new(),
         removed: false,
         stored_sums: sums.as_ref().map(Rollup::fingerprint),
@@ -142,7 +159,8 @@ pub(super) fn child(
 impl Store {
     pub fn roots(&self) -> Result<Vec<RootRow>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT id, path, dev, pass_started_at_ns, pass_cursor, structure_as_of_ns FROM root ORDER BY path",
+            "SELECT id, path, dev, pass_started_at_ns, pass_cursor, structure_as_of_ns, unavailable_since_ns,
+                 fs_kind, fs_uuid, fs_source, fs_mount_point, fs_mounted_tree FROM root ORDER BY path",
         )?;
         let mut rows = statement.query([])?;
         let mut roots = Vec::new();
@@ -161,6 +179,17 @@ impl Store {
                     cursor,
                 }),
                 structure_as_of_ns: row.get(5)?,
+                unavailable_since_ns: row.get(6)?,
+                filesystem: match row.get(7)? {
+                    None => None,
+                    Some(kind) => Some(Filesystem {
+                        kind,
+                        uuid: row.get(8)?,
+                        source: row.get(9)?,
+                        mount_point: row.get(10)?,
+                        mounted_tree: row.get(11)?,
+                    }),
+                },
             });
         }
         Ok(roots)
@@ -171,7 +200,7 @@ impl Store {
         Ok(self
             .roots()?
             .into_iter()
-            .filter(|root| crate::domain::paths::relative(&root.path, path).is_some())
+            .filter(|root| relative(&root.path, path).is_some())
             .max_by_key(|root| root.path.len()))
     }
 
@@ -330,6 +359,43 @@ impl Store {
             .iter()
             .rev()
             .fold(top.path.clone(), |path, name| join(&path, name)))
+    }
+
+    /// Directories at or below `path` that belong to another filesystem and were not entered.
+    pub fn other_filesystems(
+        &self,
+        root: &RootRow,
+        path: &[u8],
+    ) -> Result<Vec<Vec<u8>>, StoreError> {
+        let ids = self
+            .connection
+            .prepare_cached("SELECT id FROM directory WHERE root_id = ?1 AND state = 4")?
+            .query_map([root.id], |row| row.get(0))?
+            .collect::<Result<Vec<i64>, _>>()?;
+        let mut above = self
+            .connection
+            .prepare_cached("SELECT parent_id, name FROM directory WHERE id = ?1")?;
+        let mut found = Vec::new();
+        for id in ids {
+            let mut names: Vec<Vec<u8>> = Vec::new();
+            let mut current = Some(id);
+            while let Some(id) = current {
+                let (parent, name) = above.query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                current = parent;
+                if current.is_some() {
+                    names.push(name);
+                }
+            }
+            let full = names
+                .iter()
+                .rev()
+                .fold(root.path.clone(), |path, name| join(&path, name));
+            if relative(path, &full).is_some() {
+                found.push(full);
+            }
+        }
+        found.sort();
+        Ok(found)
     }
 
     pub fn last_scan(&self, root_id: i64) -> Result<Option<ScanRow>, StoreError> {

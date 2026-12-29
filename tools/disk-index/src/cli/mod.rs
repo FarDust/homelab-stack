@@ -47,6 +47,9 @@ impl CliError {
                 ScanError::NotADirectory(_) => ErrorCode::NotADirectory,
                 ScanError::Denied(_) => ErrorCode::PermissionDenied,
                 ScanError::OtherFilesystem(_) => ErrorCode::OtherFilesystem,
+                ScanError::FilesystemChanged { .. } | ScanError::FilesystemLost(_) => {
+                    ErrorCode::FilesystemChanged
+                }
                 ScanError::NotIndexed(_) => ErrorCode::NotIndexed,
                 ScanError::Io(_) => ErrorCode::Filesystem,
                 ScanError::Store(StoreError::Missing(_)) => ErrorCode::NoIndex,
@@ -120,16 +123,26 @@ fn run(args: &Args, clock: &SystemClock) -> Result<(Status, Answer), CliError> {
         Command::Scan {
             root,
             reverify_percent,
+            accept_new_filesystem,
             budget,
         } => {
             let root = clean(&os_bytes(root))?;
-            let (status, answer) = scan(args, clock, budget, *reverify_percent, &root, true)?;
+            let (status, answer) = scan(
+                args,
+                clock,
+                budget,
+                &root,
+                &Mode::Scan {
+                    reverify_percent: *reverify_percent,
+                    accept_new_filesystem: *accept_new_filesystem,
+                },
+            )?;
             Ok((status, Answer::Scan(answer)))
         }
         Command::Refresh { path, budget } => {
             let path = path_of(path)?
                 .ok_or_else(|| CliError::Input("--path or --path-base64 is required".to_owned()))?;
-            let (status, answer) = scan(args, clock, budget, 0.0, &path, false)?;
+            let (status, answer) = scan(args, clock, budget, &path, &Mode::Refresh)?;
             Ok((status, Answer::Refresh(answer)))
         }
         Command::Query {
@@ -155,16 +168,30 @@ fn run(args: &Args, clock: &SystemClock) -> Result<(Status, Answer), CliError> {
     }
 }
 
+enum Mode {
+    Scan {
+        reverify_percent: f64,
+        accept_new_filesystem: bool,
+    },
+    Refresh,
+}
+
 fn scan(
     args: &Args,
     clock: &SystemClock,
     budget: &Budget,
-    reverify_percent: f64,
     path: &[u8],
-    is_root: bool,
+    mode: &Mode,
 ) -> Result<(Status, ScanAnswer), CliError> {
     lower_priority().map_err(ScanError::from)?;
     restrict_new_files();
+    let (is_root, reverify_percent, accept_new_filesystem) = match *mode {
+        Mode::Scan {
+            reverify_percent,
+            accept_new_filesystem,
+        } => (true, reverify_percent, accept_new_filesystem),
+        Mode::Refresh => (false, 0.0, false),
+    };
     let mut store = if is_root {
         Store::open(&args.db)?
     } else {
@@ -179,6 +206,7 @@ fn scan(
         store: &mut store,
         limits: budget.into(),
         reverify_percent,
+        accept_new_filesystem,
     };
     let outcome = if is_root {
         scanner.scan(path)?
@@ -192,6 +220,7 @@ fn scan(
                 tree: None,
                 stopped_by: None,
                 unvisited_directories: 0,
+                skipped_filesystems: Vec::new(),
                 counters: None,
                 running: Some(RunningScan {
                     pid,
@@ -208,6 +237,7 @@ fn scan(
                     StopReason::CallBudget => StoppedBy::CallBudget,
                 }),
                 unvisited_directories: result.unvisited,
+                skipped_filesystems: query::skipped(&store, path)?,
                 counters: Some(result.counters),
                 running: None,
             },

@@ -20,7 +20,7 @@ pub use write::{Changes, Finish, Pass, PassEnd};
 const SCHEMA: &str = include_str!("schema.sql");
 /// "DIdx": tells an index from any other SQLite file, which is never touched.
 const APPLICATION_ID: i64 = 0x4449_6478;
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

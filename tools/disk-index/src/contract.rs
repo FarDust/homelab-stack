@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::adapters::store::DockerSize;
 use crate::application::scan::Counters;
+use crate::domain::protection::ProtectionRule;
 
 pub const SCHEMA_VERSION: &str = "1.0";
 
@@ -93,6 +94,9 @@ pub enum StalenessKind {
     FileFactsOlderThanStructure,
     /// Some directory was never listed.
     Unknown,
+    /// The last attempt did not find the root on its filesystem, as with a disk that is not mounted. The figures are from
+    /// before, and the answer is never `complete`.
+    RootUnavailable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -104,6 +108,28 @@ pub struct Staleness {
     /// Unix seconds. No file in the tree was measured before this time.
     pub files_measured_since: Option<i64>,
     pub files_age_seconds: Option<i64>,
+    /// Unix seconds, with `root_unavailable` only.
+    pub unavailable_since: Option<i64>,
+}
+
+/// Whether a tree or a file must stay, by the rules that no cleaner can switch off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProtectionState {
+    /// It is, holds or belongs to protected data; `rule` and `path` say which.
+    Protected,
+    /// Everything was read and no rule applies. This does not say that it can go.
+    NoneFound,
+    /// Part of it was not read, so it can hold protected data. Never a candidate.
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Protection {
+    pub state: ProtectionState,
+    pub rule: Option<ProtectionRule>,
+    /// The protected root, model folder or file that decides it.
+    pub path: Option<PathName>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -113,6 +139,8 @@ pub enum ListingState {
     Pending,
     Denied,
     Failed,
+    /// Another filesystem starts here, such as a btrfs subvolume. It was not entered.
+    OtherFilesystem,
 }
 
 /// Sums over a directory and everything below it on the same filesystem. Times are Unix seconds.
@@ -122,8 +150,9 @@ pub struct TreeSums {
     pub allocated_bytes: i64,
     /// Sizes of regular files, every inode once. Larger than `allocated_bytes` for sparse files.
     pub apparent_bytes: i64,
-    /// Allocated blocks without inodes that also have a name outside this tree: what removing it can free.
-    pub reclaimable_bytes: i64,
+    /// Allocated blocks without inodes that also have a name outside this tree: what removing it can free. Absent unless
+    /// `protection.state` is `none_found`.
+    pub reclaimable_bytes: Option<i64>,
     /// Entries below the directory: `files` + `directories`.
     pub entries: i64,
     /// Entries that are not directories; each hard link is one.
@@ -165,6 +194,7 @@ pub struct Tree {
     pub unreadable_entries: i64,
     /// Absent until the scan that found the directory ends.
     pub sums: Option<TreeSums>,
+    pub protection: Protection,
     pub staleness: Staleness,
 }
 
@@ -179,6 +209,7 @@ pub struct LargeFile {
     pub size_bytes: i64,
     pub mtime: i64,
     pub atime: i64,
+    pub protection: Protection,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -188,6 +219,9 @@ pub struct QueryAnswer {
     /// `true` when `--limit` cut `trees` short.
     pub truncated: bool,
     pub large_files: Vec<LargeFile>,
+    /// Every directory below the queried path where another filesystem starts without a mount, such as a btrfs subvolume.
+    /// None was entered, so the answer is partial. Each can be scanned as a root of its own.
+    pub skipped_filesystems: Vec<PathName>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -211,6 +245,8 @@ pub struct ScanAnswer {
     pub stopped_by: Option<StoppedBy>,
     /// Known directories that this run did not reach.
     pub unvisited_directories: u64,
+    /// As in a query.
+    pub skipped_filesystems: Vec<PathName>,
     pub counters: Option<Counters>,
     pub running: Option<RunningScan>,
 }
@@ -231,6 +267,8 @@ pub struct RootSummary {
     pub root: Tree,
     /// A structure pass has begun and not ended.
     pub pass_open: bool,
+    /// As in a query.
+    pub skipped_filesystems: Vec<PathName>,
     pub last_scan: Option<LastScan>,
 }
 
@@ -265,6 +303,9 @@ pub enum ErrorCode {
     NotADirectory,
     PermissionDenied,
     OtherFilesystem,
+    /// The root is not on the filesystem it was indexed on: the disk is not mounted, or it is another one. The index
+    /// keeps what it knows and calls it stale.
+    FilesystemChanged,
     InvalidInput,
     /// The index file is damaged, of another version or of another program.
     IndexUnusable,

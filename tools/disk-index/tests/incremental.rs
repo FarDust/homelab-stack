@@ -131,6 +131,7 @@ fn a_directory_that_just_changed_is_listed_again() {
         store: &mut store,
         limits: Limits::default(),
         reverify_percent: 0.0,
+        accept_new_filesystem: false,
     };
     let root = space.root();
     scanner.scan(root.as_os_str().as_bytes()).unwrap();
@@ -155,10 +156,13 @@ fn hard_links_count_once_and_only_free_space_with_their_last_name() {
         assert_eq!(space.sums(&path).allocated_bytes, du(&path), "{path:?}");
     }
     let sums = space.sums(&space.path("a"));
-    assert_eq!(sums.reclaimable_bytes, sums.allocated_bytes);
+    assert_eq!(sums.reclaimable_bytes, Some(sums.allocated_bytes));
     assert_eq!((sums.files, sums.apparent_bytes), (3, 100_000));
     let part = space.sums(&space.path("a/x"));
-    assert_eq!(part.allocated_bytes - part.reclaimable_bytes, blocks);
+    assert_eq!(
+        part.allocated_bytes - part.reclaimable_bytes.unwrap(),
+        blocks
+    );
 
     // A new name elsewhere changes only the directory that got it, and the old ones by their link count.
     fs::hard_link(&file, space.path("b/fourth")).unwrap();
@@ -180,7 +184,7 @@ fn a_second_name_elsewhere_is_counted_once_although_the_first_directory_did_not_
     assert_eq!(scan.counters.directories_relinked, 1);
     assert_eq!(space.sums(&space.root()).allocated_bytes, du(&space.root()));
     let cache = space.sums(&space.path("cache"));
-    assert!(cache.allocated_bytes - cache.reclaimable_bytes >= 100_000);
+    assert!(cache.allocated_bytes - cache.reclaimable_bytes.unwrap() >= 100_000);
     assert_eq!(space.scan().counters.directories_relinked, 0);
 }
 
@@ -258,7 +262,7 @@ fn a_link_in_the_path_of_a_root_is_refused() {
     symlink(space.path("a"), space.path("link")).unwrap();
     let mut meter = disk_index::application::budget::Meter::new(&space.clock, Limits::default());
     let below = space.path("link/deep");
-    let read = LocalTree.list(below.as_os_str().as_bytes(), &mut meter);
+    let read = LocalTree.list(below.as_os_str().as_bytes(), 0, &mut meter);
     assert!(matches!(read, Err(ReadError::Vanished)));
 }
 

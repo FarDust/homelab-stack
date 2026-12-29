@@ -8,13 +8,16 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::facts::{GIT_DIRECTORY, HardLink, Owner};
 use super::forest::{Forest, Index};
+use super::paths::join;
+use super::protection::{Hint, Protected, protected_path};
 
 /// Sums over a directory and everything below it. Times are whole seconds, 0 when there is none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Rollup {
     pub allocated: i64,
     pub apparent: i64,
-    /// Blocks that become free when the whole tree goes: without inodes that also have a name outside it.
+    /// Blocks that become free when the whole tree goes: without inodes that also have a name outside it. 0 when the
+    /// tree is protected.
     pub reclaimable: i64,
     pub files: i64,
     /// Directories below this one.
@@ -30,6 +33,8 @@ pub struct Rollup {
     pub missing: i64,
     /// Oldest measurement in the tree, 0 when nothing was measured.
     pub oldest_measured_at_ns: i64,
+    /// Why this tree must stay: its own path, or something it holds.
+    pub protection: Option<Protected>,
 }
 
 impl Rollup {
@@ -66,7 +71,11 @@ impl Rollup {
 }
 
 /// One result per position in `forest.nodes`; removed directories keep the default. `links` is reordered.
-pub fn roll_up(forest: &Forest, links: &mut [(Index, HardLink)]) -> Vec<Rollup> {
+pub fn roll_up(
+    forest: &Forest,
+    links: &mut [(Index, HardLink)],
+    hints: &[(Index, Hint, Vec<u8>)],
+) -> Vec<Rollup> {
     let mut sums = vec![Rollup::default(); forest.nodes.len()];
     for (index, node) in forest.alive() {
         let own = &node.own;
@@ -85,6 +94,7 @@ pub fn roll_up(forest: &Forest, links: &mut [(Index, HardLink)]) -> Vec<Rollup> 
             unreadable: own.unreadable,
             missing: i64::from(!node.state.is_complete()),
             oldest_measured_at_ns: node.measured_at_ns,
+            protection: None,
         };
     }
     if !links.is_empty() {
@@ -95,10 +105,44 @@ pub fn roll_up(forest: &Forest, links: &mut [(Index, HardLink)]) -> Vec<Rollup> 
         let Some(parent) = node.parent.filter(|_| !node.removed) else {
             continue;
         };
-        let child = sums[index];
-        sums[parent as usize].add_child(&child, *node.name == *GIT_DIRECTORY);
+        // A parent has a lower position than its children.
+        let (above, below) = sums.split_at_mut(index);
+        above[parent as usize].add_child(&below[0], *node.name == *GIT_DIRECTORY);
     }
+    protect(forest, hints, &mut sums);
     sums
+}
+
+/// A tree is protected by its path, or by a protected file or folder anywhere in it. Nothing of it counts as free space.
+fn protect(forest: &Forest, hints: &[(Index, Hint, Vec<u8>)], sums: &mut [Rollup]) {
+    for (index, _) in forest.alive() {
+        sums[index as usize].protection = protected_path(&forest.path(index));
+    }
+    let by_path: Vec<bool> = sums.iter().map(|sum| sum.protection.is_some()).collect();
+    // The lowest path of several, so that the answer does not depend on the order of the scan.
+    let offer = |sums: &mut [Rollup], index: Index, found: Protected| {
+        let known = &mut sums[index as usize].protection;
+        if !by_path[index as usize] && known.as_ref().is_none_or(|known| found.path < known.path) {
+            *known = Some(found);
+        }
+    };
+    for (index, hint, name) in hints {
+        let folder = forest.path(*index);
+        if let Some(rule) = hint.decide(&folder) {
+            let path = join(&folder, name).into();
+            offer(sums, *index, Protected { rule, path });
+        }
+    }
+    for index in (0..forest.nodes.len()).rev() {
+        let node = &forest.nodes[index];
+        let Some(found) = sums[index].protection.clone().filter(|_| !node.removed) else {
+            continue;
+        };
+        sums[index].reclaimable = 0;
+        if let Some(parent) = node.parent {
+            offer(sums, parent, found);
+        }
+    }
 }
 
 fn add_links(forest: &Forest, links: &mut [(Index, HardLink)], sums: &mut [Rollup]) {
@@ -211,7 +255,7 @@ mod tests {
     #[test]
     fn an_inode_counts_once_in_every_directory_above_its_names() {
         let mut links = vec![(2, link(7, 1, 3)), (3, link(7, 1, 3)), (4, link(7, 1, 3))];
-        let sums = roll_up(&forest(), &mut links);
+        let sums = roll_up(&forest(), &mut links, &[]);
         let allocated: Vec<i64> = sums.iter().map(|s| s.allocated).collect();
         assert_eq!(allocated, [105, 103, 101, 101, 101]);
         // Only the top holds all three names, so only its removal frees the blocks.
@@ -222,7 +266,7 @@ mod tests {
     #[test]
     fn a_name_outside_the_tree_keeps_the_blocks() {
         let mut links = vec![(2, link(7, 2, 3))];
-        let sums = roll_up(&forest(), &mut links);
+        let sums = roll_up(&forest(), &mut links, &[]);
         assert_eq!((sums[0].allocated, sums[0].reclaimable), (105, 5));
     }
 
@@ -230,16 +274,28 @@ mod tests {
     fn a_pending_directory_makes_everything_above_it_incomplete() {
         let mut forest = forest();
         forest.node_mut(3).state = DirState::Pending;
-        let sums = roll_up(&forest, &mut []);
+        let sums = roll_up(&forest, &mut [], &[]);
         let missing: Vec<i64> = sums.iter().map(|s| s.missing).collect();
         assert_eq!(missing, [1, 1, 0, 1, 0]);
+    }
+
+    #[test]
+    fn a_protected_file_keeps_every_tree_above_it_and_no_other() {
+        let hints = [(2, Hint::Weights, b"m.gguf".to_vec())];
+        let sums = roll_up(&forest(), &mut [], &hints);
+        let kept: Vec<bool> = sums.iter().map(|s| s.protection.is_some()).collect();
+        assert_eq!(kept, [true, true, true, false, false]);
+        let reclaimable: Vec<i64> = sums.iter().map(|s| s.reclaimable).collect();
+        assert_eq!(reclaimable, [0, 0, 0, 1, 1]);
+        let found = sums[0].protection.as_ref().unwrap();
+        assert_eq!(&*found.path, b"/t/a/b/m.gguf");
     }
 
     #[test]
     fn reads_of_git_metadata_do_not_count_above_the_git_directory() {
         let mut nodes = vec![node(None, "", 1), node(Some(0), ".git", 9)];
         nodes[1].own.newest_atime = 9;
-        let sums = roll_up(&Forest::new(b"/t".to_vec(), nodes), &mut []);
+        let sums = roll_up(&Forest::new(b"/t".to_vec(), nodes), &mut [], &[]);
         assert_eq!(
             (sums[0].newest_atime, sums[0].newest_atime_outside_git),
             (9, 1)

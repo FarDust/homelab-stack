@@ -23,6 +23,8 @@ pub struct Node {
     pub own: OwnFacts,
     /// When its entries were measured, 0 for never.
     pub measured_at_ns: i64,
+    /// One run was too short to read it. It comes last, so that it cannot keep the others from their turn.
+    pub deferred: bool,
     pub children: Vec<Index>,
     pub removed: bool,
     /// Fingerprint of the stored subtree sums, so that only changed rows are written.
@@ -42,6 +44,7 @@ impl Node {
             state: DirState::Pending,
             own: OwnFacts::default(),
             measured_at_ns: 0,
+            deferred: false,
             children: Vec::new(),
             removed: false,
             stored_sums: None,
@@ -153,6 +156,21 @@ impl Forest {
         Some(parent)
     }
 
+    /// Keeps the name of a directory that belongs to another filesystem, without anything below it.
+    pub fn mark_boundary(&mut self, index: Index, now_ns: i64) {
+        for child in std::mem::take(&mut self.node_mut(index).children) {
+            self.remove(child);
+        }
+        let node = self.node_mut(index);
+        node.own = OwnFacts::default();
+        node.mtime_ns = 0;
+        node.ctime_ns = 0;
+        node.uid = None;
+        node.state = DirState::OtherFilesystem;
+        node.measured_at_ns = now_ns;
+        node.deferred = false;
+    }
+
     /// Replaces the facts of a directory with a fresh listing and matches its subdirectories to the known ones.
     ///
     /// A subdirectory keeps its record when name and inode agree, or when a name that is gone had the same inode (a
@@ -230,6 +248,7 @@ impl Forest {
         };
         node.state = DirState::Listed;
         node.measured_at_ns = now_ns;
+        node.deferred = false;
         Applied {
             new_directories,
             renamed,

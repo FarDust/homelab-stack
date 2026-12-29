@@ -3,6 +3,9 @@
 //! A scan has three steps. It compares every known directory with its stored inode and times and lists the changed
 //! ones; it lists the directories nobody listed yet; and it measures a share of the unchanged ones again, because a
 //! file that grows does not change its directory. As decided in docs/adr/disk_index_adr.md.
+//!
+//! Nothing is written unless the root still lies on the filesystem it was indexed on: a disk that is not mounted looks
+//! like an empty directory.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -15,7 +18,8 @@ use crate::adapters::store::{
     Changes, Claim, ClaimRequest, Finish, Pass, PassEnd, RootRow, ScanKind, ScanState, Store,
     StoreError,
 };
-use crate::domain::facts::DirState;
+use crate::domain::facts::{DirStat, DirState, FileRows};
+use crate::domain::filesystem::Filesystem;
 use crate::domain::forest::{Forest, Index};
 use crate::domain::paths::{join, relative};
 use crate::domain::rollup::roll_up;
@@ -34,6 +38,20 @@ pub enum ScanError {
     Denied(String),
     #[error("{0} is on another filesystem than its indexed root")]
     OtherFilesystem(String),
+    #[error(
+        "{root} is not on the filesystem it was indexed on; the index keeps what it knows and calls it stale. \
+         Indexed: {expected}. Now: {found}. Mount the disk and scan again, or run `disk-index scan` with \
+         --accept-new-filesystem to replace what is known"
+    )]
+    FilesystemChanged {
+        root: String,
+        expected: String,
+        found: String,
+    },
+    #[error(
+        "{0} went away or was replaced while it was read; the index keeps what it knows and calls it stale"
+    )]
+    FilesystemLost(String),
     #[error("no indexed root holds {0}; run `disk-index scan --root` first")]
     NotIndexed(String),
     #[error("the index names no root for this scan")]
@@ -71,7 +89,6 @@ pub struct Counters {
 
 #[derive(Debug)]
 pub struct ScanResult {
-    pub root: RootRow,
     pub complete: bool,
     pub stopped: Option<StopReason>,
     /// Known directories that this run did not get to.
@@ -93,6 +110,15 @@ pub struct Scanner<'a> {
     pub limits: Limits,
     /// Percent of the known directories that a scan measures again although they look unchanged.
     pub reverify_percent: f64,
+    /// Replaces what is known when the root lies on another filesystem now.
+    pub accept_new_filesystem: bool,
+}
+
+/// Where a root is now.
+struct Place {
+    top: DirStat,
+    filesystem: Filesystem,
+    replaced: bool,
 }
 
 fn show(path: &[u8]) -> String {
@@ -101,11 +127,19 @@ fn show(path: &[u8]) -> String {
 
 impl<'a> Scanner<'a> {
     pub fn scan(&mut self, root: &[u8]) -> Result<Outcome, ScanError> {
-        let top = self.top(root)?;
+        let known = self
+            .store
+            .roots()?
+            .into_iter()
+            .find(|known| known.path == root);
+        let place = self.place(root, known.as_ref(), self.accept_new_filesystem)?;
+        let top = place.top;
         let request = ClaimRequest {
             kind: ScanKind::Scan,
             root,
             dev: top.dev,
+            filesystem: &place.filesystem,
+            replace: place.replaced,
             now_ns: self.clock.now_ns(),
         };
         let (scan_id, root_id) = match self.store.claim(self.host, &request)? {
@@ -114,8 +148,48 @@ impl<'a> Scanner<'a> {
                 return Ok(Outcome::AlreadyRunning { pid, started_at_ns });
             }
         };
-        let result = self.scan_claimed(scan_id, root_id, top.dev, top.ino);
-        self.release(scan_id, result)
+        let result = self.scan_claimed(scan_id, root_id, &top);
+        self.release(scan_id, root_id, result)
+    }
+
+    /// Finds the root and compares its filesystem with the indexed one. A known root that is not there stays in the index
+    /// and is marked.
+    fn place(
+        &self,
+        path: &[u8],
+        known: Option<&RootRow>,
+        accept_new: bool,
+    ) -> Result<Place, ScanError> {
+        let place = self.look(path, known, accept_new);
+        if let (Err(_), Some(known)) = (&place, known) {
+            self.store.mark_unavailable(known.id, self.clock.now_ns())?;
+        }
+        place
+    }
+
+    fn look(
+        &self,
+        path: &[u8],
+        known: Option<&RootRow>,
+        accept_new: bool,
+    ) -> Result<Place, ScanError> {
+        let top = self.top(path)?;
+        let filesystem = self.reader.filesystem(path, top.dev)?;
+        let expected = known
+            .and_then(|known| known.filesystem.as_ref())
+            .filter(|expected| !expected.is_same(&filesystem));
+        match expected {
+            Some(expected) if !accept_new => Err(ScanError::FilesystemChanged {
+                root: show(path),
+                expected: expected.describe(),
+                found: filesystem.describe(),
+            }),
+            replaced => Ok(Place {
+                top,
+                replaced: replaced.is_some(),
+                filesystem,
+            }),
+        }
     }
 
     /// Measures every directory of one tree again, whatever the index knows.
@@ -124,7 +198,8 @@ impl<'a> Scanner<'a> {
             .store
             .root_of(path)?
             .ok_or_else(|| ScanError::NotIndexed(show(path)))?;
-        let top = self.top(&root.path)?;
+        let place = self.place(&root.path, Some(&root), false)?;
+        let top = place.top;
         let mounts = self.reader.mount_points()?;
         let mut names = Vec::new();
         let mut current = root.path.clone();
@@ -140,6 +215,8 @@ impl<'a> Scanner<'a> {
             kind: ScanKind::Refresh,
             root: &root.path,
             dev: top.dev,
+            filesystem: &place.filesystem,
+            replace: false,
             now_ns: self.clock.now_ns(),
         };
         let scan_id = match self.store.claim(self.host, &request)? {
@@ -154,15 +231,16 @@ impl<'a> Scanner<'a> {
             .and_then(|id| self.store.load_tree(path.to_vec(), id))
             .map_err(ScanError::from)
             .and_then(|forest| {
-                let mut run = self.run(scan_id, root.id, top.dev, forest, mounts);
+                let mut run = self.run(scan_id, &root, &top, forest, mounts);
                 run.refresh()
             });
-        self.release(scan_id, result)
+        self.release(scan_id, root.id, result)
     }
 
-    fn top(&self, path: &[u8]) -> Result<crate::domain::facts::DirStat, ScanError> {
+    fn top(&self, path: &[u8]) -> Result<DirStat, ScanError> {
         self.reader.stat_dir(path).map_err(|error| match error {
             ReadError::Vanished | ReadError::Stopped => ScanError::NotADirectory(show(path)),
+            ReadError::OtherFilesystem => ScanError::OtherFilesystem(show(path)),
             ReadError::Denied => ScanError::Denied(show(path)),
             ReadError::Failed(error) => ScanError::Io(error),
         })
@@ -172,6 +250,7 @@ impl<'a> Scanner<'a> {
     fn release(
         &mut self,
         scan_id: i64,
+        root_id: i64,
         result: Result<ScanResult, ScanError>,
     ) -> Result<Outcome, ScanError> {
         match result {
@@ -181,7 +260,11 @@ impl<'a> Scanner<'a> {
             }
             Err(error) => {
                 // The first error is the one to report, also when the index cannot be written any more.
-                let _ = self.store.fail(scan_id, self.clock.now_ns());
+                let now_ns = self.clock.now_ns();
+                let _ = self.store.fail(scan_id, now_ns);
+                if matches!(error, ScanError::FilesystemLost(_)) {
+                    let _ = self.store.mark_unavailable(root_id, now_ns);
+                }
                 Err(error)
             }
         }
@@ -191,12 +274,11 @@ impl<'a> Scanner<'a> {
         &mut self,
         scan_id: i64,
         root_id: i64,
-        dev: u64,
-        ino: u64,
+        top: &DirStat,
     ) -> Result<ScanResult, ScanError> {
         let mounts = self.reader.mount_points()?;
         let root = self.root(root_id)?;
-        let forest = self.store.load_root(&root, ino)?;
+        let forest = self.store.load_root(&root, top.ino)?;
         let now_ns = self.clock.now_ns();
         let pass = root
             .pass
@@ -206,7 +288,7 @@ impl<'a> Scanner<'a> {
                 cursor: 0,
             });
         let percent = self.reverify_percent;
-        let mut run = self.run(scan_id, root_id, dev, forest, mounts);
+        let mut run = self.run(scan_id, &root, top, forest, mounts);
         run.pass = Some(pass);
         run.scan(percent)
     }
@@ -222,8 +304,8 @@ impl<'a> Scanner<'a> {
     fn run<'s>(
         &'s mut self,
         scan_id: i64,
-        root_id: i64,
-        dev: u64,
+        root: &RootRow,
+        top: &DirStat,
         forest: Forest,
         mounts: HashSet<Vec<u8>>,
     ) -> Run<'s> {
@@ -234,8 +316,10 @@ impl<'a> Scanner<'a> {
             store: &mut *self.store,
             meter: Meter::new(self.clock, self.limits),
             scan_id,
-            root_id,
-            dev,
+            root_id: root.id,
+            root_path: root.path.clone(),
+            root_ino: top.ino,
+            dev: top.dev,
             forest,
             mounts,
             pass: None,
@@ -256,13 +340,15 @@ struct Run<'a> {
     meter: Meter<'a>,
     scan_id: i64,
     root_id: i64,
+    root_path: Vec<u8>,
+    root_ino: u64,
     dev: u64,
     forest: Forest,
     mounts: HashSet<Vec<u8>>,
     pass: Option<Pass>,
     started_ns: i64,
     changes: Changes,
-    /// Found, but not listed yet.
+    /// Found, but not listed yet, or put off by an earlier run.
     pending: Vec<Index>,
     flushed: Duration,
     counters: Counters,
@@ -281,6 +367,12 @@ impl From<StoreError> for Step {
     }
 }
 
+impl From<ScanError> for Step {
+    fn from(error: ScanError) -> Self {
+        Self::Failed(error)
+    }
+}
+
 type Walk = Result<(), Step>;
 
 impl Run<'_> {
@@ -288,20 +380,20 @@ impl Run<'_> {
         self.pending = self
             .forest
             .alive()
-            .filter(|(_, node)| node.state == DirState::Pending)
+            .filter(|(_, node)| node.state == DirState::Pending || node.deferred)
             .map(|(index, _)| index)
             .collect();
         if self.forest.node(0).id == 0 {
             self.changes.touched.push(0);
         }
         self.leave_new_mounts();
-        let structure = settle(self.compare_known().and_then(|()| self.list_pending()))?;
-        if structure {
-            settle(
-                self.find_new_links()
-                    .and_then(|()| self.reverify(reverify_percent)),
-            )?;
-        }
+        let structure = settle(
+            self.compare_known()
+                .and_then(|()| self.list_pending())
+                .and_then(|()| self.find_new_links()),
+        )?;
+        // The names are complete without the share, but the run did not do all it was asked for.
+        let walked = structure && settle(self.reverify(reverify_percent))?;
         let pass = self.pass.map(|pass| {
             if structure {
                 PassEnd::Done {
@@ -311,7 +403,7 @@ impl Run<'_> {
                 PassEnd::Open(pass)
             }
         });
-        self.finish(structure, pass)
+        self.finish(walked, pass)
     }
 
     /// Lists the top and then, level by level, every directory that the listings show.
@@ -343,7 +435,9 @@ impl Run<'_> {
         let mut known: Vec<(u64, Index)> = self
             .forest
             .alive()
-            .filter(|(_, node)| node.state != DirState::Pending && node.ino >= cursor)
+            .filter(|(_, node)| {
+                node.state != DirState::Pending && !node.deferred && node.ino >= cursor
+            })
             .map(|(index, node)| (node.ino, index))
             .collect();
         known.sort_unstable();
@@ -371,14 +465,17 @@ impl Run<'_> {
         // A mount that ends shows the directory below it without changing any time.
         let trusted =
             node.state == DirState::Listed && node.ctime_ns != 0 && node.own.mount_points == 0;
-        if trusted {
+        let outside = node.state == DirState::OtherFilesystem;
+        if trusted || outside {
             if !self.meter.stat() {
                 return Err(Step::Stop);
             }
             self.counters.directories_checked += 1;
             match self.reader.stat_dir(&path) {
+                Ok(stat) if outside && stat.dev != self.dev => return Ok(()),
                 Ok(stat)
-                    if stat.dev == self.dev
+                    if trusted
+                        && stat.dev == self.dev
                         && stat.ino == node.ino
                         && stat.mtime_ns == node.mtime_ns
                         && stat.ctime_ns == node.ctime_ns =>
@@ -396,11 +493,18 @@ impl Run<'_> {
     /// Step 2. New directories bring new ones, until none is left.
     fn list_pending(&mut self) -> Walk {
         while !self.pending.is_empty() {
-            let mut batch = std::mem::take(&mut self.pending);
+            let (put_off, mut batch): (Vec<Index>, Vec<Index>) = std::mem::take(&mut self.pending)
+                .into_iter()
+                .partition(|index| self.forest.node(*index).deferred);
+            if batch.is_empty() {
+                batch = put_off;
+            } else {
+                self.pending = put_off;
+            }
             batch.sort_unstable_by_key(|index| self.forest.node(*index).ino);
             for (place, index) in batch.iter().enumerate() {
                 let node = self.forest.node(*index);
-                if node.removed || node.state != DirState::Pending {
+                if node.removed || (node.state != DirState::Pending && !node.deferred) {
                     continue;
                 }
                 if let Err(step) = self.list(*index).and_then(|()| self.maybe_flush()) {
@@ -500,15 +604,18 @@ impl Run<'_> {
         let path = self.forest.path(index);
         // The time before the read: whatever happens later has a later change time.
         let now_ns = self.clock.now_ns();
-        let listing = match self.reader.list(&path, &mut self.meter) {
+        let calls = self.meter.calls().total();
+        let listing = match self.reader.list(&path, self.dev, &mut self.meter) {
             Ok(listing) => listing,
-            Err(ReadError::Stopped) => return Err(Step::Stop),
+            Err(ReadError::Stopped) => {
+                if self.meter.calls().total() > calls {
+                    self.forest.node_mut(index).deferred = true;
+                    self.changes.touched.push(index);
+                }
+                return Err(Step::Stop);
+            }
             Err(error) => return self.unreadable(index, &error),
         };
-        if listing.dir.dev != self.dev {
-            self.leave_filesystem(index);
-            return Ok(());
-        }
         self.counters.directories_listed += 1;
         self.counters.vanished += listing.vanished;
         let mounts = &self.mounts;
@@ -525,21 +632,33 @@ impl Run<'_> {
 
     fn unreadable(&mut self, index: Index, error: &ReadError) -> Walk {
         let state = match error {
+            // The top of a refresh can go away alone. When the root is gone too, that is the error.
             ReadError::Vanished if index == 0 => {
-                return Err(Step::Failed(ScanError::NotADirectory(show(
-                    &self.forest.path(0),
-                ))));
+                self.check_place()?;
+                return Err(ScanError::NotADirectory(show(&self.forest.path(0))).into());
             }
             ReadError::Vanished => {
                 self.counters.vanished += 1;
                 self.leave_filesystem(index);
                 return Ok(());
             }
+            ReadError::OtherFilesystem if index == 0 => {
+                self.check_place()?;
+                return Err(ScanError::OtherFilesystem(show(&self.forest.path(0))).into());
+            }
+            ReadError::OtherFilesystem => {
+                self.forest.mark_boundary(index, self.clock.now_ns());
+                self.changes.touched.push(index);
+                self.changes.rows.push((index, FileRows::default()));
+                return Ok(());
+            }
             ReadError::Stopped => return Err(Step::Stop),
             ReadError::Denied => DirState::Denied,
             ReadError::Failed(_) => DirState::Failed,
         };
-        self.forest.node_mut(index).state = state;
+        let node = self.forest.node_mut(index);
+        node.state = state;
+        node.deferred = false;
         self.changes.touched.push(index);
         Ok(())
     }
@@ -560,7 +679,16 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn flush(&mut self) -> Result<(), StoreError> {
+    /// Everything read since the last call came from the indexed filesystem only if the root is still there now.
+    fn check_place(&self) -> Result<(), ScanError> {
+        match self.reader.stat_dir(&self.root_path) {
+            Ok(top) if top.dev == self.dev && top.ino == self.root_ino => Ok(()),
+            _ => Err(ScanError::FilesystemLost(show(&self.root_path))),
+        }
+    }
+
+    fn flush(&mut self) -> Result<(), ScanError> {
+        self.check_place()?;
         self.store.flush(
             self.scan_id,
             self.root_id,
@@ -576,12 +704,15 @@ impl Run<'_> {
     fn finish(&mut self, walked: bool, pass: Option<PassEnd>) -> Result<ScanResult, ScanError> {
         self.flush()?;
         let mut links = self.store.hard_links(&self.forest)?;
-        let sums = roll_up(&self.forest, &mut links);
+        let hints = self.store.hints(&self.forest)?;
+        let sums = roll_up(&self.forest, &mut links, &hints);
         let unvisited = match self.pass {
             Some(pass) if !walked => self
                 .forest
                 .alive()
-                .filter(|(_, node)| node.state == DirState::Pending || node.ino >= pass.cursor)
+                .filter(|(_, node)| {
+                    node.state == DirState::Pending || node.deferred || node.ino >= pass.cursor
+                })
                 .count(),
             Some(_) => 0,
             None => self
@@ -612,14 +743,7 @@ impl Run<'_> {
                 pass,
             },
         )?;
-        let root = self
-            .store
-            .roots()?
-            .into_iter()
-            .find(|root| root.id == self.root_id)
-            .ok_or(ScanError::LostRoot)?;
         Ok(ScanResult {
-            root,
             complete,
             stopped: self.meter.stopped(),
             unvisited,

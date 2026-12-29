@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::contract::{Answer, Document, PathName, ScanAnswer, Tree};
+use crate::contract::{Answer, Document, PathName, Protection, ScanAnswer, Tree};
 
 pub fn render(document: &Document) -> String {
     let mut out = String::new();
@@ -21,11 +21,13 @@ fn write(out: &mut String, document: &Document) -> std::fmt::Result {
             for file in &answer.large_files {
                 writeln!(
                     out,
-                    "{:>10}  {}",
+                    "{:>10}  {}{}",
                     size(file.allocated_bytes),
-                    name(&file.path)
+                    name(&file.path),
+                    kept(&file.protection)
                 )?;
             }
+            skipped(out, &answer.skipped_filesystems)?;
             if answer.truncated {
                 writeln!(out, "more directories were left out (--limit)")?;
             }
@@ -34,6 +36,7 @@ fn write(out: &mut String, document: &Document) -> std::fmt::Result {
         Answer::Export(answer) => {
             for summary in &answer.roots {
                 tree(out, &summary.root)?;
+                skipped(out, &summary.skipped_filesystems)?;
             }
         }
         Answer::DockerSizes(answer) => {
@@ -58,6 +61,7 @@ fn scan(out: &mut String, answer: &ScanAnswer) -> std::fmt::Result {
     if let Some(item) = &answer.tree {
         tree(out, item)?;
     }
+    skipped(out, &answer.skipped_filesystems)?;
     if let Some(reason) = answer.stopped_by {
         writeln!(
             out,
@@ -92,7 +96,24 @@ fn tree(out: &mut String, item: &Tree) -> std::fmt::Result {
             item.missing_directories, item.unreadable_entries
         )?;
     }
-    writeln!(out)
+    if item.staleness.unavailable_since.is_some() {
+        write!(out, "  [its filesystem is not there; old figures]")?;
+    }
+    writeln!(out, "{}", kept(&item.protection))
+}
+
+fn kept(protection: &Protection) -> String {
+    match (protection.rule, &protection.path) {
+        (Some(rule), Some(path)) => format!("  [protected, {rule:?}: {}]", name(path)),
+        _ => String::new(),
+    }
+}
+
+fn skipped(out: &mut String, paths: &[PathName]) -> std::fmt::Result {
+    for path in paths {
+        writeln!(out, "not entered, another filesystem: {}", name(path))?;
+    }
+    Ok(())
 }
 
 fn name(path: &PathName) -> String {

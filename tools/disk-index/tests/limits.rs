@@ -4,19 +4,17 @@
 mod support;
 
 use std::cell::Cell;
-use std::collections::HashSet;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use disk_index::adapters::platform::{LocalHost, LocalTree};
 use disk_index::adapters::store::{Claim, ClaimRequest, ScanKind, Store};
-use disk_index::application::budget::{Limits, Meter, StopReason};
-use disk_index::application::ports::{Clock, Host, ProcessId, ReadError, TreeReader};
+use disk_index::application::budget::{Limits, StopReason};
+use disk_index::application::ports::{Clock, Host, ProcessId, TreeReader};
 use disk_index::application::scan::{Outcome, Scanner};
 use disk_index::contract::{StalenessKind, Status};
-use disk_index::domain::facts::{DirStat, Listing};
-use support::{Fixture, du};
+use support::{Altered, Fixture, du};
 
 fn calls(limit: u64) -> Limits {
     Limits {
@@ -92,6 +90,68 @@ fn a_refresh_that_runs_out_of_budget_is_partial() {
 }
 
 #[test]
+fn a_directory_too_large_for_one_run_does_not_keep_the_others_waiting() {
+    let space = Fixture::new();
+    // Made first, so that it has the lowest inode and is first in line.
+    space.dir("huge");
+    for n in 0..200 {
+        space.file(&format!("huge/f{n}"), 10);
+    }
+    for n in 0..30 {
+        space.file(&format!("d{n}/sub/file"), 3000);
+    }
+    for _ in 0..12 {
+        assert!(!space.run(&LocalTree, calls(60), 0.0, None).complete);
+    }
+    for n in 0..30 {
+        let (status, _) = space.query(&space.path(&format!("d{n}")), 0);
+        assert_eq!(status, Status::Complete, "d{n}");
+    }
+    assert_eq!(space.query(&space.path("huge"), 0).0, Status::Partial);
+    assert!(space.scan().complete);
+    assert_eq!(space.everything(), space.everything_from_scratch());
+
+    // The same for a known directory that changed.
+    space.file("huge/new", 10);
+    space.file("d9/new/file", 10);
+    for _ in 0..6 {
+        assert!(!space.run(&LocalTree, calls(90), 0.0, None).complete);
+    }
+    assert_eq!(space.sums(&space.path("d9")).files, 2);
+    assert!(space.scan().complete);
+    assert_eq!(space.everything(), space.everything_from_scratch());
+}
+
+#[test]
+fn a_budget_that_ends_during_the_share_makes_the_run_partial() {
+    let space = wide();
+    space.scan();
+    let run = space.run(&LocalTree, calls(65), 100.0, None);
+    assert_eq!(run.stopped, Some(StopReason::CallBudget));
+    assert!(!run.complete);
+    // The names were compared in full all the same.
+    assert_eq!(space.query(&space.root(), 0).0, Status::Complete);
+}
+
+#[test]
+fn a_replaced_directory_has_no_old_sums_after_a_refresh_that_died() {
+    let space = wide();
+    space.scan();
+    let path = space.path("d5");
+    std::fs::rename(&path, space.path("old")).unwrap();
+    space.file("d5/new", 10);
+    let mut reader = Altered::new();
+    reader.fails_after = Some(Cell::new(0));
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        space.run(&reader, Limits::default(), 0.0, Some(&path))
+    }));
+    assert!(died.is_err());
+    let (status, answer) = space.query(&path, 0);
+    assert_eq!(status, Status::Partial);
+    assert_eq!(answer.trees[0].sums, None);
+}
+
+#[test]
 fn a_refresh_finds_a_tree_the_index_does_not_know_yet() {
     let space = wide();
     space.scan();
@@ -104,62 +164,10 @@ fn a_refresh_finds_a_tree_the_index_does_not_know_yet() {
     assert_eq!(space.everything(), space.everything_from_scratch());
 }
 
-/// The real filesystem with a change or a boundary that a test cannot make without privileges or luck.
-struct Altered<'a> {
-    space: &'a Fixture,
-    mounts: Vec<PathBuf>,
-    vanishes: Option<PathBuf>,
-    fails_after: Option<Cell<u32>>,
-}
-
-impl<'a> Altered<'a> {
-    fn new(space: &'a Fixture) -> Self {
-        Self {
-            space,
-            mounts: Vec::new(),
-            vanishes: None,
-            fails_after: None,
-        }
-    }
-}
-
-impl TreeReader for Altered<'_> {
-    fn stat_dir(&self, path: &[u8]) -> Result<DirStat, ReadError> {
-        LocalTree.stat_dir(path)
-    }
-
-    fn list(&self, path: &[u8], meter: &mut Meter<'_>) -> Result<Listing, ReadError> {
-        for mount in &self.mounts {
-            assert_ne!(path, mount.as_os_str().as_bytes(), "a mount was touched");
-        }
-        if let Some(gone) = &self.vanishes
-            && path == gone.as_os_str().as_bytes()
-        {
-            std::fs::remove_dir_all(gone).unwrap();
-        }
-        if let Some(left) = &self.fails_after {
-            if left.get() == 0 {
-                panic!("the scan is killed here");
-            }
-            left.set(left.get() - 1);
-        }
-        LocalTree.list(path, meter)
-    }
-
-    fn mount_points(&self) -> io::Result<HashSet<Vec<u8>>> {
-        let _ = self.space;
-        Ok(self
-            .mounts
-            .iter()
-            .map(|path| path.as_os_str().as_bytes().to_vec())
-            .collect())
-    }
-}
-
 #[test]
 fn a_directory_that_disappears_before_its_listing_is_left_out() {
     let space = wide();
-    let mut reader = Altered::new(&space);
+    let mut reader = Altered::new();
     reader.vanishes = Some(space.path("d7/sub"));
     let scan = space.run(&reader, Limits::default(), 0.0, None);
     assert_eq!(scan.counters.vanished, 1);
@@ -170,7 +178,7 @@ fn a_directory_that_disappears_before_its_listing_is_left_out() {
 #[test]
 fn another_filesystem_is_counted_but_not_entered_and_comes_back_after_unmounting() {
     let space = wide();
-    let mut reader = Altered::new(&space);
+    let mut reader = Altered::new();
     reader.mounts = vec![space.path("d3")];
     let scan = space.run(&reader, Limits::default(), 0.0, None);
     assert!(scan.complete);
@@ -204,6 +212,7 @@ fn real_mounts_below_dev_are_not_entered() {
         store: &mut store,
         limits: Limits::default(),
         reverify_percent: 0.0,
+        accept_new_filesystem: false,
     };
     scanner.scan(b"/dev").unwrap();
     drop(store);
@@ -221,7 +230,7 @@ fn a_scan_that_dies_leaves_an_index_that_answers_and_goes_on() {
     for n in 0..30 {
         space.file(&format!("d{n}/later/file"), 3000);
     }
-    let mut reader = Altered::new(&space);
+    let mut reader = Altered::new();
     reader.fails_after = Some(Cell::new(20));
     let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         space.run(&reader, Limits::default(), 0.0, None)
@@ -271,6 +280,7 @@ fn scan_as(space: &Fixture, host: &dyn Host) -> Outcome {
         store: &mut store,
         limits: Limits::default(),
         reverify_percent: 0.0,
+        accept_new_filesystem: false,
     };
     let root = space.root();
     scanner.scan(root.as_os_str().as_bytes()).unwrap()
@@ -289,6 +299,8 @@ fn a_second_scan_of_the_same_disk_is_told_so_at_once() {
         kind: ScanKind::Scan,
         root: b"/some/other/root",
         dev,
+        filesystem: &LocalTree.filesystem(b"/", dev).unwrap(),
+        replace: false,
         now_ns: space.clock.now_ns(),
     };
     let claim = store.claim(&LocalHost, &request).unwrap();

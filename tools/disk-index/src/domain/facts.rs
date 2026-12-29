@@ -1,5 +1,7 @@
 //! What one directory listing measures.
 
+use super::protection::{Hint, hint};
+
 /// Files at or above this allocated size get their own row; every other file is only part of its directory's sums.
 pub const LARGE_FILE_BYTES: i64 = 64 * 1024 * 1024;
 
@@ -20,13 +22,21 @@ pub enum DirState {
     Denied = 2,
     /// The last attempt to list it failed for another reason; older facts, if any, are kept.
     Failed = 3,
+    /// Another filesystem starts here although no mount says so, as in a btrfs subvolume. It is not entered.
+    OtherFilesystem = 4,
 }
 
 impl DirState {
     pub fn from_code(code: i64) -> Option<Self> {
-        [Self::Pending, Self::Listed, Self::Denied, Self::Failed]
-            .into_iter()
-            .find(|state| *state as i64 == code)
+        [
+            Self::Pending,
+            Self::Listed,
+            Self::Denied,
+            Self::Failed,
+            Self::OtherFilesystem,
+        ]
+        .into_iter()
+        .find(|state| *state as i64 == code)
     }
 
     pub fn is_complete(self) -> bool {
@@ -159,6 +169,8 @@ pub struct FileRows {
     /// Inodes with one name. A second name elsewhere does not change this directory, so they must be findable.
     pub single: Vec<u64>,
     pub large: Vec<LargeFile>,
+    /// For each hint about protected files, the first name that gives it.
+    pub hints: Vec<(Hint, Vec<u8>)>,
 }
 
 /// A timestamp in the future (a wrong clock, a crafted archive) says less than the change time, which nobody can set.
@@ -195,6 +207,10 @@ pub fn measure(listing: &Listing, now_ns: i64) -> (OwnFacts, FileRows) {
                 own.newest_atime_outside_git = own.newest_atime_outside_git.max(read);
             }
         }
+        // Before the hard links: a second name of a weight file is still a weight file.
+        if let Some(hint) = hint(&entry.name, stat.size).filter(|_| stat.regular) {
+            rows.hints.push((hint, entry.name.clone()));
+        }
         if stat.nlink > 1 {
             rows.links.push(HardLink {
                 ino: stat.ino,
@@ -215,6 +231,8 @@ pub fn measure(listing: &Listing, now_ns: i64) -> (OwnFacts, FileRows) {
             });
         }
     }
+    rows.hints.sort_unstable();
+    rows.hints.dedup_by_key(|(hint, _)| *hint);
     rows.single.sort_unstable();
     rows.links.sort_by_key(|link| link.ino);
     rows.links.dedup_by(|next, kept| {
