@@ -13,7 +13,8 @@ services:
     extra_hosts:
       - "litellm.${LOCAL_DOMAIN?err}:${LITELLM_GATEWAY_HOST_IP?err}"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      # Bash instead of an interpreter: 3 ms of CPU, not hundreds; see docs/adr/light_health_checks_adr.md
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [ \"$$status\" = 200 ]"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -118,7 +119,8 @@ services:
     networks:
       - trust-internal
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('localhost',8080),timeout=5); s.close()"]
+      # Bash instead of an interpreter: 3 ms of CPU, not hundreds; see docs/adr/light_health_checks_adr.md
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
       interval: 30s
       timeout: 10s
       retries: 3

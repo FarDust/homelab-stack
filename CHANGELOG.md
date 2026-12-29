@@ -8,6 +8,8 @@
   PostgreSQL near-limit alert averages over 5 minutes again, and a missing PostgreSQL exporter raises its own alert. See
   [the bind ADR](docs/adr/langfuse_web_bind_adr.md).
 
+- Health checks of nine services no longer start Python or Node for one HTTP request (2 to 3 ms of CPU instead of 86 to 406 ms) and run every 30 s; RabbitMQ and the queue worker are checked every 60 s. See `docs/adr/light_health_checks_adr.md`. Rollback: revert and redeploy the service.
+
 - Fix: match the PostgreSQL role connection alert per server; it failed on every evaluation since a second exporter exists.
 
 - Fix: return about 15 idle connections to the shared PostgreSQL by sizing the Marquez pool and the apps pooler metadata

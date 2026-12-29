@@ -63,8 +63,9 @@ services:
       FLAGS_UNLEASH_TOKEN_FILE: /run/secrets/feature_flags_client_token
       FLAGS_BACKUP_DIR: /tmp/flags
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"]
-      interval: 20s
+      # Bash instead of an interpreter: 3 ms of CPU, not hundreds; see docs/adr/light_health_checks_adr.md
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [ \"$$status\" = 200 ]"]
+      interval: 30s
       timeout: 3s
       retries: 3
       start_period: 20s
