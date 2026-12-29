@@ -111,14 +111,14 @@ which the owner must accept himself.
   refused outsider, a workout, restart, kill, a store outage, a damaged file, recovery, a second volume.
 - `tools/opengym-ops/drill/run.py` runs the real stack file and the real commands on a throwaway Swarm of two nodes.
 
-Measured on 2026-12-29 with about 1 MB of data, both drill nodes on one machine:
+Measured on 2026-12-29 with about 1 MB of data, both drill nodes on one machine. An earlier run took 48 s and 50 s for the two moves:
 
 | Step | Time |
 | --- | --- |
-| Workout saved until its copy is in the store | 69 s |
-| Move to the other node: openGym not available | 48 s |
-| Move back: openGym not available | 50 s |
-| Node lost: from the command until openGym answers on the other node | 27 s, plus the time to notice the loss |
+| Workout saved until its copy is in the store | 68 s |
+| Move to the other node: openGym not available | 56 s |
+| Move back: openGym not available | 72 s |
+| Node lost: from the command until openGym answers on the other node | 28 s, plus the time to notice the loss |
 
 The drill found two defects that no unit test had shown. A lost node keeps its last task as "running" in Swarm, so the
 move never ended. Swarm also drops the mode of a tmpfs, so a read-only web container could not start; the web service therefore has a
