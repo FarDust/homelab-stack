@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import threading
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -126,11 +127,19 @@ class DockerTasks:
             with subprocess.Popen(
                 [self._bin, "logs", "--timestamps", container_id], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
             ) as reader:
-                stream = reader.stdout
-                line = stream.readline(65536) if stream is not None else b""
-                reader.kill()
+                # A stalled daemon would block the read for ever: killing the reader ends it.
+                expired = threading.Event()
+                timer = threading.Timer(self._timeout, lambda: (expired.set(), reader.kill()))
+                timer.start()
+                try:
+                    line = reader.stdout.readline(65536) if reader.stdout is not None else b""
+                finally:
+                    timer.cancel()
+                    reader.kill()
         except OSError as exc:
             raise TaskLookupError(f"docker logs could not run ({type(exc).__name__})") from exc
+        if expired.is_set():
+            raise TaskLookupError("docker logs did not answer in time")
         return line.decode("utf-8", errors="replace")
 
     def _stored(self, store: str, container_id: str, at: int) -> bool:

@@ -158,6 +158,15 @@ def test_output_that_is_not_utf8_is_read(tmp_path: Path) -> None:
     assert tasks._first_line(OLD).startswith(STAMP)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs a POSIX shell")
+def test_a_stalled_log_read_ends(tmp_path: Path) -> None:
+    fake = tmp_path / "docker"
+    fake.write_text("#!/bin/sh\nexec sleep 30\n")
+    fake.chmod(0o755)
+    with pytest.raises(TaskLookupError, match="in time"):
+        DockerTasks("busybox", "logs", binary=str(fake), timeout_s=0.3)._first_line(OLD)
+
+
 def test_an_unknown_state_keeps_every_copy_and_the_rest_of_the_plan(tmp_path: Path) -> None:
     tasks = FakeTasks([copy(OLD, age_h=5, stopped_h=2), copy(NEW, age_h=2)])
     settings, ports = wire(tmp_path, tasks)
