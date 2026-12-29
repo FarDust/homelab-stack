@@ -13,7 +13,7 @@ def test_web_stack_renders_the_sync_host_into_the_image_headers_template():
     stack = yaml.safe_load(STACK.read_text(encoding="utf-8"))
     service = stack["services"]["web"]
     assert service["image"] == "${INPAINTER_WEB_IMAGE?err}"
-    assert service["environment"]["IL_SYNC_ORIGIN"] == "https://inpainter-data.${LOCAL_DOMAIN:?LOCAL_DOMAIN is required}"
+    assert service["environment"]["IL_SYNC_ORIGIN"] == "${INPAINTER_WEB_SYNC_ORIGIN:?exact HTTPS origin required}"
     assert service["configs"] == [
         {"source": "inpainter_web_headers", "target": "/etc/il/headers.conf.template"}
     ]

@@ -1,0 +1,143 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 15s
+tests:
+  - name: a sealed store fires both alerts while the Trust Agent reports healthy
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '1x8 0x20'
+      - series: 'probe_http_status_code{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '200x8 299x20'
+      - series: 'probe_success{job="blackbox",probe="trust_agent_health",instance="agent"}'
+        values: '1x40'
+    promql_expr_test:
+      - expr: openbao_seal:probe:state
+        eval_time: 1m
+        exp_samples: [{labels: 'openbao_seal:probe:state{probe="openbao_seal"}', value: 1}]
+      - expr: openbao_seal:probe:state
+        eval_time: 4m
+        exp_samples: [{labels: 'openbao_seal:probe:state{probe="openbao_seal"}', value: 0}]
+      - expr: trust_agent:custody:state
+        eval_time: 1m
+        exp_samples: [{labels: 'trust_agent:custody:state{probe="trust_agent_health"}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 2m, alertname: OpenBaoSealed, exp_alerts: []}
+      - eval_time: 4m
+        alertname: OpenBaoSealed
+        exp_alerts:
+          - exp_labels: {severity: critical, tier: core, probe: openbao_seal}
+            exp_annotations:
+              summary: "OpenBao is sealed"
+              description: "The store has answered as sealed for more than 1 minute, so every credential read through the Trust Agent fails. Unseal it with the canonical command, then look for the task restart that caused it. To seal it on purpose, scale the unsealer to 0 first, or it can open the store again."
+              runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+      - eval_time: 4m
+        alertname: TrustAgentHealthyStoreSealed
+        exp_alerts:
+          - exp_labels: {severity: critical, tier: core, probe: trust_agent_health}
+            exp_annotations:
+              summary: "The Trust Agent reports healthy while OpenBao is sealed"
+              description: "Its health route answers 200 but custody routes answer 502. Restarting the Trust Agent does not help: unseal OpenBao."
+              runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+      - {eval_time: 7m, alertname: OpenBaoSealUnknown, exp_alerts: []}
+  - name: a restart that unseals itself in under a minute stays quiet
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '1x8 0x2 1x20'
+      - series: 'probe_http_status_code{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '200x8 299x2 200x20'
+      - series: 'probe_success{job="blackbox",probe="trust_agent_health",instance="agent"}'
+        values: '1x40'
+    alert_rule_test:
+      - {eval_time: 2m45s, alertname: OpenBaoSealed, exp_alerts: []}
+      - {eval_time: 4m, alertname: OpenBaoSealed, exp_alerts: []}
+      - {eval_time: 4m, alertname: TrustAgentHealthyStoreSealed, exp_alerts: []}
+  - name: a proxy 503 is unknown, not sealed, and a failing Trust Agent is not called healthy
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '0x20'
+      - series: 'probe_http_status_code{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '503x20'
+      - series: 'probe_success{job="blackbox",probe="trust_agent_health",instance="agent"}'
+        values: '0x20'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: OpenBaoSealed, exp_alerts: []}
+      - {eval_time: 8m, alertname: TrustAgentHealthyStoreSealed, exp_alerts: []}
+      - eval_time: 8m
+        alertname: OpenBaoSealUnknown
+        exp_alerts:
+          - exp_labels: {severity: warning, tier: core, probe: openbao_seal}
+            exp_annotations:
+              summary: "Seal state is unknown: openbao_seal"
+              description: "No usable answer for 5 minutes. The store or its route is down, or the blackbox exporter or its private targets are missing."
+              runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+          - exp_labels: {severity: warning, tier: core, probe: trust_agent_health}
+            exp_annotations:
+              summary: "Seal state is unknown: trust_agent_health"
+              description: "No usable answer for 5 minutes. The store or its route is down, or the blackbox exporter or its private targets are missing."
+              runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+  - name: no probes at all is unknown for both
+    interval: 1m
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: openbao_seal:probe:state
+        eval_time: 7m
+        exp_samples: [{labels: 'openbao_seal:probe:state{probe="openbao_seal"}', value: -1}]
+      - expr: trust_agent:custody:state
+        eval_time: 7m
+        exp_samples: [{labels: 'trust_agent:custody:state{probe="trust_agent_health"}', value: -1}]
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: OpenBaoSealUnknown
+        exp_alerts:
+          - exp_labels: {severity: warning, tier: core, probe: openbao_seal}
+            exp_annotations:
+              summary: "Seal state is unknown: openbao_seal"
+              description: "No usable answer for 5 minutes. The store or its route is down, or the blackbox exporter or its private targets are missing."
+              runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+          - exp_labels: {severity: warning, tier: core, probe: trust_agent_health}
+            exp_annotations:
+              summary: "Seal state is unknown: trust_agent_health"
+              description: "No usable answer for 5 minutes. The store or its route is down, or the blackbox exporter or its private targets are missing."
+              runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+  - name: a sealed store on a stalling node still alerts when its probe times out, and clears when it opens
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '1x8 0x19 1x20'
+      - series: 'probe_http_status_code{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '200x8 299 0 0 299 0x15 200x20'
+      - series: 'probe_success{job="blackbox",probe="trust_agent_health",instance="agent"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: openbao_seal:held:state
+        eval_time: 5m
+        exp_samples: [{labels: 'openbao_seal:held:state{probe="openbao_seal"}', value: 0}]
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OpenBaoSealed
+        exp_alerts:
+          - exp_labels: {severity: critical, tier: core, probe: openbao_seal}
+            exp_annotations:
+              summary: "OpenBao is sealed"
+              description: "The store has answered as sealed for more than 1 minute, so every credential read through the Trust Agent fails. Unseal it with the canonical command, then look for the task restart that caused it. To seal it on purpose, scale the unsealer to 0 first, or it can open the store again."
+              runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+      - {eval_time: 9m, alertname: OpenBaoSealed, exp_alerts: []}
+      - {eval_time: 9m, alertname: TrustAgentHealthyStoreSealed, exp_alerts: []}
+  - name: a store that was sealed once and then vanished ends as unknown, not sealed forever
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '1x8 0x80'
+      - series: 'probe_http_status_code{job="blackbox",probe="openbao_seal",instance="store"}'
+        values: '200x8 299 0x80'
+    promql_expr_test:
+      - expr: openbao_seal:held:state
+        eval_time: 18m
+        exp_samples: [{labels: 'openbao_seal:held:state{probe="openbao_seal"}', value: -1}]
+    alert_rule_test:
+      - {eval_time: 18m, alertname: OpenBaoSealed, exp_alerts: []}

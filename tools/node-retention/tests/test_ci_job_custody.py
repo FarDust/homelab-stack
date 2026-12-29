@@ -21,6 +21,7 @@ from tests.fakes import (
     FakeClock,
     FakeCustody,
     FakeDocker,
+    FakeEvidence,
     FakeFs,
     FakeJobs,
     FakeLedger,
@@ -45,7 +46,7 @@ def _ports(fs: FakeFs, rows, custody: FakeCustody, provenance: FakeProvenance) -
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(list(rows))),
         prs=FakePrs(set()),
-        custody=custody,
+        evidence=FakeEvidence(), custody=custody,
         provenance=provenance,
     )
 
@@ -132,7 +133,7 @@ def test_a_composition_without_a_provenance_adapter_prunes_no_job_dir(tmp_path: 
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(_job("a", f"{CI}/old", 5 * DAY))),
         prs=FakePrs(set()),
-        custody=FakeCustody(),
+        evidence=FakeEvidence(), custody=FakeCustody(),
     )
     plan = Planner(settings, ports).build()
     assert _paths(plan, Category.CI_JOB) == []
@@ -333,7 +334,7 @@ def test_apply_keeps_a_dir_a_job_started_on_during_the_checks(tmp_path: Path) ->
         clock=FakeClock(),
         jobs=FakeJobs(ledger),
         prs=FakePrs(set()),
-        custody=FakeCustody(),
+        evidence=FakeEvidence(), custody=FakeCustody(),
         provenance=provenance,
     )
     plan = Planner(settings, ports).build()

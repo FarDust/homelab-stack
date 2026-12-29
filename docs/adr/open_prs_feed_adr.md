@@ -102,3 +102,21 @@ credential decision outside this change.
 - Live, 2026-11-25: one owner run covered 157 non-archived repositories and 239 open PRs (100 distinct numbers,
   at most 29 PRs in one repository) in 9 s, well inside the 60 s `gh` timeout. The node-retention `OpenPrsFile`
   reads the published numbers; a directory of an open PR stays tied, and directories of merged PRs are released.
+
+## Service images (0.3.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Image retention on a worker needs the images of current and previous service specs, which only a manager can
+read, and proof that a private registry still serves a digest, which needs a login the worker does not have.
+
+**Decision.** `publish-service-images` runs on the same producer host. It reads all specs in one SSH call to a manager, lists
+the configured Artifact Registry repositories with `gcloud`, and writes `service-images.json` through the same atomic sink.
+The counts of listed and inspected services must match; a failed, partial or empty answer publishes nothing. The snapshot
+carries the time taken before the reads, and the consumer treats one older than 2 hours as unknown and keeps every
+tagged image, so the task runs hourly.
+
+**Alternatives.** A key on the worker for the manager, or registry credentials on the worker, would widen what a build node
+can reach. A job on the manager would need a new path to the worker.
+
+**Verification.** `tools/open-prs-feed/tests/test_service_images.py`.

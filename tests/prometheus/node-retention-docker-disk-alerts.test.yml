@@ -1,0 +1,84 @@
+rule_files: [/rules/alert.rules]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_apply_docker_used_percent{host="full"}'
+        values: '93x60'
+      - series: 'node_retention_docker_pressure_percent{host="full"}'
+        values: '85x60'
+      - series: 'node_retention_apply_docker_used_percent{host="fine"}'
+        values: '84x60'
+      - series: 'node_retention_docker_pressure_percent{host="fine"}'
+        values: '85x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NodeRetentionDockerStillFull
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: NodeRetentionDockerStillFull
+        exp_alerts:
+          - exp_labels: {host: full, severity: warning, tier: maintenance}
+            exp_annotations:
+              summary: "Docker's disk on full is still 93% full after cleaning"
+              description: "The last retention run on full finished and Docker's filesystem is still above the pressure level. The cleaning may be incomplete: read the skip and failure reasons in the last manifest first (I/O pressure, stale feed, short watch). What is then left is protected or in use: retained tags, local builds and volumes need a decision or an owner."
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_apply_last_run_timestamp_seconds{host="stopped"}'
+        values: '0x600'
+      - series: 'node_retention_apply_last_run_timestamp_seconds{host="running"}'
+        values: '0+60x600'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: NodeRetentionApplyStale
+        exp_alerts: []
+      - eval_time: 8h30m
+        alertname: NodeRetentionApplyStale
+        exp_alerts:
+          - exp_labels: {host: stopped, severity: warning, tier: maintenance}
+            exp_annotations:
+              summary: "Retention prune on stopped has not run"
+              description: "The prune runs every 6 hours and has completed no run for more than 8 hours on stopped. Check node-retention-apply timer and service; a healthy guard does not prove it."
+
+  - interval: 5m
+    input_series:
+      - series: 'node_retention_service_feed_ok{host="stale"}'
+        values: '0x320'
+      - series: 'node_retention_service_feed_ok{host="fresh"}'
+        values: '1x320'
+      - series: 'node_retention_service_feed_ok{host="overnight"}'
+        values: '0x144 1x176'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: NodeRetentionServiceFeedStale
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: NodeRetentionServiceFeedStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: maintenance
+              host: stale
+            exp_annotations:
+              summary: "The service image list on stale is stale"
+              description: "Retention on stale has had no fresh list of service images for a day, so it removes no tagged image. Check the publish-service-images task of tools/open-prs-feed on its producer host."
+
+  - interval: 1m
+    input_series:
+      - series: 'node_retention_docker_used_percent{host="new"}'
+        values: '90x600'
+      - series: 'node_retention_docker_used_percent{host="known"}'
+        values: '90x600'
+      - series: 'node_retention_apply_last_run_timestamp_seconds{host="known"}'
+        values: '0+60x600'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: NodeRetentionApplyNeverRan
+        exp_alerts: []
+      - eval_time: 8h30m
+        alertname: NodeRetentionApplyNeverRan
+        exp_alerts:
+          - exp_labels: {host: new, severity: warning, tier: maintenance}
+            exp_annotations:
+              summary: "Retention prune on new has never completed"
+              description: "The guard on new reports, but no full prune has completed for 8 hours. Check node-retention-apply timer and service."

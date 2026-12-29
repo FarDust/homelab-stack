@@ -12,7 +12,7 @@ host commit were the contributors. The desktop comes first, so the watchdog must
 ## Decision
 
 - A small uv package, `memory-guard` (`domain`, `application`, `adapters`, `cli`, composition root), run by a
-  Windows Task Scheduler task every 5 minutes, hidden through `conhost --headless`, priority BelowNormal.
+  Windows Task Scheduler task every 5 minutes, hidden through `conhost --headless` (`uvw` since 0.7.1), priority BelowNormal.
 - Readings: `GetPerformanceInfo` (ctypes, one call) for commit total, commit limit and the non-paged pool, because
   psutil exposes none of those; psutil for available RAM and each process's private bytes. A missing or zero reading
   raises `ProbeError`.
@@ -459,3 +459,14 @@ fails with the probe error.
   processes counted, absence of Codex, the alert text, the two-sample rule, recovery, an old state file without the new
   row, the settings kill switch, processes that exit during the read, runs without a verdict, and a failed probe that
   still lets the memory alert out.
+
+## Addendum 2026-12-29 (0.7.1): the tasks start through `uvw`
+
+`conhost.exe --headless` returned 0 for children that exited with 1, 37 and 255, so Task Scheduler showed success for a
+guard that failed. `uvw` also opens no window and passes the exit code on.
+
+Decision: both registration scripts use `uvw.exe` as the task's program. Alternatives: `pythonw` needs its own log and
+opens a window for every console child; a visible console disturbs the desktop.
+
+Verification on gabriel-pc: both tasks ended with 0 on a normal run and with 2 when the env file did not exist, started
+by Task Scheduler. `tests/test_task_registration.py` keeps the scripts on `uvw`.

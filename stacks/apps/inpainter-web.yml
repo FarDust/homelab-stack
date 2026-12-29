@@ -36,7 +36,7 @@ services:
       IL_FLAGS_BASE: https://flags.${LOCAL_DOMAIN?err}
       IL_FLAGS_TOKEN_FILE: /run/secrets/inpainter_web_flags_token
       IL_WEB_ORIGIN: https://inpainter-app.${LOCAL_DOMAIN?err}
-      IL_SYNC_ORIGIN: https://inpainter-data.${LOCAL_DOMAIN:?LOCAL_DOMAIN is required}
+      IL_SYNC_ORIGIN: ${INPAINTER_WEB_SYNC_ORIGIN:?exact HTTPS origin required}
     deploy:
       replicas: 1
       placement:

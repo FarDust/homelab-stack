@@ -18,6 +18,18 @@ class PullRequestSource(Protocol):
         ...
 
 
+class ServiceImageSource(Protocol):
+    def service_images(self) -> tuple[int, set[str]]:
+        """Number of services and the images of every current and previous spec, or a FeedError. Never partial."""
+        ...
+
+
+class RegistryDigests(Protocol):
+    def digests(self, repository: str) -> set[str]:
+        """Every `image@sha256:...` the registry repository serves now, or a FeedError. Never partial."""
+        ...
+
+
 class AtomicSink(Protocol):
     def describe(self, name: str) -> str: ...
 

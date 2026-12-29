@@ -1,6 +1,11 @@
+x-comfy-native-image:
+  registry: &comfy-native-registry us-central1-docker.pkg.dev/landing-fardust/public-docker/comfyui-cuda12.8-cudnn9-runtime@sha256:f125d597c7b21bdcc10180a141ded80b03b0d25f842b2255a2aa087f1cd794eb
+  local-config: &comfy-native-local-config sha256:c1e57f781c55393a5284ad363b4647cf2af5fb8f8a9cbcc56ec8938ad8596263
+  parent: &comfy-native-parent ${COMFY_REGION_GPU_PARENT_IMAGE:-us-central1-docker.pkg.dev/landing-fardust/public-docker/comfyui-cuda12.8-cudnn9-runtime@sha256:f125d597c7b21bdcc10180a141ded80b03b0d25f842b2255a2aa087f1cd794eb}
+
 services:
   comfy-gpu:
-    image: us-central1-docker.pkg.dev/landing-fardust/public-docker/comfyui-cuda12.8-cudnn9-runtime@sha256:f125d597c7b21bdcc10180a141ded80b03b0d25f842b2255a2aa087f1cd794eb
+    image: *comfy-native-parent
     entrypoint:
       - sh
       - -c
@@ -28,6 +33,8 @@ services:
         "INFO",
         "--front-end-version",
         "Comfy-Org/ComfyUI_frontend@latest",
+        "--extra-model-paths-config",
+        "/run/comfy-local-model-paths.yml",
         "--gpu-only",
         "--fast",
         "fp16_accumulation",
@@ -37,23 +44,35 @@ services:
     volumes:
       - comfyui_data:/data
       - comfyui_custom_nodes:/data/config/comfy/custom_nodes
+      - comfyui_input:/stable-diffusion/input
       - comfyui_output:/stable-diffusion/output
       - comfyui_cache:/root/.cache
       - comfyui_config:/stable-diffusion/user
       - comfyui_models:/stable-diffusion/models
+      - comfyui_local_models:/local-comfy-models:ro
+    configs:
+      - source: vision-generation_comfy_local_model_paths
+        target: /run/comfy-local-model-paths.yml
+        mode: 0444
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       - STARTUP_GATE_SLOT_S=660
       - COMFYMOBILE_PUBLIC_ORIGIN=https://comfy.${LOCAL_DOMAIN?err}
       - COMFYMOBILE_PUSH_URL=
+      - COMFY_REGION_WORKER_URL=${COMFY_REGION_WORKER_URL:-}
     networks:
       - traefik
+      - comfy-region-internal
     deploy:
       replicas: 1
       placement:
         constraints:
           - node.labels.gpu == true
           - node.labels.gpu.class == high-end
+          # A local-only image requires the exact owner-qualified node and image label.
+          # The typed parent deploy command validates the complete selection before deployment.
+          - ${COMFY_REGION_GPU_PARENT_NODE_CONSTRAINT:-node.labels.gpu.class == high-end}
+          - ${COMFY_REGION_GPU_PARENT_QUALIFICATION_CONSTRAINT:-node.labels.gpu.class == high-end}
       restart_policy:
         condition: any
         delay: 165s
@@ -64,6 +83,7 @@ services:
           memory: 4G
       labels:
         - traefik.enable=true
+        - traefik.swarm.network=traefik
         - traefik.http.routers.comfy-gpu-http.entrypoints=web
         - traefik.http.routers.comfy-gpu-http.rule=Host(`comfy.${LOCAL_DOMAIN?err}`)
         - traefik.http.routers.comfy-gpu.entrypoints=websecure
@@ -81,6 +101,70 @@ services:
         - traefik.http.middlewares.comfy-gpu-cors.headers.accesscontrolmaxage=600
         - traefik.http.middlewares.comfy-gpu-cors.headers.addvaryheader=true
         - traefik.http.services.comfy-gpu.loadbalancer.server.port=8188
+
+  # CPU-only Stage A worker. Keep dark until an owner qualifies model and runtime custody;
+  # see docs/adr/comfyui_private_cpu_region_worker_adr.md.
+  comfy-region-cpu:
+    image: *comfy-native-local-config
+    entrypoint: ["python", "-u", "/run/comfy-region-cpu-preflight.py"]
+    command:
+      - --cpu
+      - --offline
+      - --disable-all-custom-nodes
+      - --listen
+      - 0.0.0.0
+      - --port
+      - "8188"
+      - --input-directory
+      - /stable-diffusion/input
+      - --output-directory
+      - /stable-diffusion/output
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=void
+      - CUDA_VISIBLE_DEVICES=
+      - PYTHONDONTWRITEBYTECODE=1
+    volumes:
+      - comfy_region_cpu_models:/stable-diffusion/models:ro
+      - comfy_region_cpu_input:/stable-diffusion/input
+      - comfy_region_cpu_output:/stable-diffusion/output
+      - type: tmpfs
+        target: /stable-diffusion/user
+        tmpfs:
+          size: 67108864
+    configs:
+      - source: vision-generation_comfy_region_cpu_preflight
+        target: /run/comfy-region-cpu-preflight.py
+        mode: 0444
+    networks:
+      - comfy-region-internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8188/queue', timeout=4).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    deploy:
+      mode: global
+      placement:
+        constraints:
+          - node.role == worker
+          - node.labels.AVX == true
+          - node.labels.load.tier == heavy
+          - node.labels.node.ephemeral != true
+          - node.labels.site.name != roaming
+          - node.id == ${COMFY_REGION_CPU_NODE_ID:-unqualified}
+          - node.labels.comfy.region.cpu.qualification == 683ccd9964b1cfab7942d2f3cff2bc850bb41d371f58b8710d92bf5c3e1243da
+      resources:
+        reservations:
+          cpus: "2"
+          memory: 10G
+      restart_policy:
+        condition: on-failure
+        delay: 30s
+        max_attempts: 3
+        window: 5m
+      labels:
+        - traefik.enable=false
 
   # Frees idle models, which cost host commit on the GPU node; as decided in docs/adr/comfyui_idle_release_adr.md
   comfy-idle-release:
@@ -131,13 +215,25 @@ services:
         - traefik.enable=false
 
 configs:
+  vision-generation_comfy_local_model_paths:
+    name: vision-generation_comfy_local_model_paths-${CONFIG_VERSION:-0}
+    file: ./configs/comfyui/local_model_paths.yml
   vision-generation_comfy_idle_release:
     name: vision-generation_comfy_idle_release-${CONFIG_VERSION:-0}
     file: ./configs/comfyui/idle_release.py
+  vision-generation_comfy_region_cpu_preflight:
+    name: vision-generation_comfy_region_cpu_preflight-${CONFIG_VERSION:-0}
+    file: ./configs/comfyui/region_cpu_preflight.py
 
 networks:
   traefik:
     external: true
+  comfy-region-internal:
+    driver: overlay
+    internal: true
+    attachable: false
+    driver_opts:
+      encrypted: "true"
 
 volumes:
   # Caps fit the GPU node's disk together with the other rclone volumes, as decided in docs/adr/rclone_cache_disk_budget_adr.md
@@ -181,6 +277,9 @@ volumes:
       vfs_cache_max_age: 168h
       vfs_cache_max_size: 512M
       vfs_cache_min_free_space: 6G
+  # Keep uploaded inputs on the durable GPU node Docker root; docs/adr/comfyui_input_durability_adr.md
+  comfyui_input:
+    driver: local
   comfyui_config:
     driver: rclone
     driver_opts:
@@ -191,5 +290,14 @@ volumes:
       vfs_cache_max_age: 168h
       vfs_cache_max_size: 128M
       vfs_cache_min_free_space: 6G
+  # Optional node-local checkpoint store; the service only reads it.
+  comfyui_local_models:
+    driver: local
   comfyui_cache:
+    driver: local
+  comfy_region_cpu_models:
+    driver: local
+  comfy_region_cpu_input:
+    driver: local
+  comfy_region_cpu_output:
     driver: local

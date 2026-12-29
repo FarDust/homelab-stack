@@ -108,3 +108,8 @@ def test_mutable_index_files_carry_no_weak_validator() -> None:
 
 def test_no_plain_environment_secrets() -> None:
     assert "environment" not in _service()
+
+
+def test_web_memory_limit_holds_the_served_apks_in_page_cache():
+    limits = yaml.safe_load(STACK.read_text(encoding="utf-8"))["services"]["web"]["deploy"]["resources"]["limits"]
+    assert limits["memory"] == "256M"

@@ -185,6 +185,11 @@ On 2026-11-26 00:05 UTC the 5.9 GB LV `/ps` (frost-fang, `HEADLESS_PYTEST_SCRATC
 
 `pytest_scratch_roots` names the volumes; `application/pytest_scratch.py` judges their direct children: `run-<pid>-<random>` with a dead pid goes after `pytest_scratch_dead_hours` (2 h) idle, and while the root holds more than `pytest_scratch_cap_gib` (4 GiB of 5.9) dead runs go oldest first after `pytest_scratch_cap_min_idle_minutes` (15). A live pid keeps its run; any other name has an unknown owner and is never a candidate. The shared gate still refuses paths a process holds, a container mounts, a running ledger job names, or that contain a socket. The 10-minute `shm-gc` guard judges the roots as well, so a full volume frees within a tick instead of waiting for the 6 h apply.
 
+Since 0.24.1 the name decides before anything is read: on a volume of its own, a directory with another name, a link and a live run are listed without
+their size, and the cap counts what the volume reports as used. On 2026-12-29 one unknown directory held a copied tool cache; every 10-minute run read all
+of it, and under disk pressure a run took more than three minutes. Name only a volume of its own there, not a
+bind mount: a bind mount reports the use of its whole backing filesystem, so the cap would always apply.
+
 ### Alternatives
 
 - `HEADLESS_PYTEST_SCRATCH_RETENTION=never`: loses the evidence of failed runs and does not help a killed run.
@@ -869,3 +874,403 @@ Consequences: relocated trees and the links to them need their own review, becau
 of 64 MiB or more on the root filesystem still repeats the scan, because removing it could move the floor. Not explained by this change: a burst
 at 20:43Z the same day came from a user session, not from these units. Verification: `test_repeated_scans.py`, and the
 guard journal and I/O pressure on the node after deployment.
+
+## Single scheduled tmpfs collector
+
+Context (2026-12-28): deployed 0.18.1 has a dedicated ten-minute `shm-gc`
+system timer and `guard` also calls `_shm_gc` before checking root-floor backoff.
+The dedicated collector started at 12:25:58 UTC and guard at 12:26:02 UTC.
+The guard's six-hour root backoff was effective, but does not cover this tmpfs
+call. Both paths can therefore repeat custody and process scans. Observed
+retained slab in their cgroups establishes accounting, not exclusive causation
+of memory pressure; no claim of a leak or recovered capacity follows.
+
+Decision: add the backward-compatible `--collect-shm/--no-collect-shm` guard
+option, defaulting to collection for existing direct callers. The supplied
+system guard unit selects `--no-collect-shm`; the existing dedicated collector
+continues unchanged. Root-only apply and its backoff retain their contracts.
+Full six-hour apply retains its broader policy. No locks, coordination database,
+new dependency, changed interval or eligibility relaxation is introduced.
+
+Alternatives: removing collection from all guard invocations would silently
+change deployments without the dedicated timer. Disabling the dedicated timer
+would lose collection while guard is held. A time-based suppression cache could
+skip needed runs after failures and introduces another state machine. Keep
+explicit deployment ownership instead.
+
+Consequences: the deployment must verify an enabled, active dedicated timer and
+a successful completed collection before replacing the guard unit. Deploy runtime
+before unit; preserve the old unit for rollback. Before retiring the dedicated
+timer, restore guard collection and verify it. This is an operator rollout
+precondition, not an automatic health dependency enforced by the CLI.
+PR #274's separate shm metrics and failure reporting remain complementary;
+resolve its version/CLI/ADR overlap before merging either change second.
+
+Verification: `test_single_collector.py` exercises high root space, low root
+space, held backoff, manual compatibility, collection failure and standalone
+collection. Unit tests assert the installed command and dedicated cadence.
+After reviewed deployment, compare natural timer runs, CPU time, cgroup slab,
+swap and PSI. Host capacity stays unapproved until independently measured.
+
+The repository-local staged-path hook previously rejected the existing systemd
+instance home (the `%i` segment beneath `/home`) as a hardcoded user home. Within retention's
+`deploy/*@.service` templates only, normalize that exact token before checking
+the remaining content. Real user paths on the same line still fail; ordinary
+services, other directories and malformed specifiers retain the existing check.
+The nine staged-Git regression cases in `test_local_path_hook.py` exercise the
+actual hook, including its own test source and this ADR. The complete staged
+index is also checked before signing. This small change retains its existing Bash entry point and adds
+no external mechanism or global policy exception.
+
+### Dedicated collector freshness (0.19.0 review follow-up)
+
+Context: a healthy root guard can publish fresh checks while the dedicated collector
+fails. Root `CHECK_FILE` and general prune `RUN_FILE` are not evidence of tmpfs
+collection. A successful empty scan is useful work and must refresh freshness.
+
+Decision: publish `node_retention_shm_last_success_timestamp_seconds` in
+`node_retention_shm_success.prom` only after a successful non-dry collection,
+including a scan with no candidates. Exceptions and failed manifest entries keep
+the previous success untouched. Publish the separate last-attempt timestamp and
+success gauge in `node_retention_shm_attempt.prom`; a new failure remains visible
+even when the preceding success is recent. Guard-only, root and full-apply metrics do
+not update either dedicated file. A direct collecting guard uses the same tmpfs
+operation and therefore can report its actual collection.
+
+The canonical Prometheus rules configure a 30-minute success-age threshold and
+five-minute pending interval. This is completion-to-completion: the service can
+run for 15 minutes (`TimeoutStartSec`), then the timer waits 10 minutes
+(`OnUnitInactiveSec`) with 30-second accuracy. Thirty minutes exceeds that
+25.5-minute envelope and allows scrape/scheduling jitter. Missing success on the
+already-configured expected exporter alerts after 30 minutes, including first
+installation. Latest-attempt failure alerts after five minutes independently of
+age. A success timestamp more than 60 seconds ahead of Prometheus time alerts
+after five minutes rather than concealing staleness indefinitely. These values
+are declarative alert configuration, not runtime collection throttles.
+
+Publication errors fail the command. An executable crash, service timeout, or
+unwritable metrics destination cannot reliably publish its own failure; systemd
+failure plus the missing/stale success alert cover those cases. No automatic
+second collector is introduced. Inspect service/timer logs, recover the dedicated
+collector, or restore the collecting guard before removing the dedicated timer
+as in the rollback order above.
+
+Alternatives: updating a single general run metric could let full apply hide
+dedicated failures; treating empty plans as no observation misses first boot;
+using ten minutes for the deadline ignores service runtime. Separate success and
+attempt files retain the existing atomic textfile publisher without a new store
+or dependency. PR #274's overlapping metrics require integration review before
+the second merge; this change does not pre-approve that integration.
+
+Verification: `test_shm_freshness.py` exercises empty success, failed planning and
+failed application, dry run, healthy guard with stale success, and publication
+failure. `tests/prometheus/node-retention-and-minecraft-alerts.test.yml` executes
+missing/first-boot, boundary, stale-with-healthy-guard, recent-success/new-failure,
+future timestamp and healthy-series cases using real Prometheus rule evaluation.
+
+## Released cache compatibility (0.20.0)
+
+Context: after removing the duplicate guard scan, an independent hourly
+`jra-shm-gc.timer` remained. Its `gc --apply` command is a collector, not budget
+observation. It recognizes released `.agent-cache` trees that retention 0.19.0
+did not recognize. Retiring that timer first would lose prompt cache release.
+
+Decision: preserve the canonical JRA wire contract (exact `owner` and `release`
+keys; stripped values; last duplicate wins; `release=requested`) through a small
+typed boundary. Reuse retention's existing filesystem, job-ledger, liveness and
+source-custody ports. No second owner registry or admission implementation is
+introduced. `test_jra_cache_parity.py` compares the same twelve fixtures with
+JRA's real installed `read_marker`; the fixtures run in hosted CI too.
+The existing CI retention job has no configured cross-repository dependency
+fetch for private JRA. Rather than add an unverified private package dependency
+and its rollout coupling, keep this versioned wire-contract adapter with parity
+evidence. A future shared parser package can replace it without changing owner
+or collection semantics.
+
+A cache whose owner has any running job remains protected. With an inactive
+owner, explicit release removes the age wait; otherwise the existing 24-hour
+idle age applies. Both paths retain process references, mounts, source custody,
+unknown observation and quarantine protections. Cache candidates do not reclaim
+subtrees from a custody-protected cache. The manifest records the parsed marker,
+and apply rechecks it and owner activity before removal, including after source
+inspection. Added, removed or changed ownership/release keeps the candidate.
+Malformed, unreadable or non-regular cache records remain explicit unknowns;
+the local reader uses no-follow/no-atime reads and the existing 4 KiB record size.
+
+The gate repository owns the opt-in user preset that retires its hourly timer
+only after this compatible release, enabled/active dedicated timer, independent
+recent success and stopped legacy service are verified. Keep legacy unit
+definitions and rollback. This establishes one **dedicated scheduled** tmpfs
+collector; on-demand evaluation, maintenance hooks and the broader six-hour
+apply remain. Their existence precludes a claim of one global removal path.
+
+Verify both installed retention runtimes (dedicated collection and broad apply)
+against the same reviewed release before retirement, including their unit
+ExecStart targets and installed source bytes. Dedicated success alone cannot
+prove that broad apply enforces the new owner guard. The on-demand JRA runtime
+retains its existing canonical marker behavior.
+
+Stray SHM candidates also capture and revalidate cache markers, preserving their
+existing stray windows, ownership and path guards. Quarantine and active cache
+owners stay protected. Nonreleased caches retain at least the cache idle window
+even when a finished-lane or dead-PID rule would shorten the stray window.
+
+Alternatives: disabling the hourly timer before compatibility loses release
+behavior; changing admission defaults or adding locks broadens the scope.
+Verification covers release/age boundaries, an owner running elsewhere,
+process/mount/source/quarantine guards, changed marker/owner at apply and
+malformed local marker types.
+
+### Concurrent disappearance
+
+Observed guard/dedicated interleaving removed a candidate between `exists` and
+the root stat. On-demand paths can still produce that interleaving after
+scheduler consolidation. For SHM remove-path candidates only, an
+`IncompleteTreeError` caused by `FileNotFoundError` naming the exact root is
+reclassified as `skipped_missing` only when the injected filesystem's no-follow
+`device` probe independently confirms `ENOENT`, and no partial bytes or removed
+paths were recorded. Attribute zero bytes to this run. A replacement root,
+dangling symlink, permission failure, descendant error or partial removal keeps
+its failure status. Existing descendant-change handling is unchanged.
+
+`test_shm_concurrent_absence.py` injects interleavings before both root scans
+and checks real `lstat` against removed, replaced-inode and dangling-symlink
+fixtures, permission failures and partial removal receipts.
+
+## Scoped Docker maintenance and image identity (0.18.1, 2026-12-27)
+
+**Context.** An ordinary node-retention application overlapped a verified local image import. Its `docker system df`
+queried every image, container and volume to calculate a single build-cache value, and remained running for minutes
+while storage was saturated. A separate root-floor guard ran at the same time. Its image-prune manifest treated all
+dangling images as one aggregate and the Docker data root was on a different filesystem from `/`. The guard removed
+an exact recently imported untagged image (10.8 GB), without improving the root filesystem's available space. The
+retention manifest and daemon image-deletion event verified the deletion. The image had no tag or container reference
+when it was imported. Immutable configuration IDs alone do not create retention custody.
+
+**Decision.** The root-floor guard now plans root-backed paths only, comparing the actual filesystem device rather
+than the mount's name. It keeps its existing independent tmpfs collection. When Docker lives on another filesystem,
+the guard still evaluates protected-image health, but does not request dangling-image or builder-cache usage or prune
+that filesystem. It avoids scanning off-root cache units and does not evaluate the global cache budget during a
+root-only run. The manifest records root-only scope and the applier rechecks the actual device before each deletion,
+including the selected Docker daemon's current data root. Scheduled `apply` and explicit `plan`/`apply` retain their
+broader maintenance scope.
+
+The timed and explicit Docker maintenance obtains only the builder-cache value using
+[`GET /system/df?type=build-cache`](https://docs.docker.com/reference/api/engine/version/v1.56/), introduced in
+[API 1.42](https://docs.docker.com/reference/api/engine/version-history/). It uses the Unix socket selected by the
+same CLI context (including `DOCKER_CONTEXT` taking precedence over `DOCKER_HOST`), with version negotiation and an
+explicit error for unavailable, incompatible or malformed answers. API 1.52 introduced `BuildCacheUsage.Reclaimable`;
+older supported responses compute the same CLI total by summing unused, unshared records. No request falls back to
+an unfiltered inventory. The existing builder prune command and minimum cache age are unchanged. HTTPX (Encode,
+16,185 GitHub stars observed against the 1,000-star threshold, BSD-3-Clause) provides the maintained Unix-socket HTTP
+transport and timeout. The Docker Python SDK's public `df()` call does not expose the required type filter, while
+the installed Docker CLI exposes no type filter. The application receives the scoped reader through its composition
+root and the adapter validates responses using the existing Pydantic dependency.
+
+Each image candidate now contains a full immutable ID and size from its planning-time dangling snapshot. The applier
+rechecks protection, current dangling eligibility, and absence of named tags or registry digest references. It never
+issues a broad image prune. To avoid deleting an owner's concurrent new tag, it uses a unique local temporary
+reference declared in the persisted manifest, tags only the planned image, verifies that binding, and removes only
+that reference without force or implicit parent removal. [Docker's removal contract](https://docs.docker.com/reference/cli/docker/image/rm/)
+keeps other tags. The result is verified by inspecting the temporary reference and ID. If another owner acquired a
+reference or a container prevents removal, the image remains. An interruption may leave the manifest's exact temporary
+reference as safe custody. Review the owning manifest and image ID before removing such a reference; unrelated tags
+remain outside that recovery. An old aggregate manifest cannot authorize image deletion. Individual removal supplies
+no attributable layer-byte total, so the manifest records the exact outcome and the observed shared filesystem
+free-space delta separately; the attributed reclaimed-byte total does not invent a value.
+
+When restoring or distributing an image that must survive until use, the owner includes a deterministic local named
+tag in the import archive itself. Verify that the loaded tag resolves to the expected configuration ID and that all
+required layers match, and use the existing node-specific `protected_image_refs` owner contract for critical
+persistent dependencies. An ID-only import followed by a later tag leaves a deletion window. Preserve the source
+archive until named custody and the consumer's lookup are independently verified (see also
+[zero-replica service recovery](zero_replica_service_recovery_adr.md)).
+
+**Alternatives.** Filtering the CLI summary after a whole-daemon scan retains the observed I/O problem. Filtering
+an aggregate prune by image creation date does not protect an old image imported moments ago. Removing a planned ID
+directly can delete a single newly added tag; removal by our temporary reference preserves concurrent owner tags.
+Global cleanup suspension and shared locks would interfere with independent workers and do not fix the wrong-filesystem
+decision. The normal scheduled maintenance remains enabled.
+
+**Verification.** `tests/test_docker_build_cache_usage.py` exercises negotiated current and legacy API responses, the
+same-context composition, strict errors and the absence of broad fallback. `tests/test_docker_image_snapshot.py`
+exercises exact planned IDs, later arrivals, concurrent ownership, failure custody, and root-guard selection on both
+types of filesystem. Native verification uses the scoped read-only Engine request and the existing scheduler's real
+resource budget, without a live prune or a whole-daemon comparison during contention.
+
+## Unused tagged images (0.21.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Docker's filesystem on a build worker reached 99 % while its scheduled cleaners ran on time and freed
+nothing. Each cleaner handled only untagged images: this package by design, the maintenance job by its `until` filter on
+dangling images, and an older host script only when more than 50 containers were stopped. No mechanism owned tagged images
+that nothing uses. A pressure-based replacement of the host script had been installed on one other node only.
+
+**Decision.** This package owns them. `apply` proposes an exact image ID with its exact tags when all of this holds:
+
+1. no tag matches `image_keep_globs`. `*:retained-*` is always part of it: those tags are written by the maintenance job
+   ([image retention](deploy_source_binding_and_image_retention_adr.md)) on the newest three images of each repository, and
+   on managers on the service images. The two mechanisms stay apart: that job decides what is held, this one removes the rest;
+2. no container, running or stopped, uses it;
+3. it has a registry digest. An image without one may exist only on this node;
+4. the node was watched without a break for the whole age gate, and the image arrived, and was last seen under a
+   container, before it: 14 days, or 3 days while the filesystem is at
+   least 85 % full. Arrival is the time Docker wrote the image's config file in its store, because `LastTagTime` stays at
+   zero for a pulled image and the creation date is the publisher's. Docker keeps no last-use time, so the guard notes the
+   images of present containers every 10 minutes (`image-use.json` in the state directory). A gap over 2 hours, or a lost
+   record, starts a new watch, so nothing is removed in the first 3 days after an installation;
+5. a fresh feed of Swarm service specs exists and neither a current nor a previous spec names the image. A worker cannot
+   read specs, so [the feed](open_prs_feed_adr.md) brings them. `PreviousSpec` can hold the same image after a
+   configuration-only update; the three retained images of the repository then still hold the previous release;
+6. no running or waiting job of the ledger names it by tag, digest, ID or, for `latest`, repository;
+7. the repository of every tag still serves the digest, so a pulled image with a local alias stays: asked by this node, or listed by the feed for registries it has no login for.
+
+An unknown answer keeps the image, and `plan` lists the reason. Extra tags go by name and the last one by ID, never with force, so
+Docker itself refuses when a container or a new name appears; tags already taken are then given back. A name is
+filled again only when Docker says it does not exist, so a newer build keeps it; a name that cannot be given back is reported.
+After two failures in a row the remaining images are not tried. An image in an unknown
+state is reported as failed and the run goes on. Each removal first reads the
+host's `full` I/O pressure and is skipped above 30 %. The manifest holds tags and digests before anything is removed. The
+build cache age falls to one day under the same pressure.
+
+**Alternatives.** `docker image prune -a` with a filter knows only the creation date, and cannot see services, jobs or
+registries. A second script on the node repeats the condition that caused this. An SSH key from the worker to a manager
+gives a build node access to the control plane.
+
+**Consequences.** A service deployed after the last feed is not seen for up to 2 hours, and an extra tag that a build moves in
+the instant between its check and its removal is removed with it; both cost a pull or a rebuild. If a removal fails and a
+build creates the same name in the instant before it is given back, the name ends on the old image until the next build. Two
+guard runs at the same moment can lose one sighting; systemd starts only one, and the cost is one more pull. A removed image costs one pull at its next use. A container that lives between two guard runs is not
+noted. Local builds without a digest are never removed here; their owners remove them. `NodeRetentionDockerStillFull`
+fires when a run ends and the disk is still above the level, which means the rest is protected or in use.
+
+**Verification.** `tests/test_unused_images.py` covers each keep rule, both ages, changes after planning, I/O stops, refused
+removals and the adapters. The alert is covered by `tests/prometheus`.
+
+## Reads and forged times (0.21.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** The tmpfs collector ran every 10 minutes and removed nothing while about 60 finished trees stayed for up to a
+week. Idle time was the newest of the last write and the last read, and files 33 to 159 hours old had all been read 2 or 8
+hours before. A 48 h window that every scan of the node restarts never ends. One tree held files dated two thousand days ahead
+by a test, so its idle time was always zero. Strays with one root-owned file were passed over without a reason.
+
+**Decision.** Once a tree's last write is older than its window (24 h for job trees, 48 h for strays), a read protects it for
+`shm_read_protect_hours` (12 h) instead of the whole window. Where the mount records only the first read of a day
+(`relatime`), this limit and the 24 h ceiling are at least 25 h, because a later read is not visible. Open files, mounts, running jobs and source custody still protect
+it at any age. A read or write time more than 5 minutes ahead counts as the entry's change time, which cannot be set. A stray
+the user owns is collected when the files below belong to the user or to root, as its own containers leave them; any other
+owner keeps the tree and is listed. A thread past the start of its exit has no links in `/proc`, holds nothing, and no longer
+aborts the whole run as an unreadable process. `shm_job_keep_names` holds a job tree by name, with owner and review date in the settings.
+
+**Alternatives.** Ignoring reads would remove a tree that a job only reads between two steps. A shorter window for all trees
+would also shorten it for trees still being written.
+
+**Verification.** `tests/test_shm_reads_and_forged_times.py`.
+
+## Runs that free nothing under the floor (0.21.1)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** A run that freed nothing while root was under its floor exited 0, so systemd showed a healthy unit on a node
+that was running out of space.
+
+**Decision.** `apply`, `guard` and `shm-gc` then exit 3 and print the free space and the floor. The guard does so too while it
+holds back a repeated scan. `apply` and `guard` count only space gained on root, `shm-gc` counts the tmpfs it freed.
+Exit 1 keeps its meaning, an entry or a check failed, and wins over 3. The metrics are unchanged: they say whether
+the collector itself works, and the root floor has its own alert.
+
+**Consequences.** The units show as failed every 10 minutes until root is above the floor; the timers keep running. `shm-gc`
+frees tmpfs, not root, so its failure says that the node is not helped, not that the collector is broken.
+
+**Verification.** `tests/test_futile_runs.py`.
+
+## Age of untagged images (0.21.1)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Untagged images without a container went at once. The first plan of 0.21.0 on a build node held a 3.6 GB image that
+a running lane had built two hours before and replaced under the same tag.
+
+**Decision.** An untagged image goes 24 hours after the node stored it (`image_untagged_hours`). An unknown time keeps it.
+Images with a digest are not untagged for this rule, so none that a service names by digest is a candidate.
+
+**Consequences.** The leftovers of a day of builds stay for that day. **Verification.** `tests/test_untagged_image_age.py`.
+
+## Finished jobs, bounded reads and evidence (0.22.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** `/dev/shm` held 7.6 GB on a node whose swap was full, about 4.8 GB of it swapped out, and the CI gate refused builds.
+Most of it was finished work. Nearly every file of the finished trees had been read within the same seven minutes: one sweep, not a use.
+The 12 h read protection of 0.21.0 starts again at every read, so a sweep every few hours still kept a tree for ever. The process that
+swept could not be identified: no timer ran then, and the node keeps no record of file reads. Trees whose name does not start with their lane
+waited for the 24 h or 48 h limit, although the ledger named their path and showed the job as ended. The trees of failed runs held the only
+copy of their receipts and logs that was found, usually under 1.5 MB per tree.
+
+**Decision.**
+
+- Reads extend a tree's life once: by its own window, at most `shm_read_protect_hours`, counted from the last write. A tree with a
+  2 h window goes 4 h after its last write however often it is read, a job tree without a ledger row after 36 h, a stray after 60 h,
+  and a tree whose recorded creator process is gone after 2 h. Every read still counts for the size cap, for a tree whose lane has a job
+  running, and for marked caches, which other lanes use without writing.
+- A tree is finished when every ledger job that named its path (`where`, `where_fs`, `workdir`, `tmpdir`) is over and the last one ended
+  `shm_idle_minutes` ago. It then has the same 2 h window as a tree named after a finished lane. A job that waits for admission, one that died
+  without an end row (its end is unknown), a row without a readable time, and another running job of any lane that named the tree
+  leave the tree to the longer limits. `tmpdir` has the same schema check as the other path fields.
+- Before a whole tree goes, the matching files at its top and every file of its evidence folders are written to one archive under
+  `<ci_root>/tmpfs-evidence`, read back and compared by content. An earlier archive is never replaced, and
+  one with the same content is reused. Any failure, and a socket or a link to an uncopied folder among the evidence, keeps the tree and says why. Jobs, mounts and open files are checked again after the copy. The archives follow `evidence_days`.
+- Open files, working directories, mounts, sockets, running jobs and source custody keep a tree at any age, as before.
+
+**Alternatives.** Ignoring reads altogether would remove a checkout that a reviewer reads soon after the job ended. Tracing the reader would fix one sweep,
+not the next one. Keeping failed trees whole costs tens of megabytes of RAM each for less than 1.5 MB of evidence.
+
+**Consequences.** A checkout that is only read, without an open file or a ledger job, goes 4 h after its last write; `shm_job_keep_names` holds it.
+A file outside the evidence patterns is not saved.
+
+**Verification.** `tests/test_finished_jobs_and_evidence.py`.
+
+## Stopped Swarm task copies (0.23.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Swarm keeps the last stopped containers of every slot (`task-history-limit`), each with its own writable layer. On a node whose
+Docker disk was 98 % full they held about 2.4 GB, 1.35 GB of it in two copies of one service that were 20 minutes old. The hourly
+prune acts only above 50 stopped containers and does not look at logs or at the service's state.
+
+**Decision.** A stopped copy goes when all of these hold: Swarm created it; it stopped at least `stopped_task_hours` (1 h) ago; a newer container
+of the same service and slot runs on this node, is healthy or has no health check, and has run for `stopped_task_steady_minutes` (10 min);
+and the log store holds its first and last line, matched by container id and nanosecond, or it never logged. The state is checked again just before the
+removal, which is a plain `docker rm`: it refuses a running container and leaves every volume. The rule needs the name of the Loki service
+and is off without it. A copy whose slot moved to another node stays and is listed, because this node cannot see the new one.
+
+**Limits.** Lines that the shipper lost between the first and the last cannot be seen. A log file that was emptied looks like one that was never written.
+Files a service wrote outside a volume go with the copy; Swarm drops them anyway at `task-history-limit`, and `stopped_task_keep` holds the copies
+of a service that needs them.
+
+**Alternatives.** A lower threshold in the hourly prune would also remove containers people stopped by hand and copies whose logs were lost.
+A `task-history-limit` of 0 would drop the copies at once, before the logs are known to be stored, on every node.
+
+**Verification.** `tests/test_stopped_tasks.py`.
+
+## Released tmpfs trees (0.24.0)
+
+**Context.** Fifty-seven finished full test runs left 2.3 GB in `/dev/shm/pc-full-*`, partly swapped out. Each holds a bare copy of the tested
+commit without a remote, so source custody keeps it for ever: from the node nobody can see that the commit is stored elsewhere.
+
+**Decision.** `NODE_RETENTION_SHM_RELEASE` holds one JSON record: who released the trees, where the receipts are, when that was checked, an
+end date, and for each tree its exact name and tested commit. A named tree goes without the custody check and without a second evidence copy.
+These rules still apply: it belongs to this user, no process, container or running job uses it, no job that named it is still open and none of their lanes has a job
+running, a detached `HEAD` of its repository is the commit of the record, and nothing in it changed since the check began (`verified_at`), by write time and by change time, both
+in the plan and again just before the removal. Reads do not count, because the check itself reads every file.
+
+**Limits.** The tool cannot verify the claim; it is the word of the person who signs the record. That is why only `pc-full-*` names are accepted, no
+globs, and a record lives at most 14 days. An invalid record stops every command. The rule can go once the test runner removes its own folder.
+
+**Alternatives.** Widening the allowed roots of the deletion tool on the node was rejected: that guard protects more than these trees. Asking the Git
+host from the node would need a credential there.
+
+**Verification.** `tests/test_released_trees.py`.

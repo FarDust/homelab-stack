@@ -16,7 +16,8 @@ AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 NoNewPrivileges=yes
 ExecStartPre=/home/%i/node-retention/.venv/bin/python -c "import rich.console, psutil"
-ExecStart=/home/%i/node-retention/.venv/bin/node-retention guard
+# Install after verifying the dedicated shm-gc timer and its last successful run.
+ExecStart=/home/%i/node-retention/.venv/bin/node-retention guard --no-collect-shm
 TimeoutStartSec=30min
 Nice=10
 IOSchedulingClass=idle
