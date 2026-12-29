@@ -160,6 +160,7 @@ class ShmTreePolicy:
                 continue
             reason, idle_s = self._stray_window(name, known, active)
             window = idle_s
+            quiet = lane_of(name, known) not in active and not self._named_by_busy_lane(path)
             try:
                 # Files may be the only copy of an archive, and a tree with another user's files is not ours.
                 if not p.fs.is_dir(path):
@@ -183,7 +184,7 @@ class ShmTreePolicy:
                     if idle_s > self._read_window(path) and unwritten >= idle_s:
                         reason = f"stray tmpfs directory not written for {unwritten / HOUR:.0f} h; reads protect it less"
                         idle_s = self._read_window(path)
-                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s, reclaim=cache is None, bound_reads=cache is None, window_s=window)
+                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s, reclaim=cache is None, bound_reads=cache is None and quiet, window_s=window)
                 if cand is not None and cache is not None:
                     cand = cand.model_copy(update={"cache_marker": cache, "save_evidence": False})
             except IncompleteTreeError as exc:
@@ -207,9 +208,13 @@ class ShmTreePolicy:
         """True when ledger jobs named the tree, all are over, the last one ended a job-tree window ago, and none of
         their lanes has another job running: that job may use the tree without naming it."""
         tree = self._finished.get(path)
-        if tree is None or tree.lanes & self._active:
+        if tree is None or self._named_by_busy_lane(path):
             return False
         return self._now - tree.ended_at >= self._s.shm_idle_minutes * MINUTE
+
+    def _named_by_busy_lane(self, path: str) -> bool:
+        tree = self._finished.get(path)
+        return tree is not None and bool(tree.lanes & self._active)
 
     def _read_limit(self, path: str, idle_s: float) -> float:
         """Seconds without a write after which a read no longer protects a tree: its window plus one bounded extension.
@@ -231,7 +236,8 @@ class ShmTreePolicy:
             reason = f"stray tmpfs directory untouched for {s.shm_idle_minutes:g} min; lane {lane} has no job running"
             return reason, s.shm_idle_minutes * MINUTE
         pid = stray_name_pid(name)
-        if pid is not None and lane is None and not p.procs.is_alive(pid):
+        busy = self._named_by_busy_lane(f"{s.shm_stray_root}/{name}")
+        if pid is not None and lane is None and not busy and not p.procs.is_alive(pid):
             reason = f"stray tmpfs directory untouched for {s.shm_dead_idle_hours:g} h; pid {pid} in its name is gone"
             return reason, s.shm_dead_idle_hours * HOUR
         reason = f"stray tmpfs directory untouched for {s.shm_stray_hours:g} h and used by no running job"
@@ -269,24 +275,25 @@ class ShmTreePolicy:
             return self._gate(path, Category.SHM, 0.0, f"job pid {pid} is dead", s.shm_dead_idle_hours * HOUR), False
         # A gate `.agent-job` record (lanes_job_dir, or run.sh stamping a hand-made checkout) names its creator: once
         # that process is gone the tree is a dead job's tree, whatever its lane does.
-        record_who = None
+        record_who, owner = None, None
         record = self._p.fs.read_record(f"{path}/.agent-job")
         if record is not None:
             record_who, owner = parse_job_record(record)
+        # While a lane of the tree has a job running, that job may read it: every read counts.
+        quiet = not ({record_who, lane_of(name, known)} & active) and not self._named_by_busy_lane(path)
+        if record is not None:
             if owner is not None and not self._p.procs.is_alive(owner):
                 reason = f"creator pid {owner} of its .agent-job record is gone"
-                # Another job of the same lane may still read the tree.
-                quiet = record_who not in active and lane_of(name, known) not in active
                 return self._gate(path, Category.SHM, 0.0, reason, s.shm_dead_idle_hours * HOUR, bound_reads=quiet), False
         unwritten = max(0.0, self._now - st.newest_mtime)
-        if unwritten >= self._read_limit(path, ceiling):
+        if quiet and unwritten >= self._read_limit(path, ceiling):
             idle = unwritten
         if idle >= ceiling:
             reason = f"tree untouched for {idle / HOUR:.1f} h (limit {ceiling / HOUR:g} h, any lane)"
-            return self._gate(path, Category.SHM, 0.0, reason, ceiling), False
+            return self._gate(path, Category.SHM, 0.0, reason, ceiling, bound_reads=quiet), False
         if unwritten >= s.shm_idle_hours * HOUR and idle >= self._read_window(path):
             reason = f"tree not written for {unwritten / HOUR:.1f} h and not read for {idle / HOUR:.1f} h (any lane)"
-            return self._gate(path, Category.SHM, 0.0, reason, self._read_window(path), window_s=ceiling), False
+            return self._gate(path, Category.SHM, 0.0, reason, self._read_window(path), bound_reads=quiet, window_s=ceiling), False
         lane = lane_of(name, known) or (record_who if record_who in known else None)
         over = self._job_over(path)
         if lane in active or (lane is None and not over):

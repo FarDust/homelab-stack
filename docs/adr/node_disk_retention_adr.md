@@ -1216,8 +1216,8 @@ copy of their receipts and logs that was found, usually under 1.5 MB per tree.
   without an end row (its end is unknown), a row without a readable time, and another running job of any lane that named the tree
   leave the tree to the longer limits. `tmpdir` has the same schema check as the other path fields.
 - Before a whole tree goes, the matching files at its top and every file of its evidence folders are written to one archive under
-  `<ci_root>/tmpfs-evidence`, read back and compared by content. An earlier archive is never replaced. Any failure, and a link or
-  socket in an evidence folder, keeps the tree and says why. Jobs, mounts and open files are checked again after the copy. The archives follow `evidence_days`.
+  `<ci_root>/tmpfs-evidence`, read back and compared by content. An earlier archive is never replaced, and
+  one with the same content is reused. Any failure, and a socket or a link to an uncopied folder among the evidence, keeps the tree and says why. Jobs, mounts and open files are checked again after the copy. The archives follow `evidence_days`.
 - Open files, working directories, mounts, sockets, running jobs and source custody keep a tree at any age, as before.
 
 **Alternatives.** Ignoring reads altogether would remove a checkout that a reviewer reads soon after the job ended. Tracing the reader would fix one sweep,
