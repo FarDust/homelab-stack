@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix: the Loki replica server gets 512M instead of 192M, from a measured peak of 391 MB. It holds the whole file list, which
+  grew eightfold, and the kernel stopped it six times in a week. See [the ADR](docs/adr/loki_sync_memory_budget_adr.md).
+
+- Fix: the tunnel connector stays on the stable nodes. See [the ADR](docs/adr/cloudflared_tunnel_token_secret_adr.md).
+
 - Fix: `postgres-exporter` 0.18.1 replaces 0.18.0, which sent a broken query to PostgreSQL on every scrape. See
   [the ADR](docs/adr/postgres_exporter_process_idle_adr.md).
 

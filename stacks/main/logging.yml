@@ -92,7 +92,7 @@ services:
         mode: 0400
     environment:
       RCLONE_USER: loki
-      GOMEMLIMIT: 150MiB
+      GOMEMLIMIT: 320MiB
       TZ: ${TIMEZONE:-UTC}
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 8080"]
@@ -106,10 +106,11 @@ services:
       resources:
         limits:
           cpus: "0.25"
-          memory: 192M
+          # Grows with the number of files: 391 MB measured at 112,000; docs/adr/loki_sync_memory_budget_adr.md
+          memory: 512M
         reservations:
           cpus: "0.02"
-          memory: 32M
+          memory: 192M
       restart_policy:
         condition: any
         delay: 30s
