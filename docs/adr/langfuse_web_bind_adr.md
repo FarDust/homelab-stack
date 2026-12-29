@@ -18,6 +18,8 @@ upgraded the web service, with its database migrations, and left the worker on t
 
 - `HOSTNAME: 0.0.0.0` on `langfuse-web`, so either network address answers.
 - Web and worker images carry the running version, 3.225.11, and its digest. Upgrade both together in a separate change.
+- Web and worker stay off nodes labelled `node.ephemeral=true`. On 2026-12-29 Swarm placed the new web task on such a node,
+  where the PostgreSQL pooler could not be reached, and the task ended at its start-up migration check with Prisma P1001.
 
 ## Alternatives
 
@@ -27,6 +29,7 @@ upgraded the web service, with its database migrations, and left the worker on t
 
 ## Verification
 
+- The task runs on a node without the ephemeral label.
 - `/api/public/health` and the sign-in page answer 200 through the public name, several times in a row.
 - The service reports the same Langfuse version as before the deploy.
 
