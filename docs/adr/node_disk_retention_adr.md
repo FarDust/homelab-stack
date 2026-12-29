@@ -187,7 +187,8 @@ On 2026-11-26 00:05 UTC the 5.9 GB LV `/ps` (frost-fang, `HEADLESS_PYTEST_SCRATC
 
 Since 0.24.1 the name decides before anything is read: on a volume of its own, a directory with another name, a link and a live run are listed without
 their size, and the cap counts what the volume reports as used. On 2026-12-29 one unknown directory held a copied tool cache; every 10-minute run read all
-of it, and under disk pressure a run took more than three minutes.
+of it, and under disk pressure a run took more than three minutes. Name only a volume of its own there, not a
+bind mount: a bind mount reports the use of its whole backing filesystem, so the cap would always apply.
 
 ### Alternatives
 
