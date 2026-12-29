@@ -1,3 +1,4 @@
+#Requires -Version 7
 # Thin launcher: registers a hidden, BelowNormal 1-minute Task Scheduler entry that runs `memory-guard publish-headroom`.
 # Usage: register-headroom-task.ps1 -ProjectDir <deployed copy> -EnvFile <private env> [-Uvw <uvw.exe>]
 # Publishes only while MEMORY_GUARD_HEADROOM_PUBLISH_ENABLED=true and the WSL distro already runs; never starts WSL.

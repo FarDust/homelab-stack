@@ -1,3 +1,4 @@
+#Requires -Version 7
 # Thin launcher: registers a hidden, BelowNormal 5-minute Task Scheduler entry that runs `memory-guard check`.
 # Usage: register-windows-task.ps1 -ProjectDir <deployed copy> -EnvFile <private env> [-Uvw <uvw.exe>]
 # Runs as the current user, logged-on only, with no stored password. Uninstall:
