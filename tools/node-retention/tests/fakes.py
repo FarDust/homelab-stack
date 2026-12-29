@@ -7,9 +7,11 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from node_retention.config import GIB, Settings
-from node_retention.domain.errors import LedgerUnreadableError
+from node_retention.domain.errors import EvidenceNotSavedError, LedgerUnreadableError
+from node_retention.domain.images import ImageRecord, ServiceImages
 from node_retention.domain.models import DanglingImage, StaleFiles, TreeProvenance, TreeStats
 from node_retention.domain.rules import OpenPrs
+from node_retention.domain.tasks import TaskContainer
 
 NOW = 2_000_000_000.0
 DAY = 86400.0
@@ -25,6 +27,9 @@ class FakeFs:
     def __init__(self, root_free: int) -> None:
         self.nodes: dict[str, tuple[int, float, float, bool]] = {}
         self.root_free = root_free
+        self.used = 50.0
+        self.strict_atime = True
+        self.foreign: set[str] = set()  # trees that hold files of a third user
         self.removed: list[str] = []
         self.stale: dict[str, int] = {}
         self.pruned_stale: list[str] = []
@@ -113,14 +118,21 @@ class FakeFs:
     def is_dir(self, path: str) -> bool:
         return path not in self.records
 
-    def owned_throughout(self, path: str) -> bool:
-        return all(node[3] for p, node in self.nodes.items() if p == path or p.startswith(path + "/"))
+    def owned_by_user_or_root(self, path: str) -> bool:
+        below = [node[3] for p, node in self.nodes.items() if p == path or p.startswith(path + "/")]
+        return all(below) and path not in self.foreign
 
     def owned_by_current_user(self, path: str) -> bool:
         return self.nodes[path][3]
 
+    def records_every_read(self, path: str) -> bool:
+        return self.strict_atime
+
     def free_bytes(self, path: str) -> int:
         return self.root_free
+
+    def used_percent(self, path: str) -> float:
+        return self.used
 
     def remove(self, path: str) -> None:
         if path in self.refuse_removal:
@@ -147,11 +159,36 @@ class FakeDocker:
         self.mounts = mounts or set()
         self.dangling = dangling
         self.dangling_inventory = {"sha256:" + "c" * 64: dangling} if dangling else {}
+        self.dangling_placed: dict[str, float | None] = {}
         self.cache = cache
         self.calls: list[str] = []
         self.images: dict[str, str] = {}  # reference -> image id
         self.on_root_remove = lambda path: None
         self.root_dir = "/var/lib/docker"
+        self.tagged: dict[str, ImageRecord] = {}
+        self.in_use: set[str] = set()
+        self.registry: set[str] = set()
+        self.registry_asked: list[str] = []
+        self.on_remove_image = lambda image_id: None  # hook: runs before each tagged image removal
+
+    def tagged_images(self) -> list[ImageRecord]:
+        return list(self.tagged.values())
+
+    def container_image_ids(self) -> set[str]:
+        return set(self.in_use)
+
+    def registry_has(self, digest_ref: str) -> bool:
+        self.registry_asked.append(digest_ref)
+        return digest_ref in self.registry
+
+    def remove_unused_image(self, image_id: str, refs: list[str]) -> bool:
+        self.on_remove_image(image_id)
+        image = self.tagged.get(image_id)
+        if image is None or image_id in self.in_use or set(image.tags) != set(refs):
+            return False
+        del self.tagged[image_id]
+        self.calls.append(f"image-remove:{image.tags[0]}")
+        return True
 
     def data_root(self) -> str:
         return self.root_dir
@@ -160,7 +197,10 @@ class FakeDocker:
         return set(self.mounts)
 
     def dangling_images(self) -> list[DanglingImage]:
-        return [DanglingImage(image_id=image_id, size_bytes=size) for image_id, size in self.dangling_inventory.items()]
+        return [
+            DanglingImage(image_id=image_id, size_bytes=size, placed_at=self.dangling_placed.get(image_id, NOW - 7 * DAY))
+            for image_id, size in self.dangling_inventory.items()
+        ]
 
     def build_cache_reclaimable(self) -> int:
         return self.cache
@@ -226,6 +266,42 @@ class FakePrs:
         return None if self.value is None else OpenPrs(frozenset(self.value), self.by_repo, self.repos)
 
 
+class FakeTasks:
+    """TaskContainers port: `unlogged` holds the containers whose last line the log store lacks."""
+
+    def __init__(self, containers: list[TaskContainer]) -> None:
+        self.items = {c.container_id: c for c in containers}
+        self.unlogged: set[str] = set()
+        self.removed: list[str] = []
+
+    def containers(self) -> list[TaskContainer]:
+        return list(self.items.values())
+
+    def writable_bytes(self, container_id: str) -> int:
+        return 675
+
+    def logs_kept(self, container_id: str) -> bool:
+        return container_id not in self.unlogged
+
+    def remove(self, container_id: str) -> bool:
+        self.removed.append(self.items.pop(container_id).name)
+        return True
+
+
+class FakeEvidence:
+    """EvidenceStore port: records what was saved; trees in `fails` cannot be saved."""
+
+    def __init__(self, fails: set[str] | None = None) -> None:
+        self.fails = fails or set()
+        self.saved: list[str] = []
+
+    def save(self, tree: str) -> str | None:
+        if tree in self.fails:
+            raise EvidenceNotSavedError("no space")
+        self.saved.append(tree)
+        return f"/evidence{tree}"
+
+
 class FakeCustody:
     """SourceCustody port: trees in `work` hold unpreserved work, trees in `unknown` cannot be observed."""
 
@@ -259,6 +335,28 @@ class FakeProvenance:
         return self.by_path.get(path, self.default)
 
 
+class FakeServices:
+    def __init__(self, refs: set[str] | None = None, registry_digests: set[str] | None = None) -> None:
+        self.value = (
+            None if refs is None else ServiceImages(refs=frozenset(refs), registry_digests=frozenset(registry_digests or ()))
+        )
+
+    def service_images(self) -> ServiceImages | None:
+        return self.value
+
+
+class FakeIoPressure:
+    def __init__(self, *readings: float | None) -> None:
+        self.readings = list(readings) or [0.0]
+        self.waits: list[float] = []
+
+    def full_avg10(self) -> float | None:
+        return self.readings.pop(0) if len(self.readings) > 1 else self.readings[0]
+
+    def settle(self, seconds: float) -> None:
+        self.waits.append(seconds)
+
+
 class FakePublisher:
     def __init__(self) -> None:
         self.files: dict[str, str] = {}
@@ -268,8 +366,11 @@ class FakePublisher:
 
 
 class FakeClock:
+    def __init__(self, at: float = NOW) -> None:
+        self.at = at
+
     def now(self) -> float:
-        return NOW
+        return self.at
 
 
 def make_settings(tmp: Path, **overrides: object) -> Settings:
@@ -299,10 +400,12 @@ __all__ = [
     "FakeClock",
     "FakeDocker",
     "FakeFs",
+    "FakeIoPressure",
     "FakeJobs",
     "FakeLedger",
     "FakeProcs",
     "FakePrs",
     "FakePublisher",
+    "FakeServices",
     "make_settings",
 ]

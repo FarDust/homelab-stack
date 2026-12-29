@@ -42,7 +42,8 @@ def test_scheduled_guard_leaves_tmpfs_to_dedicated_collector(
     fs.root_free = free * GIB
     monkeypatch.setattr(cli.guard_backoff, "holds_back", lambda *args, **kwargs: backoff)
     result = CliRunner().invoke(cli.app, ["guard", "--no-collect-shm"])
-    assert result.exit_code == 0, result.output
+    # Held back under the floor: nothing was freed, so the run fails.
+    assert result.exit_code == (cli.EXIT_FLOOR_UNMET if backoff else 0), result.output
     assert calls == ([("apply", {"as_json": False, "root_only": True})] if applies else [])
 
 

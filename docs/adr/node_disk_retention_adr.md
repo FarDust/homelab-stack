@@ -1092,3 +1092,161 @@ same-context composition, strict errors and the absence of broad fallback. `test
 exercises exact planned IDs, later arrivals, concurrent ownership, failure custody, and root-guard selection on both
 types of filesystem. Native verification uses the scoped read-only Engine request and the existing scheduler's real
 resource budget, without a live prune or a whole-daemon comparison during contention.
+
+## Unused tagged images (0.21.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Docker's filesystem on a build worker reached 99 % while its scheduled cleaners ran on time and freed
+nothing. Each cleaner handled only untagged images: this package by design, the maintenance job by its `until` filter on
+dangling images, and an older host script only when more than 50 containers were stopped. No mechanism owned tagged images
+that nothing uses. A pressure-based replacement of the host script had been installed on one other node only.
+
+**Decision.** This package owns them. `apply` proposes an exact image ID with its exact tags when all of this holds:
+
+1. no tag matches `image_keep_globs`. `*:retained-*` is always part of it: those tags are written by the maintenance job
+   ([image retention](deploy_source_binding_and_image_retention_adr.md)) on the newest three images of each repository, and
+   on managers on the service images. The two mechanisms stay apart: that job decides what is held, this one removes the rest;
+2. no container, running or stopped, uses it;
+3. it has a registry digest. An image without one may exist only on this node;
+4. the node was watched without a break for the whole age gate, and the image arrived, and was last seen under a
+   container, before it: 14 days, or 3 days while the filesystem is at
+   least 85 % full. Arrival is the time Docker wrote the image's config file in its store, because `LastTagTime` stays at
+   zero for a pulled image and the creation date is the publisher's. Docker keeps no last-use time, so the guard notes the
+   images of present containers every 10 minutes (`image-use.json` in the state directory). A gap over 2 hours, or a lost
+   record, starts a new watch, so nothing is removed in the first 3 days after an installation;
+5. a fresh feed of Swarm service specs exists and neither a current nor a previous spec names the image. A worker cannot
+   read specs, so [the feed](open_prs_feed_adr.md) brings them. `PreviousSpec` can hold the same image after a
+   configuration-only update; the three retained images of the repository then still hold the previous release;
+6. no running or waiting job of the ledger names it by tag, digest, ID or, for `latest`, repository;
+7. the repository of every tag still serves the digest, so a pulled image with a local alias stays: asked by this node, or listed by the feed for registries it has no login for.
+
+An unknown answer keeps the image, and `plan` lists the reason. Extra tags go by name and the last one by ID, never with force, so
+Docker itself refuses when a container or a new name appears; tags already taken are then given back. A name is
+filled again only when Docker says it does not exist, so a newer build keeps it; a name that cannot be given back is reported.
+After two failures in a row the remaining images are not tried. An image in an unknown
+state is reported as failed and the run goes on. Each removal first reads the
+host's `full` I/O pressure and is skipped above 30 %. The manifest holds tags and digests before anything is removed. The
+build cache age falls to one day under the same pressure.
+
+**Alternatives.** `docker image prune -a` with a filter knows only the creation date, and cannot see services, jobs or
+registries. A second script on the node repeats the condition that caused this. An SSH key from the worker to a manager
+gives a build node access to the control plane.
+
+**Consequences.** A service deployed after the last feed is not seen for up to 2 hours, and an extra tag that a build moves in
+the instant between its check and its removal is removed with it; both cost a pull or a rebuild. If a removal fails and a
+build creates the same name in the instant before it is given back, the name ends on the old image until the next build. Two
+guard runs at the same moment can lose one sighting; systemd starts only one, and the cost is one more pull. A removed image costs one pull at its next use. A container that lives between two guard runs is not
+noted. Local builds without a digest are never removed here; their owners remove them. `NodeRetentionDockerStillFull`
+fires when a run ends and the disk is still above the level, which means the rest is protected or in use.
+
+**Verification.** `tests/test_unused_images.py` covers each keep rule, both ages, changes after planning, I/O stops, refused
+removals and the adapters. The alert is covered by `tests/prometheus`.
+
+## Reads and forged times (0.21.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** The tmpfs collector ran every 10 minutes and removed nothing while about 60 finished trees stayed for up to a
+week. Idle time was the newest of the last write and the last read, and files 33 to 159 hours old had all been read 2 or 8
+hours before. A 48 h window that every scan of the node restarts never ends. One tree held files dated two thousand days ahead
+by a test, so its idle time was always zero. Strays with one root-owned file were passed over without a reason.
+
+**Decision.** Once a tree's last write is older than its window (24 h for job trees, 48 h for strays), a read protects it for
+`shm_read_protect_hours` (12 h) instead of the whole window. Where the mount records only the first read of a day
+(`relatime`), this limit and the 24 h ceiling are at least 25 h, because a later read is not visible. Open files, mounts, running jobs and source custody still protect
+it at any age. A read or write time more than 5 minutes ahead counts as the entry's change time, which cannot be set. A stray
+the user owns is collected when the files below belong to the user or to root, as its own containers leave them; any other
+owner keeps the tree and is listed. A thread past the start of its exit has no links in `/proc`, holds nothing, and no longer
+aborts the whole run as an unreadable process. `shm_job_keep_names` holds a job tree by name, with owner and review date in the settings.
+
+**Alternatives.** Ignoring reads would remove a tree that a job only reads between two steps. A shorter window for all trees
+would also shorten it for trees still being written.
+
+**Verification.** `tests/test_shm_reads_and_forged_times.py`.
+
+## Runs that free nothing under the floor (0.21.1)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** A run that freed nothing while root was under its floor exited 0, so systemd showed a healthy unit on a node
+that was running out of space.
+
+**Decision.** `apply`, `guard` and `shm-gc` then exit 3 and print the free space and the floor. The guard does so too while it
+holds back a repeated scan. `apply` and `guard` count only space gained on root, `shm-gc` counts the tmpfs it freed.
+Exit 1 keeps its meaning, an entry or a check failed, and wins over 3. The metrics are unchanged: they say whether
+the collector itself works, and the root floor has its own alert.
+
+**Consequences.** The units show as failed every 10 minutes until root is above the floor; the timers keep running. `shm-gc`
+frees tmpfs, not root, so its failure says that the node is not helped, not that the collector is broken.
+
+**Verification.** `tests/test_futile_runs.py`.
+
+## Age of untagged images (0.21.1)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Untagged images without a container went at once. The first plan of 0.21.0 on a build node held a 3.6 GB image that
+a running lane had built two hours before and replaced under the same tag.
+
+**Decision.** An untagged image goes 24 hours after the node stored it (`image_untagged_hours`). An unknown time keeps it.
+Images with a digest are not untagged for this rule, so none that a service names by digest is a candidate.
+
+**Consequences.** The leftovers of a day of builds stay for that day. **Verification.** `tests/test_untagged_image_age.py`.
+
+## Finished jobs, bounded reads and evidence (0.22.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** `/dev/shm` held 7.6 GB on a node whose swap was full, about 4.8 GB of it swapped out, and the CI gate refused builds.
+Most of it was finished work. Nearly every file of the finished trees had been read within the same seven minutes: one sweep, not a use.
+The 12 h read protection of 0.21.0 starts again at every read, so a sweep every few hours still kept a tree for ever. The process that
+swept could not be identified: no timer ran then, and the node keeps no record of file reads. Trees whose name does not start with their lane
+waited for the 24 h or 48 h limit, although the ledger named their path and showed the job as ended. The trees of failed runs held the only
+copy of their receipts and logs that was found, usually under 1.5 MB per tree.
+
+**Decision.**
+
+- Reads extend a tree's life once: by its own window, at most `shm_read_protect_hours`, counted from the last write. A tree with a
+  2 h window goes 4 h after its last write however often it is read, a job tree without a ledger row after 36 h, a stray after 60 h,
+  and a tree whose recorded creator process is gone after 2 h. Every read still counts for the size cap, for a tree whose lane has a job
+  running, and for marked caches, which other lanes use without writing.
+- A tree is finished when every ledger job that named its path (`where`, `where_fs`, `workdir`, `tmpdir`) is over and the last one ended
+  `shm_idle_minutes` ago. It then has the same 2 h window as a tree named after a finished lane. A job that waits for admission, one that died
+  without an end row (its end is unknown), a row without a readable time, and another running job of any lane that named the tree
+  leave the tree to the longer limits. `tmpdir` has the same schema check as the other path fields.
+- Before a whole tree goes, the matching files at its top and every file of its evidence folders are written to one archive under
+  `<ci_root>/tmpfs-evidence`, read back and compared by content. An earlier archive is never replaced, and
+  one with the same content is reused. Any failure, and a socket or a link to an uncopied folder among the evidence, keeps the tree and says why. Jobs, mounts and open files are checked again after the copy. The archives follow `evidence_days`.
+- Open files, working directories, mounts, sockets, running jobs and source custody keep a tree at any age, as before.
+
+**Alternatives.** Ignoring reads altogether would remove a checkout that a reviewer reads soon after the job ended. Tracing the reader would fix one sweep,
+not the next one. Keeping failed trees whole costs tens of megabytes of RAM each for less than 1.5 MB of evidence.
+
+**Consequences.** A checkout that is only read, without an open file or a ledger job, goes 4 h after its last write; `shm_job_keep_names` holds it.
+A file outside the evidence patterns is not saved.
+
+**Verification.** `tests/test_finished_jobs_and_evidence.py`.
+
+## Stopped Swarm task copies (0.23.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Swarm keeps the last stopped containers of every slot (`task-history-limit`), each with its own writable layer. On a node whose
+Docker disk was 98 % full they held about 2.4 GB, 1.35 GB of it in two copies of one service that were 20 minutes old. The hourly
+prune acts only above 50 stopped containers and does not look at logs or at the service's state.
+
+**Decision.** A stopped copy goes when all of these hold: Swarm created it; it stopped at least `stopped_task_hours` (1 h) ago; a newer container
+of the same service and slot runs on this node, is healthy or has no health check, and has run for `stopped_task_steady_minutes` (10 min);
+and the log store holds its first and last line, matched by container id and nanosecond, or it never logged. The state is checked again just before the
+removal, which is a plain `docker rm`: it refuses a running container and leaves every volume. The rule needs the name of the Loki service
+and is off without it. A copy whose slot moved to another node stays and is listed, because this node cannot see the new one.
+
+**Limits.** Lines that the shipper lost between the first and the last cannot be seen. A log file that was emptied looks like one that was never written.
+Files a service wrote outside a volume go with the copy; Swarm drops them anyway at `task-history-limit`, and `stopped_task_keep` holds the copies
+of a service that needs them.
+
+**Alternatives.** A lower threshold in the hourly prune would also remove containers people stopped by hand and copies whose logs were lost.
+A `task-history-limit` of 0 would drop the copies at once, before the logs are known to be stored, on every node.
+
+**Verification.** `tests/test_stopped_tasks.py`.

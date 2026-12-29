@@ -152,3 +152,8 @@ def test_a_listing_that_fails_raises_mount_scan_error(
     monkeypatch.setattr(subprocess, "run", broken_ps)
     with pytest.raises(MountScanError, match="docker ps"):
         DockerCli("helper").mount_sources()
+
+
+def test_a_mounted_path_that_ends_in_a_space_is_kept_as_it_is(daemon: FakeDaemon) -> None:
+    daemon.containers["ddd"] = ["/dev/shm/job ", "/dev/shm/a\u2028b"]
+    assert {"/dev/shm/job ", "/dev/shm/a\u2028b"} <= DockerCli("helper").mount_sources()

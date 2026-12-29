@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
+from node_retention.domain.images import ImageRecord, ServiceImages
 from node_retention.domain.models import (
     DanglingImage,
     OutputPartition,
@@ -14,6 +15,7 @@ from node_retention.domain.models import (
     TreeStats,
 )
 from node_retention.domain.rules import OpenPrs
+from node_retention.domain.tasks import TaskContainer
 
 
 class FileSystem(Protocol):
@@ -34,8 +36,20 @@ class FileSystem(Protocol):
 
     def is_dir(self, path: str) -> bool: ...
 
-    def owned_throughout(self, path: str) -> bool: ...
+    def owned_by_user_or_root(self, path: str) -> bool:
+        """True when the user owns `path` itself and every entry below belongs to the user or to root, as the
+        user's own job containers leave them."""
+        ...
+
     def free_bytes(self, path: str) -> int: ...
+
+    def used_percent(self, path: str) -> float:
+        """Share of the filesystem holding `path` that is used, as `df` shows it."""
+        ...
+
+    def records_every_read(self, path: str) -> bool:
+        """True when the filesystem holding `path` updates the read time on every read (`strictatime`)."""
+        ...
 
     def resolve(self, path: str) -> str:
         """Canonical path with every symlink resolved (`os.path.realpath`)."""
@@ -62,6 +76,15 @@ class FileSystem(Protocol):
         """Text of a small record file (at most 4 KiB) read without updating its atime, or None when absent.
 
         Reading must not refresh the atime: a tree's newest read is part of its idle time.
+        """
+        ...
+
+
+class EvidenceStore(Protocol):
+    def save(self, tree: str) -> str | None:
+        """Copy the evidence files of `tree` to disk and return where, or None when it holds none.
+
+        Raises `EvidenceNotSavedError` when the copy cannot be proven; the caller then keeps the tree.
         """
         ...
 
@@ -95,6 +118,41 @@ class Docker(Protocol):
     def prune_build_cache(self, older_than_hours: int) -> int: ...
     def build_cache_reclaimable(self) -> int: ...
     def dangling_images(self) -> list[DanglingImage]: ...
+
+    def tagged_images(self) -> list[ImageRecord]:
+        """Every image that has at least one tag."""
+        ...
+
+    def container_image_ids(self) -> set[str]:
+        """Image ids of every container, running or stopped."""
+        ...
+
+    def registry_has(self, digest_ref: str) -> bool:
+        """True when the registry serves `repository@sha256:...` now; False when it does not or cannot be asked."""
+        ...
+
+    def remove_unused_image(self, image_id: str, refs: list[str]) -> bool:
+        """Remove exactly these tags if they are still all the image has and no container uses it; return whether
+        the image is gone."""
+        ...
+
+
+class TaskContainers(Protocol):
+    """Containers that Swarm created on this node. Every method raises `TaskLookupError` when Docker cannot answer."""
+
+    def containers(self) -> list[TaskContainer]: ...
+
+    def writable_bytes(self, container_id: str) -> int:
+        """Size of the container's own layer, 0 when it cannot be read."""
+        ...
+
+    def logs_kept(self, container_id: str) -> bool:
+        """True when the log store provably holds the container's last line, or it never logged."""
+        ...
+
+    def remove(self, container_id: str) -> bool:
+        """Remove a stopped container and no volume; return whether it is gone."""
+        ...
 
 
 class SourceCustody(Protocol):
@@ -156,6 +214,22 @@ class OpenPullRequests(Protocol):
         Unknown is a valid answer: the node may have no GitHub credentials. Callers then protect every path
         tied to any PR number (fail closed).
         """
+        ...
+
+
+class ServiceImageFeed(Protocol):
+    def service_images(self) -> ServiceImages | None:
+        """Images of the current and previous spec of every Swarm service, or None when that is unknown."""
+        ...
+
+
+class IoPressure(Protocol):
+    def full_avg10(self) -> float | None:
+        """Host-wide `full` I/O pressure over 10 s in percent, or None when the kernel does not report it."""
+        ...
+
+    def settle(self, seconds: float) -> None:
+        """Wait between two removals so the filesystem can finish the last one."""
         ...
 
 

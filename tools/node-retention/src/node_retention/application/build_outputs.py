@@ -27,7 +27,7 @@ from node_retention.domain.models import (
 from node_retention.domain.rules import OUTPUT_NAMES, PROJECT_FILES, is_within, matches_any
 
 if TYPE_CHECKING:
-    from node_retention.application.planning import Ports
+    from node_retention.application.planning_types import Ports
 
 HOUR = 3600.0
 

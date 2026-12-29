@@ -33,6 +33,12 @@ _ROW_TS = re.compile(r'^\{"ts":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"')
 GIT_METADATA_FILES = frozenset({".git", ".gitignore", ".gitattributes", ".gitmodules"})
 
 
+def _plausible(stamp: float, changed: float, now: float) -> float:
+    """A read or write time in the future was set by hand (tests do it) and would never age; the change time cannot be
+    set, so it stands in (docs/adr/node_disk_retention_adr.md, "Reads and forged times (0.21.0)")."""
+    return changed if stamp > now + 300 else stamp
+
+
 class LocalFileSystem:
     def children(self, path: str) -> list[str]:
         try:
@@ -74,20 +80,20 @@ class LocalFileSystem:
     def is_dir(self, path: str) -> bool:
         return os.path.isdir(path) and not os.path.islink(path)
 
-    def owned_throughout(self, path: str) -> bool:
-        """True when the tree and everything below it belongs to this user; an unreadable part is not."""
-
-        def refuse(error: OSError) -> None:
-            raise IncompleteTreeError(f"cannot list {error.filename}") from error
-
+    def owned_by_user_or_root(self, path: str) -> bool:
         uid = os.getuid()
         try:
             if os.lstat(path).st_uid != uid:
                 return False
-            for current, dirs, files in os.walk(path, onerror=refuse):
-                if any(os.lstat(os.path.join(current, name)).st_uid != uid for name in (*dirs, *files)):
-                    return False
-        except (FileNotFoundError, PermissionError) as exc:
+            stack = [path]
+            while stack:
+                with os.scandir(stack.pop()) as it:
+                    for entry in it:
+                        if entry.stat(follow_symlinks=False).st_uid not in (uid, 0):
+                            return False
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+        except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
             raise IncompleteTreeError(f"cannot verify ownership below {path}") from exc
         return True
 
@@ -100,6 +106,26 @@ class LocalFileSystem:
     def free_bytes(self, path: str) -> int:
         st = os.statvfs(path)
         return st.f_bavail * st.f_frsize
+
+    def used_percent(self, path: str) -> float:
+        st = os.statvfs(path)
+        used = st.f_blocks - st.f_bfree
+        return 100.0 * used / (used + st.f_bavail)
+
+    def records_every_read(self, path: str, mountinfo: str = "/proc/self/mountinfo") -> bool:
+        """The kernel prints `relatime` or `noatime` for every other mode; an unreadable table answers False."""
+        options, best = "relatime", ""
+        try:
+            with open(mountinfo, encoding="utf-8") as handle:
+                for line in handle:
+                    fields = line.split()
+                    point = _OCTAL.sub(lambda m: chr(int(m.group(1), 8)), fields[4])
+                    # `>=`: a later mount on the same point covers the earlier one.
+                    if (path == point or path.startswith(point.rstrip("/") + "/")) and len(point) >= len(best):
+                        options, best = fields[5], point
+        except OSError:
+            return False
+        return not {"relatime", "noatime"} & set(options.split(","))
 
     def resolve(self, path: str) -> str:
         return os.path.realpath(path)
@@ -166,6 +192,7 @@ class LocalFileSystem:
         Hardlinked files are counted once (uv and npm caches hardlink heavily).
         """
         size, newest_m, newest_a, has_socket = 0, 0.0, 0.0, False
+        now = time.time()
         seen: set[tuple[int, int]] = set()
         stack: list[tuple[str, bool]] = [(path, False)]
         while stack:
@@ -181,11 +208,11 @@ class LocalFileSystem:
             except PermissionError as exc:
                 raise IncompleteTreeError(f"cannot stat candidate tree entry: {current}") from exc
             is_dir = stat.S_ISDIR(st.st_mode)
-            newest_m = max(newest_m, st.st_mtime)
+            newest_m = max(newest_m, _plausible(st.st_mtime, st.st_ctime, now))
             has_socket = has_socket or stat.S_ISSOCK(st.st_mode)
             if stat.S_ISREG(st.st_mode):
                 if not in_git_dir and os.path.basename(current) not in GIT_METADATA_FILES:
-                    newest_a = max(newest_a, st.st_atime)
+                    newest_a = max(newest_a, _plausible(st.st_atime, st.st_ctime, now))
                 if st.st_nlink > 1:
                     if (st.st_dev, st.st_ino) in seen:
                         continue

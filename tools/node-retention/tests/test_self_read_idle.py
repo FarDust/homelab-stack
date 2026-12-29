@@ -24,7 +24,7 @@ from node_retention.adapters.local import LocalFileSystem
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.skip_summary import reason_class, summarize
 from node_retention.domain.models import Skipped
-from tests.fakes import FakeDocker, FakeJobs, FakeLedger, FakeProcs, make_settings
+from tests.fakes import FakeDocker, FakeEvidence, FakeJobs, FakeLedger, FakeProcs, make_settings
 from tests.test_shm_custody import _git
 
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="atime and O_NOATIME semantics are Linux")
@@ -250,7 +250,7 @@ def _ports(procs: FakeProcs | None = None, docker: FakeDocker | None = None, row
         docker=docker or FakeDocker(),
         clock=WallClock(),
         jobs=FakeJobs(FakeLedger(rows or [])),
-        custody=GitCustody(),
+        evidence=FakeEvidence(), custody=GitCustody(),
     )
 
 
@@ -295,7 +295,9 @@ def test_a_container_mount_keeps_the_idle_tree(atime_dir: Path) -> None:
 def test_a_recent_write_or_work_tree_read_keeps_the_idle_tree(atime_dir: Path) -> None:
     tree = _pushed_job_tree(atime_dir, "lane-a")
     log = tree / "src" / "out" / "build.log"
-    kept = "no ledger lane owns it; kept until the 24 h ceiling"
+    # The host's own mount decides: 25 h where it records one read a day.
+    hours = 24 if LocalFileSystem().records_every_read(str(tree)) else 25
+    kept = f"no ledger lane owns it; kept until the {hours} h ceiling"
     os.utime(log, (time.time(), time.time() - OLD))  # read just now
     assert _reason(_planner(atime_dir, _ports()).build_shm(), tree) == kept
     _age_everything(tree, OLD)

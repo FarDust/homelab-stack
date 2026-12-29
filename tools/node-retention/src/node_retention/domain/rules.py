@@ -79,7 +79,7 @@ def contains_mount(path: str, mount_points: set[str]) -> bool:
 # Job-ledger events after which a job no longer runs. Every other last event (start, deferred, note) means
 # the job may still be running or about to create its scratch.
 FINISHED_EVENTS = frozenset({"end", "refused"})
-_PATH_FIELDS = ("where_fs", "where", "workdir")
+JOB_PATH_FIELDS = ("where_fs", "where", "workdir", "tmpdir")
 # `LANES_WHO` defaults that name no lane: every job without a lane id shared them, so one waiting job kept every
 # other job's trees. They are not owners.
 PLACEHOLDER_LANES = frozenset({"unspecified", ""})
@@ -179,11 +179,28 @@ def running_job_paths(rows: list[dict[str, object]], is_alive: Callable[[int], b
         pid = row.get("pid")
         if isinstance(pid, int) and not is_alive(pid):
             continue
-        for field in _PATH_FIELDS:
+        for field in JOB_PATH_FIELDS:
             value = row.get(field)
             if isinstance(value, str) and value.startswith("/"):
                 held.add(posixpath.normpath(value))
     return held
+
+
+def unfinished_job_texts(rows: list[dict[str, object]], is_alive: Callable[[int], bool]) -> list[str]:
+    """Every text of the jobs that run or wait for admission: they may name an image they are about to start."""
+    last: dict[str, list[dict[str, object]]] = {}
+    for row in rows:
+        job_id = row.get("id")
+        # A note may come from another, finished process; it says nothing about the job.
+        if isinstance(job_id, str) and job_id and row.get("event") != "note":
+            last.setdefault(job_id, []).append(row)
+    texts: list[str] = []
+    for job in last.values():
+        pid = job[-1].get("pid")
+        if job[-1].get("event") in FINISHED_EVENTS or (isinstance(pid, int) and not is_alive(pid)):
+            continue
+        texts += [value for row in job for value in row.values() if isinstance(value, str)]
+    return texts
 
 
 def job_lanes(rows: list[dict[str, object]], is_alive: Callable[[int], bool]) -> tuple[set[str], set[str]]:

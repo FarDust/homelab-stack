@@ -413,6 +413,48 @@ groups:
       summary: "Last retention prune on {{ $labels.host }} had failed entries"
       description: "At least one entry of the last retention manifest on {{ $labels.host }} has outcome failed. Read the manifest for the path and error."
 
+  - alert: NodeRetentionDockerStillFull
+    expr: node_retention_apply_docker_used_percent >= on (host) node_retention_docker_pressure_percent
+    for: 15m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Docker's disk on {{ $labels.host }} is still {{ $value | printf \"%.0f\" }}% full after cleaning"
+      description: "The last retention run on {{ $labels.host }} finished and Docker's filesystem is still above the pressure level. The cleaning may be incomplete: read the skip and failure reasons in the last manifest first (I/O pressure, stale feed, short watch). What is then left is protected or in use: retained tags, local builds and volumes need a decision or an owner."
+
+  - alert: NodeRetentionApplyStale
+    expr: time() - node_retention_apply_last_run_timestamp_seconds > 8 * 3600
+    for: 10m
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Retention prune on {{ $labels.host }} has not run"
+      description: "The prune runs every 6 hours and has completed no run for more than 8 hours on {{ $labels.host }}. Check node-retention-apply timer and service; a healthy guard does not prove it."
+
+  # A node whose guard reports but whose prune never completed has no timestamp to grow old.
+  - alert: NodeRetentionApplyNeverRan
+    expr: node_retention_docker_used_percent unless on (host) node_retention_apply_last_run_timestamp_seconds
+    for: 8h
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Retention prune on {{ $labels.host }} has never completed"
+      description: "The guard on {{ $labels.host }} reports, but no full prune has completed for 8 hours. Check node-retention-apply timer and service."
+
+  # The producer runs on a workstation that may be off overnight, so only a full day without it is a fault.
+  - alert: NodeRetentionServiceFeedStale
+    expr: node_retention_service_feed_ok == 0
+    for: 24h
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "The service image list on {{ $labels.host }} is stale"
+      description: "Retention on {{ $labels.host }} has had no fresh list of service images for a day, so it removes no tagged image. Check the publish-service-images task of tools/open-prs-feed on its producer host."
+
   # Applied rclone volume options (scripts/rclone_volume_limits.py). See docs/adr/rclone_cache_disk_budget_adr.md.
   - alert: RcloneVolumeLimitsNotApplied
     expr: rclone_volume_limits_mismatch == 1
@@ -724,6 +766,75 @@ groups:
     annotations:
       summary: "Grafana is down, so its alerts are not being sent"
       description: "Prometheus has not scraped Grafana for 5 minutes. Grafana sends the login and disk alerts to the broadcast channel."
+
+# OpenBao seal state and what it does to the Trust Agent, whose /health is liveness only and stays 200 while every custody
+# route answers 502. As decided in docs/adr/openbao_auto_unseal_adr.md
+- name: openbao-seal
+  interval: 15s
+  rules:
+  # 1 unsealed, 0 sealed (the probe asks for sealedcode=299), -1 unknown: no fresh answer from the store itself.
+  - record: openbao_seal:probe:state
+    expr: |
+      label_replace(
+        max(probe_success{job="blackbox",probe="openbao_seal"} == 1)
+        or 0 * max(probe_http_status_code{job="blackbox",probe="openbao_seal"} == 299)
+        or vector(-1),
+        "probe", "openbao_seal", "", ""
+      )
+  # The same, but a store last seen sealed stays 0 through unknown answers for up to 10 minutes: only an unsealed answer clears it.
+  # The rule reads its own previous value, so keep it after openbao_seal:probe:state.
+  - record: openbao_seal:held:state
+    expr: |
+      openbao_seal:probe:state >= 0
+      or 0 * (
+        openbao_seal:probe:state
+        and on () openbao_seal:held:state == 0
+        and on () count_over_time((openbao_seal:probe:state == 0)[10m:15s]) > 0
+      )
+      or openbao_seal:probe:state
+  # 1 consistent, 0 the Trust Agent reports healthy over a sealed store, -1 its health route fails or is not probed.
+  - record: trust_agent:custody:state
+    expr: |
+      label_replace(
+        0 * (max(probe_success{job="blackbox",probe="trust_agent_health"}) == 1 and on () openbao_seal:held:state == 0)
+        or -1 * max(absent(probe_success{job="blackbox",probe="trust_agent_health"}))
+        or (vector(-1) and on () max(probe_success{job="blackbox",probe="trust_agent_health"}) == 0)
+        or vector(1),
+        "probe", "trust_agent_health", "", ""
+      )
+
+  - alert: OpenBaoSealed
+    expr: openbao_seal:held:state == 0
+    for: 1m
+    labels:
+      severity: critical
+      tier: core
+    annotations:
+      summary: "OpenBao is sealed"
+      description: "The store has answered as sealed for more than 1 minute, so every credential read through the Trust Agent fails. Unseal it with the canonical command, then look for the task restart that caused it."
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+
+  - alert: TrustAgentHealthyStoreSealed
+    expr: trust_agent:custody:state == 0
+    for: 1m
+    labels:
+      severity: critical
+      tier: core
+    annotations:
+      summary: "The Trust Agent reports healthy while OpenBao is sealed"
+      description: "Its health route answers 200 but custody routes answer 502. Restarting the Trust Agent does not help: unseal OpenBao."
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+
+  - alert: OpenBaoSealUnknown
+    expr: openbao_seal:probe:state == -1 or trust_agent:custody:state == -1
+    for: 5m
+    labels:
+      severity: warning
+      tier: core
+    annotations:
+      summary: "Seal state is unknown: {{ $labels.probe }}"
+      description: "No usable answer for 5 minutes. The store or its route is down, or the blackbox exporter or its private targets are missing."
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
 
 # One statement holding a sustained share of the shared PostgreSQL's backend time. On 2026-12-08 a recurring
 # anti-join over a growing mailbox table held about 0.28 s/s, roughly 75 % of all statement time.

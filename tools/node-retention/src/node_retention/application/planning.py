@@ -2,70 +2,31 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from node_retention.application.build_outputs import BuildOutputPolicy, UnobservedBuildOutputs
+from node_retention.application.build_outputs import BuildOutputPolicy
 from node_retention.application.floor_step_down import FloorStepDown
+from node_retention.application.image_retention import UnusedImagePolicy, under_pressure
+from node_retention.application.planning_types import (
+    Ports,
+    UnknownPullRequests,
+    UnobservedCustody,
+    UnobservedProvenance,
+)
 from node_retention.application.pytest_scratch import PytestScratchPolicy
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.application.shm_trees import ShmTreePolicy
+from node_retention.application.stopped_tasks import stopped_task_candidates
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
-from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
-from node_retention.domain.models import Candidate, Category, OwnerNotice, Plan, Skipped, TreeProvenance
-from node_retention.domain.ports import (
-    BuildOutputs,
-    Clock,
-    Docker,
-    FileSystem,
-    JobLedger,
-    OpenPullRequests,
-    Processes,
-    SourceCustody,
-    TreeProvenanceProbe,
-)
-from node_retention.domain.rules import OpenPrs, in_use, is_within, matches_any, name_matches_any
+from node_retention.domain.errors import IncompleteTreeError, TaskLookupError
+from node_retention.domain.models import DOCKER_ACTIONS, Candidate, Category, DanglingImage, OwnerNotice, Plan, Skipped
+from node_retention.domain.rules import in_use, is_within, matches_any, name_matches_any
+
+__all__ = ["Planner", "Ports", "UnknownPullRequests", "UnobservedCustody", "UnobservedProvenance"]
 
 HOUR = 3600.0
 DAY = 86400.0
-
-
-class UnknownPullRequests:
-    """Default answer when nothing reports open PRs: unknown, so every PR-tied dir is kept by the step-down."""
-
-    def open_prs(self) -> OpenPrs | None:
-        return None
-
-
-class UnobservedCustody:
-    """Default when no custody adapter is wired: custody is unknown, so no tmpfs tree is ever a candidate.
-
-    The production composition root (`cli._ports`) wires `GitCustody`; `tests/test_shm_custody.py` pins that wiring.
-    """
-
-    def unpreserved_work(self, path: str) -> str | None:
-        raise SourceCustodyUnknownError("no source custody adapter is configured")
-
-
-class UnobservedProvenance:
-    """Default when no provenance adapter is wired: unknown, so the step-down never takes a ci-job dir."""
-
-    def inspect(self, path: str) -> TreeProvenance:
-        raise SourceCustodyUnknownError("no tree provenance adapter is configured")
-
-
-@dataclass(frozen=True)
-class Ports:
-    fs: FileSystem
-    procs: Processes
-    docker: Docker
-    clock: Clock
-    jobs: JobLedger
-    prs: OpenPullRequests = field(default_factory=UnknownPullRequests)
-    custody: SourceCustody = field(default_factory=UnobservedCustody)
-    provenance: TreeProvenanceProbe = field(default_factory=UnobservedProvenance)
-    outputs: BuildOutputs = field(default_factory=UnobservedBuildOutputs)
 
 
 class Planner:
@@ -181,7 +142,7 @@ class Planner:
 
     def _on_root(self, cand: Candidate) -> bool:
         """True when deleting `cand` frees space on the floor's filesystem (same `st_dev` as `root_mount`)."""
-        if cand.action in ("docker_image_prune", "docker_builder_prune"):
+        if cand.action in DOCKER_ACTIONS:
             return self._docker_on_root()
         return self._path_on_root(cand.path)
 
@@ -203,17 +164,20 @@ class Planner:
         return self._docker_root_on_root
 
     def _root_bytes(self) -> int:
-        return sum(c.size_bytes for c in self.candidates if self._on_root(c))
+        # Tagged images share layers and may be skipped on I/O pressure: their sizes promise nothing to the floor.
+        firm = (c for c in self.candidates if c.action != "docker_image_remove")
+        return sum(c.size_bytes for c in firm if self._on_root(c))
 
     # -- selection helpers -------------------------------------------------------------
 
     def _gate(
-        self, path: str, category: Category, min_age_s: float, reason: str, idle_s: float | None = None
+        self, path: str, category: Category, min_age_s: float, reason: str, idle_s: float | None = None,
+        read_limit_s: float | None = None,
     ) -> Candidate | None:
         """Return a candidate when `path` is old enough, idle, unprotected and not in use.
 
         `min_age_s` applies to the newest write; `idle_s` (default: the policy's idle window) to the newest
-        read or write. The reason a path is kept is recorded in `skipped`.
+        read or write. Past `read_limit_s` without a write, reads no longer count. The reason a path is kept is recorded in `skipped`.
         """
         p, s = self._p, self._s
         if not p.fs.exists(path):
@@ -243,6 +207,8 @@ class Planner:
             reason_text = f"written {age / HOUR:.1f} h ago, gate {min_age_s / HOUR:.0f} h"
             self.skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=reason_text))
             return None
+        if read_limit_s is not None and age >= max(read_limit_s, idle_gate):
+            idle = age  # only reads are recent, and a scan of the node makes those
         if idle < idle_gate:
             reason_text = f"used {idle / HOUR:.1f} h ago, gate {idle_gate / HOUR:.0f} h"
             self.skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=reason_text))
@@ -281,6 +247,8 @@ class Planner:
         for path in self._children(s.ci_root.as_posix()):
             if name_matches_any(PurePosixPath(path).name, s.evidence_globs):
                 self._add(self._gate(path, Category.EVIDENCE, gate, reason))
+        for path in self._children(s.shm_evidence_dir.as_posix()):
+            self._add(self._gate(path, Category.EVIDENCE, gate, reason))
         for path in self._children((s.ci_root / "jra").as_posix()):
             if "evidence" in PurePosixPath(path).name:
                 self._add(self._gate(path, Category.EVIDENCE, gate, reason))
@@ -410,8 +378,11 @@ class Planner:
                 gained_floor += cand.size_bytes if self._path_on_root(path) else 0
         return used
 
+    def _untagged_age(self, image: DanglingImage) -> float:
+        return 0.0 if image.placed_at is None else max(0.0, self._now - image.placed_at)
+
     def _docker(self, *, root_only: bool = False) -> None:
-        d, days = self._p.docker, self._s.docker_build_cache_days
+        d = self._p.docker
         # A drifted or missing protected image blocks every image prune and is reported as a failure.
         self._image_violations = protected_image_violations(self._s, d)
         if root_only and not self._docker_on_root():
@@ -423,6 +394,7 @@ class Planner:
                 )
             )
             return
+        pressure = under_pressure(self._s, self._p)
         dangling = d.dangling_images()
         if self._image_violations:
             for line in self._image_violations:
@@ -432,6 +404,16 @@ class Planner:
                     )
                 )
         else:
+            old = [row for row in dangling if self._untagged_age(row) >= self._s.image_untagged_hours * 3600]
+            self.skipped.extend(
+                Skipped(
+                    path=f"docker:image:{row.image_id}",
+                    size_bytes=row.size_bytes,
+                    reason=f"untagged image stored less than {self._s.image_untagged_hours:g} h ago, or at an unknown time",
+                )
+                for row in dangling
+                if row not in old
+            )
             self.candidates.extend(
                 Candidate(
                     category=Category.DOCKER_IMAGES,
@@ -439,11 +421,20 @@ class Planner:
                     path=f"docker:image:{row.image_id}",
                     image_id=row.image_id,
                     size_bytes=row.size_bytes,
-                    age_seconds=0,
+                    age_seconds=self._untagged_age(row),
                     reason="dangling images, not referenced by any container (size is an upper bound; layers may be shared)",
                 )
-                for row in dangling
+                for row in old
             )
+            policy = UnusedImagePolicy(self._s, self._p, self.skipped, self._now, pressure=pressure)
+            self.candidates.extend(policy.candidates())
+        try:
+            stopped, kept = stopped_task_candidates(self._s, self._p, self._now)
+        except TaskLookupError as exc:
+            stopped, kept = [], [Skipped(path="docker:stopped-tasks", size_bytes=0, reason=str(exc))]
+        self.candidates.extend(stopped)
+        self.skipped.extend(kept)
+        days = self._s.docker_build_cache_pressure_days if pressure else self._s.docker_build_cache_days
         cache = d.build_cache_reclaimable()
         if cache > 0:
             self.candidates.append(

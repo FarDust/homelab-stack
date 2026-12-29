@@ -22,7 +22,13 @@ class Category(StrEnum):
     CI_JOB = "ci-job-ended"
     BUILD_OUTPUT = "build-output"
     DOCKER_IMAGES = "docker-dangling-images"
+    DOCKER_UNUSED_IMAGES = "docker-unused-images"
     DOCKER_BUILD_CACHE = "docker-build-cache"
+    DOCKER_STOPPED_TASKS = "docker-stopped-tasks"
+
+
+# Actions whose bytes live on the filesystem of Docker's data root.
+DOCKER_ACTIONS = ("docker_image_prune", "docker_image_remove", "docker_builder_prune", "docker_container_remove")
 
 
 class TreeStats(BaseModel):
@@ -60,6 +66,8 @@ class DanglingImage(BaseModel):
 
     image_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     size_bytes: int = Field(ge=0, strict=True)
+    # When this node stored it; None = cannot be read, which keeps it.
+    placed_at: float | None = None
 
 
 class Candidate(BaseModel):
@@ -69,7 +77,13 @@ class Candidate(BaseModel):
 
     category: Category
     action: Literal[
-        "remove_path", "prune_stale_files", "prune_build_output", "docker_image_prune", "docker_builder_prune"
+        "remove_path",
+        "prune_stale_files",
+        "prune_build_output",
+        "docker_image_prune",
+        "docker_image_remove",
+        "docker_builder_prune",
+        "docker_container_remove",
     ]
     path: str
     size_bytes: int = Field(ge=0)
@@ -80,11 +94,16 @@ class Candidate(BaseModel):
     # atimes). When set, apply skips the path only on activity newer than this, not on the idle window.
     activity_baseline_ts: float | None = None
     cache_marker: CacheMarker | None = None
+    # Whole tmpfs trees: copy the evidence files to disk first; a failed copy keeps the tree.
+    save_evidence: bool = False
     # `prune_build_output` only: the exact paths to remove below `path`, and the artifacts that stay.
     removals: list[str] = Field(default_factory=list)
     kept: list[str] = Field(default_factory=list)
     # Only an exact image from the plan may be removed. Old aggregate manifests have no ID and are read-only.
     image_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    # `docker_image_remove` only: every tag the image had when planned, and the registry digests to pull it again.
+    image_refs: list[str] = Field(default_factory=list)
+    image_digests: list[str] = Field(default_factory=list)
 
 
 class OutputPartition(BaseModel):
@@ -177,6 +196,7 @@ class Outcome(StrEnum):
     SKIPPED_MISSING = "skipped-missing"
     SKIPPED_RUNNING_JOB = "skipped-running-job"
     SKIPPED_UNSAFE = "skipped-unsafe-path"
+    SKIPPED_IO_PRESSURE = "skipped-io-pressure"
     SKIPPED_UNPRESERVED_SOURCE = "skipped-unpreserved-source"
     SKIPPED_UNREPRODUCIBLE_SOURCE = "skipped-unreproducible-source"
     FAILED = "failed"

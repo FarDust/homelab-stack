@@ -26,7 +26,7 @@ from node_retention.domain.models import Candidate, Category, Skipped, TreeStats
 from node_retention.domain.rules import pytest_run_pid
 
 if TYPE_CHECKING:
-    from node_retention.application.planning import Ports
+    from node_retention.application.planning_types import Ports
 
 HOUR = 3600.0
 MINUTE = 60.0
