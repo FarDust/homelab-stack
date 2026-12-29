@@ -10,7 +10,8 @@ its directory on purpose (`retention=failed`), and a killed or out-of-space run 
 1. `run-<pid>-<random>` whose pid is dead goes `pytest_scratch_dead_hours` (2 h) after its last use;
 2. while the root holds more than `pytest_scratch_cap_gib`, dead ones go oldest first once idle for
    `pytest_scratch_cap_min_idle_minutes`;
-3. a live pid keeps its directory, and any other name is never a candidate (its owner is unknown).
+3. a live pid keeps its directory, and any other name is never a candidate (its owner is unknown); on a volume of its own
+   neither is read, and what the volume uses counts toward the cap.
 """
 
 from __future__ import annotations
@@ -52,29 +53,32 @@ class PytestScratchPolicy:
         s, p = self._s, self._p
         chosen: list[Candidate] = []
         waiting: list[tuple[str, TreeStats, int]] = []  # dead but too recent for rule 1, eligible for rule 2
-        total = 0
+        volume = root in p.fs.mount_points()
+        total = p.fs.used_bytes(root) if volume else 0
         for path in p.fs.children(root):
             if not p.fs.exists(path):
+                continue
+            pid = pytest_run_pid(PurePosixPath(path).name)
+            kept: str | None = None
+            if pid is None:
+                kept = "not a pytest run directory; owner unknown"
+            elif p.fs.resolve(path) != path:
+                kept = "a symlink, not a run directory"
+            elif p.procs.is_alive(pid):
+                kept = f"pytest pid {pid} is alive"
+            # A kept directory is not read when the volume's own counter gives the total: it can hold a whole tool cache.
+            if kept is not None and volume:
+                self._skipped.append(Skipped(path=path, size_bytes=0, reason=f"{kept}; size not read"))
                 continue
             try:
                 st = p.fs.stats(path)
             except IncompleteTreeError as exc:
                 self._skipped.append(unobserved_skip(path, exc))
                 continue
-            total += st.size_bytes
-            pid = pytest_run_pid(PurePosixPath(path).name)
-            if pid is None:
-                self._skipped.append(
-                    Skipped(path=path, size_bytes=st.size_bytes, reason="not a pytest run directory; owner unknown")
-                )
-                continue
-            if p.fs.resolve(path) != path:
-                self._skipped.append(
-                    Skipped(path=path, size_bytes=st.size_bytes, reason="a symlink, not a run directory")
-                )
-                continue
-            if p.procs.is_alive(pid):
-                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=f"pytest pid {pid} is alive"))
+            if not volume:
+                total += st.size_bytes
+            if kept is not None or pid is None:
+                self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=kept or "owner unknown"))
                 continue
             skips_before = len(self._skipped)
             cand = self._gate(

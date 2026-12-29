@@ -107,6 +107,10 @@ class LocalFileSystem:
         st = os.statvfs(path)
         return st.f_bavail * st.f_frsize
 
+    def used_bytes(self, path: str) -> int:
+        st = os.statvfs(path)
+        return (st.f_blocks - st.f_bfree) * st.f_frsize
+
     def used_percent(self, path: str) -> float:
         st = os.statvfs(path)
         used = st.f_blocks - st.f_bfree

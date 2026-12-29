@@ -29,6 +29,7 @@ class FakeFs:
         self.root_free = root_free
         self.changed: dict[str, float] = {}  # change time of a path, when later than its write
         self.used = 50.0
+        self.volume_used: dict[str, int] = {}
         self.strict_atime = True
         self.foreign: set[str] = set()  # trees that hold files of a third user
         self.removed: list[str] = []
@@ -134,6 +135,9 @@ class FakeFs:
 
     def free_bytes(self, path: str) -> int:
         return self.root_free
+
+    def used_bytes(self, path: str) -> int:
+        return self.volume_used[path]
 
     def used_percent(self, path: str) -> float:
         return self.used

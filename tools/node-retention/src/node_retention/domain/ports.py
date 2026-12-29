@@ -43,6 +43,10 @@ class FileSystem(Protocol):
 
     def free_bytes(self, path: str) -> int: ...
 
+    def used_bytes(self, path: str) -> int:
+        """Bytes used on the filesystem holding `path`, from its own counters."""
+        ...
+
     def used_percent(self, path: str) -> float:
         """Share of the filesystem holding `path` that is used, as `df` shows it."""
         ...
