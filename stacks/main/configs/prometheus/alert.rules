@@ -1041,6 +1041,15 @@ groups:
     annotations:
       summary: "ci-dispatch: a job has waited more than two hours while a node is present"
       description: "No present node can or will take it. Compare its needs with the worker profiles: ci-dispatch jobs, then show <id>."
+  - alert: CiDispatchJobUnplaceable
+    expr: max(ci_dispatch_unplaceable_jobs) > 0
+    for: 15m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "ci-dispatch: no known node can take a waiting job"
+      description: "Usually a toolchain or node name that no worker profile has, or more memory than any node allows. ci-dispatch jobs, then show <id>; the job ends as lost after 24 hours."
   - alert: CiDispatchNoNode
     expr: max(ci_dispatch_jobs{state="queued"}) > 0 and on() min(ci_dispatch_node_seen_age_seconds) > 600
     for: 5m
