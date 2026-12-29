@@ -3,6 +3,7 @@
 ## Monitoring and logging
 
 - [Supabase analytics stays on a stable node](adr/stable_node_analytics_adr.md)
+- [Monitoring intervals](adr/monitoring_intervals_adr.md): how often Prometheus reads cAdvisor, Traefik and itself, and why a rate window holds at least four readings
 - [Minecraft keeps a higher CPU weight than test containers](adr/minecraft_cpu_weight_adr.md)
 - [Neo4j starts as its own user](adr/neo4j_non_root_start_adr.md)
 - [Traefik OAuth query credential redaction](adr/traefik_oauth_log_redaction_adr.md): sanitize access telemetry before persistent queues and Loki ingestion.
