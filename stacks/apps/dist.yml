@@ -47,7 +47,8 @@ services:
         reservations:
           memory: 16M
         limits:
-          memory: 64M
+          # Holds the served APKs in page cache; see docs/adr/app_distribution_internal_adr.md (memory).
+          memory: 256M
           cpus: '1.0'
       restart_policy:
         condition: any
