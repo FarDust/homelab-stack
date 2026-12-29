@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 0.7.1: Raise the app-distribution web memory limit to 256 MiB so served APKs stay in page cache instead of being re-read from disk on every range of a download.
+
 - 0.7.0: Wire bucket-scoped original storage and a deployment-selected exact web sync origin. Set the new environment values and provision the external secret pair before deployment.
 
 - Allow the GPU parent to select an owner-qualified immutable local adapter image through a typed dark deployment command, retaining the existing registry image for rollback. Raise the CPU worker's scheduling reservation to 10 GiB after the measured native synthetic peak. See the [private region worker ADR](docs/adr/comfyui_private_cpu_region_worker_adr.md).
