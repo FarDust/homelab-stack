@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.1
+
+- Fix: on a pytest scratch volume, directories that can never be removed (another name, a link, a live run) are no longer
+  read. One unknown directory with a copied tool cache made every 10-minute `shm-gc` run read tens of thousands of files. The
+  cap now uses what the volume itself reports as used.
+
 ## 0.24.0
 
 - tmpfs: `NODE_RETENTION_SHM_RELEASE` names finished `pc-full-*` trees that a person released after storing their commits and
