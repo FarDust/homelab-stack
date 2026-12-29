@@ -5,13 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from node_retention.application.build_outputs import UnobservedBuildOutputs
-from node_retention.domain.errors import SourceCustodyUnknownError
+from node_retention.domain.errors import EvidenceNotSavedError, SourceCustodyUnknownError
 from node_retention.domain.images import ServiceImages
 from node_retention.domain.models import TreeProvenance
 from node_retention.domain.ports import (
     BuildOutputs,
     Clock,
     Docker,
+    EvidenceStore,
     FileSystem,
     IoPressure,
     JobLedger,
@@ -39,6 +40,13 @@ class UnobservedCustody:
 
     def unpreserved_work(self, path: str) -> str | None:
         raise SourceCustodyUnknownError("no source custody adapter is configured")
+
+
+class UnsavedEvidence:
+    """Default when no evidence store is wired: nothing can be saved, so no whole tmpfs tree is removed."""
+
+    def save(self, tree: str) -> str | None:
+        raise EvidenceNotSavedError("no evidence store is configured")
 
 
 class UnobservedProvenance:
@@ -78,3 +86,4 @@ class Ports:
     outputs: BuildOutputs = field(default_factory=UnobservedBuildOutputs)
     services: ServiceImageFeed = field(default_factory=UnknownServiceImages)
     pressure: IoPressure = field(default_factory=UnobservedIoPressure)
+    evidence: EvidenceStore = field(default_factory=UnsavedEvidence)

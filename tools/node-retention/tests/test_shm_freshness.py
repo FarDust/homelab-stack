@@ -21,6 +21,7 @@ from tests.fakes import (
     FakeClock,
     FakeCustody,
     FakeDocker,
+    FakeEvidence,
     FakeFs,
     FakeJobs,
     FakeLedger,
@@ -38,7 +39,7 @@ def collection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     publisher = FakePublisher()
     ports = Ports(
         fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(),
-        jobs=FakeJobs(ledger), custody=FakeCustody(),
+        jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody(),
     )
     monkeypatch.setattr(cli, "_settings", lambda: settings)
     monkeypatch.setattr(cli, "_ports", lambda _: ports)

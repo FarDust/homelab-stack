@@ -7,7 +7,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from node_retention.config import GIB, Settings
-from node_retention.domain.errors import LedgerUnreadableError
+from node_retention.domain.errors import EvidenceNotSavedError, LedgerUnreadableError
 from node_retention.domain.images import ImageRecord, ServiceImages
 from node_retention.domain.models import DanglingImage, StaleFiles, TreeProvenance, TreeStats
 from node_retention.domain.rules import OpenPrs
@@ -263,6 +263,20 @@ class FakePrs:
 
     def open_prs(self) -> OpenPrs | None:
         return None if self.value is None else OpenPrs(frozenset(self.value), self.by_repo, self.repos)
+
+
+class FakeEvidence:
+    """EvidenceStore port: records what was saved; trees in `fails` cannot be saved."""
+
+    def __init__(self, fails: set[str] | None = None) -> None:
+        self.fails = fails or set()
+        self.saved: list[str] = []
+
+    def save(self, tree: str) -> str | None:
+        if tree in self.fails:
+            raise EvidenceNotSavedError("no space")
+        self.saved.append(tree)
+        return f"/evidence{tree}"
 
 
 class FakeCustody:

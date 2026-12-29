@@ -170,12 +170,13 @@ class Planner:
     # -- selection helpers -------------------------------------------------------------
 
     def _gate(
-        self, path: str, category: Category, min_age_s: float, reason: str, idle_s: float | None = None
+        self, path: str, category: Category, min_age_s: float, reason: str, idle_s: float | None = None,
+        read_limit_s: float | None = None,
     ) -> Candidate | None:
         """Return a candidate when `path` is old enough, idle, unprotected and not in use.
 
         `min_age_s` applies to the newest write; `idle_s` (default: the policy's idle window) to the newest
-        read or write. The reason a path is kept is recorded in `skipped`.
+        read or write. Past `read_limit_s` without a write, reads no longer count. The reason a path is kept is recorded in `skipped`.
         """
         p, s = self._p, self._s
         if not p.fs.exists(path):
@@ -205,6 +206,8 @@ class Planner:
             reason_text = f"written {age / HOUR:.1f} h ago, gate {min_age_s / HOUR:.0f} h"
             self.skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=reason_text))
             return None
+        if read_limit_s is not None and age >= max(read_limit_s, idle_gate):
+            idle = age  # only reads are recent, and a scan of the node makes those
         if idle < idle_gate:
             reason_text = f"used {idle / HOUR:.1f} h ago, gate {idle_gate / HOUR:.0f} h"
             self.skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=reason_text))
@@ -243,6 +246,8 @@ class Planner:
         for path in self._children(s.ci_root.as_posix()):
             if name_matches_any(PurePosixPath(path).name, s.evidence_globs):
                 self._add(self._gate(path, Category.EVIDENCE, gate, reason))
+        for path in self._children(s.shm_evidence_dir.as_posix()):
+            self._add(self._gate(path, Category.EVIDENCE, gate, reason))
         for path in self._children((s.ci_root / "jra").as_posix()):
             if "evidence" in PurePosixPath(path).name:
                 self._add(self._gate(path, Category.EVIDENCE, gate, reason))

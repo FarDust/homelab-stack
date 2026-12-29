@@ -44,6 +44,10 @@ class PartialPruneError(IncompleteTreeError):
         self.removed_path_bytes_hex = tuple(removed_path_bytes_hex)
 
 
+class EvidenceNotSavedError(RetentionError):
+    """The evidence of a tmpfs tree could not be copied to disk, so the tree stays."""
+
+
 class SourceCustodyUnknownError(RetentionError):
     """Whether a tree holds source work kept nowhere else could not be determined: keep the tree."""
 

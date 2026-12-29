@@ -20,6 +20,7 @@ from node_retention.domain.models import Candidate, Category, Outcome, Plan
 from tests.fakes import (
     FakeCustody,
     FakeDocker,
+    FakeEvidence,
     FakeJobs,
     FakeLedger,
     FakeProcs,
@@ -319,7 +320,7 @@ def test_step_down_taking_the_job_dir_replaces_its_build_output(tmp_path: Path) 
     world = World(tmp_path, root_free_floor_gib=1024.0 * 1024, floor_step_days=[1.0], root_mount=tmp_path)
     project = world.project()
     world.jobs.job_rows = [{"id": "j1", "event": "end", "where": str(project), "ts": "2020-01-01T00:00:00Z"}]
-    world.ports = replace(world.ports, provenance=FakeProvenance(), custody=FakeCustody())
+    world.ports = replace(world.ports, provenance=FakeProvenance(), evidence=FakeEvidence(), custody=FakeCustody())
     paths = [(c.category, c.path) for c in world.plan().candidates]
     assert paths == [(Category.CI_JOB, str(project))]
 

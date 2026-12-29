@@ -79,6 +79,15 @@ class FileSystem(Protocol):
         ...
 
 
+class EvidenceStore(Protocol):
+    def save(self, tree: str) -> str | None:
+        """Copy the evidence files of `tree` to disk and return where, or None when it holds none.
+
+        Raises `EvidenceNotSavedError` when the copy cannot be proven; the caller then keeps the tree.
+        """
+        ...
+
+
 class Processes(Protocol):
     def open_paths(self) -> set[str]:
         """Observed process paths; raise if a reference cannot be inspected due to permissions."""
