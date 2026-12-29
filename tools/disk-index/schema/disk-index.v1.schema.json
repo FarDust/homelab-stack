@@ -212,6 +212,11 @@
           "type": "string"
         },
         {
+          "const": "filesystem_changed",
+          "description": "The root is not on the filesystem it was indexed on: the disk is not mounted, or it is another one. The index\nkeeps what it knows and calls it stale.",
+          "type": "string"
+        },
+        {
           "const": "index_unusable",
           "description": "The index file is damaged, of another version or of another program.",
           "type": "string"
@@ -264,6 +269,9 @@
         "path": {
           "$ref": "#/$defs/PathName"
         },
+        "protection": {
+          "$ref": "#/$defs/Protection"
+        },
         "size_bytes": {
           "format": "int64",
           "type": "integer"
@@ -277,7 +285,8 @@
         "allocated_bytes",
         "size_bytes",
         "mtime",
-        "atime"
+        "atime",
+        "protection"
       ],
       "type": "object"
     },
@@ -316,13 +325,22 @@
       "type": "object"
     },
     "ListingState": {
-      "enum": [
-        "listed",
-        "pending",
-        "denied",
-        "failed"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "listed",
+            "pending",
+            "denied",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other_filesystem",
+          "description": "Another filesystem starts here, such as a btrfs subvolume. It was not entered.",
+          "type": "string"
+        }
+      ]
     },
     "PathName": {
       "description": "A path is bytes. `text` is absent when they are not UTF-8; `base64` is always there.",
@@ -342,11 +360,91 @@
       ],
       "type": "object"
     },
+    "Protection": {
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PathName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The protected root, model folder or file that decides it."
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProtectionRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ProtectionState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "ProtectionRule": {
+      "oneOf": [
+        {
+          "enum": [
+            "model_weights",
+            "world_or_save"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "protected_root",
+          "description": "Media library, Docker data, game servers or a system tree.",
+          "type": "string"
+        },
+        {
+          "const": "model_folder",
+          "description": "The model folder of a common tool.",
+          "type": "string"
+        }
+      ]
+    },
+    "ProtectionState": {
+      "description": "Whether a tree or a file must stay, by the rules that no cleaner can switch off.",
+      "oneOf": [
+        {
+          "const": "protected",
+          "description": "It is, holds or belongs to protected data; `rule` and `path` say which.",
+          "type": "string"
+        },
+        {
+          "const": "none_found",
+          "description": "Everything was read and no rule applies. This does not say that it can go.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Part of it was not read, so it can hold protected data. Never a candidate.",
+          "type": "string"
+        }
+      ]
+    },
     "QueryAnswer": {
       "properties": {
         "large_files": {
           "items": {
             "$ref": "#/$defs/LargeFile"
+          },
+          "type": "array"
+        },
+        "skipped_filesystems": {
+          "description": "Every directory below the queried path where another filesystem starts without a mount, such as a btrfs subvolume.\nNone was entered, so the answer is partial. Each can be scanned as a root of its own.",
+          "items": {
+            "$ref": "#/$defs/PathName"
           },
           "type": "array"
         },
@@ -365,7 +463,8 @@
       "required": [
         "trees",
         "truncated",
-        "large_files"
+        "large_files",
+        "skipped_filesystems"
       ],
       "type": "object"
     },
@@ -391,12 +490,20 @@
         },
         "root": {
           "$ref": "#/$defs/Tree"
+        },
+        "skipped_filesystems": {
+          "description": "As in a query.",
+          "items": {
+            "$ref": "#/$defs/PathName"
+          },
+          "type": "array"
         }
       },
       "required": [
         "host",
         "root",
-        "pass_open"
+        "pass_open",
+        "skipped_filesystems"
       ],
       "type": "object"
     },
@@ -439,6 +546,13 @@
             }
           ]
         },
+        "skipped_filesystems": {
+          "description": "As in a query.",
+          "items": {
+            "$ref": "#/$defs/PathName"
+          },
+          "type": "array"
+        },
         "stopped_by": {
           "anyOf": [
             {
@@ -469,7 +583,8 @@
         }
       },
       "required": [
-        "unvisited_directories"
+        "unvisited_directories",
+        "skipped_filesystems"
       ],
       "type": "object"
     },
@@ -507,6 +622,14 @@
             "integer",
             "null"
           ]
+        },
+        "unavailable_since": {
+          "description": "Unix seconds, with `root_unavailable` only.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -530,6 +653,11 @@
         {
           "const": "unknown",
           "description": "Some directory was never listed.",
+          "type": "string"
+        },
+        {
+          "const": "root_unavailable",
+          "description": "The last attempt did not find the root on its filesystem, as with a disk that is not mounted. The figures are from\nbefore, and the answer is never `complete`.",
           "type": "string"
         }
       ]
@@ -633,6 +761,9 @@
         "path": {
           "$ref": "#/$defs/PathName"
         },
+        "protection": {
+          "$ref": "#/$defs/Protection"
+        },
         "staleness": {
           "$ref": "#/$defs/Staleness"
         },
@@ -663,6 +794,7 @@
         "complete",
         "missing_directories",
         "unreadable_entries",
+        "protection",
         "staleness"
       ],
       "type": "object"
@@ -724,9 +856,12 @@
           ]
         },
         "reclaimable_bytes": {
-          "description": "Allocated blocks without inodes that also have a name outside this tree: what removing it can free.",
+          "description": "Allocated blocks without inodes that also have a name outside this tree: what removing it can free. Absent unless\n`protection.state` is `none_found`.",
           "format": "int64",
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "single_owner": {
           "description": "`true` when every entry belongs to `owner_uid`; absent when unread entries leave it open.",
@@ -743,7 +878,6 @@
       "required": [
         "allocated_bytes",
         "apparent_bytes",
-        "reclaimable_bytes",
         "entries",
         "files",
         "directories",

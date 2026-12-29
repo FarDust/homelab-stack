@@ -66,9 +66,9 @@ it as a root of its own to index it.
 The index records on which filesystem each root lies: type, UUID or source, mount point and mounted tree. When the disk
 is not mounted, or another one is in its place, a scan or refresh changes nothing and ends with 1 and the code
 `filesystem_changed` (`not_a_directory` when the path is gone too). The known figures stay, with the status `stale` and
-`unavailable_since`. They are current again after the next scan that finds the disk. When the change is intended, `disk-index scan --root PATH
---accept-new-filesystem` drops what is known about the root and starts again. The first scan of a root has nothing to
-compare with, so run it with the disk mounted.
+`unavailable_since`. They are current again after the next scan that finds the disk. When the change is intended,
+`scan --accept-new-filesystem` drops what is known about the root and starts again. The first scan of a root has nothing
+to compare with, so run it with the disk mounted.
 
 ## Limits of a run
 
