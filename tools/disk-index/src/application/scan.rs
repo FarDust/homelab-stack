@@ -292,6 +292,7 @@ impl Run<'_> {
         if self.forest.node(0).id == 0 {
             self.changes.touched.push(0);
         }
+        self.leave_new_mounts();
         let structure = settle(self.compare_known().and_then(|()| self.list_pending()))?;
         if structure {
             settle(self.reverify(reverify_percent))?;
@@ -312,6 +313,23 @@ impl Run<'_> {
     fn refresh(&mut self) -> Result<ScanResult, ScanError> {
         let walked = settle(self.list_everything())?;
         self.finish(walked, None)
+    }
+
+    /// A mount hides known directories without changing any time. Forgetting them first keeps every call away from it.
+    fn leave_new_mounts(&mut self) {
+        let top = self.forest.path(0);
+        let hidden: Vec<Index> = self
+            .mounts
+            .iter()
+            .filter_map(|mount| relative(&top, mount))
+            .filter(|names| !names.is_empty())
+            .filter_map(|names| self.forest.find(&names))
+            .collect();
+        for index in hidden {
+            if !self.forest.node(index).removed {
+                self.leave_filesystem(index);
+            }
+        }
     }
 
     /// Step 1. In inode order, because that is the order on disk; the pass can go on from any point of it.
@@ -344,10 +362,6 @@ impl Run<'_> {
 
     fn compare(&mut self, index: Index) -> Walk {
         let path = self.forest.path(index);
-        if index != 0 && self.mounts.contains(&path) {
-            self.leave_filesystem(index);
-            return Ok(());
-        }
         let node = self.forest.node(index);
         // A mount that ends shows the directory below it without changing any time.
         let trusted =

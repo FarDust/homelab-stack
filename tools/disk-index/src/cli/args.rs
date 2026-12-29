@@ -140,10 +140,10 @@ impl From<&SelectionArgs> for Selection {
 #[derive(Debug, ClapArgs)]
 pub struct MaxAgeArgs {
     /// Seconds since names were compared before the answer counts as stale.
-    #[arg(long, default_value_t = 86_400)]
+    #[arg(long, default_value_t = 86_400, allow_negative_numbers = true)]
     pub max_age: i64,
     /// Seconds since the oldest file measurement before the answer counts as stale.
-    #[arg(long, default_value_t = 30 * 86_400)]
+    #[arg(long, default_value_t = 30 * 86_400, allow_negative_numbers = true)]
     pub max_file_age: i64,
 }
 

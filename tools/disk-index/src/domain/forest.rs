@@ -113,6 +113,17 @@ impl Forest {
             .fold(self.top.clone(), |path, name| join(&path, name))
     }
 
+    /// The directory with this path below the top, if it is known.
+    pub fn find(&self, names: &[&[u8]]) -> Option<Index> {
+        names.iter().try_fold(0, |current, name| {
+            self.node(current)
+                .children
+                .iter()
+                .copied()
+                .find(|child| !self.node(*child).removed && *self.node(*child).name == **name)
+        })
+    }
+
     /// Forgets a directory and everything below it.
     pub fn remove(&mut self, index: Index) {
         let mut todo = vec![index];
