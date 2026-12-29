@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- The scheduled tasks start through `uvw` instead of `conhost.exe --headless`, so a failed run shows in `LastTaskResult`.
+  The `-Uv` parameter of the two registration scripts is now `-Uvw`. See `docs/adr/memory_guard_adr.md` (addendum 2026-12-29).
+
 ## 0.7.0
 
 - New condition `codex_fanout`: alerts when the descendants of `codex.exe` exceed 150 or their `node` private bytes
