@@ -6,6 +6,7 @@
 param(
     [Parameter(Mandatory)] [string] $ProjectDir,
     [Parameter(Mandatory)] [string] $EnvFile,
+    [ValidateScript({ (Split-Path $_ -Leaf) -eq 'uvw.exe' }, ErrorMessage = 'Pass uvw.exe: uv.exe opens a console window.')]
     [string] $Uvw = (Get-Command uvw).Source,
     [string] $TaskName = 'memory-guard'
 )

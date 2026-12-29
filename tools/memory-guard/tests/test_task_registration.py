@@ -11,3 +11,4 @@ def test_a_failed_run_reaches_the_task_result(script):
     text = script.read_text(encoding="utf-8")
     assert "-Execute $Uvw " in text
     assert "conhost.exe" not in text
+    assert "-eq 'uvw.exe'" in text, "PowerShell binds an old -Uv argument to -Uvw"
