@@ -35,6 +35,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from node_retention.application.cache_marker import read_cache_marker
+from node_retention.application.releases import why_kept
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
@@ -85,7 +86,7 @@ class ShmTreePolicy:
     def candidates(self) -> list[Candidate]:
         s, p = self._s, self._p
         # Fails closed: an unreadable ledger raises, so no tree is judged without knowing the active lanes.
-        rows = p.jobs.rows()
+        rows = self._rows = p.jobs.rows()
         known, active = job_lanes(rows, p.procs.is_alive)
         self._roots = tuple(r.as_posix() for r in (s.shm_jobs_root, s.shm_stray_root) if r is not None)
         self._active = active
@@ -198,7 +199,7 @@ class ShmTreePolicy:
 
     def _release(self, path: str, name: str, chosen: list[Candidate]) -> bool:
         """Judge a tree that a person released. The checks of the release replace source custody and the evidence copy, so
-        any write since then sends the tree back to the ordinary rules; reads do not, because the checks read it all."""
+        any change since then keeps the tree; reads do not, because the checks read it all."""
         release = self._s.shm_release
         checked = release.verified_ts(name, self._now) if release is not None else None
         if release is None or checked is None:
@@ -207,15 +208,20 @@ class ShmTreePolicy:
             if not self._p.fs.is_dir(path) or not self._p.fs.owned_by_user_or_root(path):
                 return False
             before = self._p.fs.stats(path)
-            if before.newest_mtime >= checked:
-                return False
+            commit = release.trees[name]
+            kept = why_kept(path, before, checked, commit, self._rows, self._p.fs, self._p.procs)
+            if kept is not None:
+                self._skipped.append(Skipped(path=path, size_bytes=before.size_bytes, reason=f"released, but {kept}"))
+                return True
             reason = f"finished run released by {release.released_by}; commit and receipts stored elsewhere"
             cand = self._policy_gate(path, Category.SHM, 0.0, reason, 0.0)
         except IncompleteTreeError as exc:
             self._keep_unobserved(path, exc)
             return True
         if cand is not None:
-            chosen.append(cand.model_copy(update={"released_ts": checked, "activity_baseline_ts": before.newest_ts}))
+            chosen.append(cand.model_copy(update={
+                "released_ts": checked, "released_commit": commit, "activity_baseline_ts": before.newest_ts,
+            }))
         return True
 
     def _read_window(self, path: str) -> float:

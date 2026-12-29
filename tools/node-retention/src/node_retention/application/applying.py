@@ -19,6 +19,7 @@ from node_retention.application.metrics import (
     render_run_metrics,
 )
 from node_retention.application.planning_types import Ports
+from node_retention.application.releases import why_kept
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.application.stopped_tasks import still_replaced
 from node_retention.config import Settings
@@ -430,9 +431,11 @@ class Applier:
     def _unpreserved(self, entry: ManifestEntry, c: Candidate) -> bool:
         """Re-check source custody just before removing a tmpfs tree; unknown custody keeps it."""
         if c.released_ts is not None:
-            if self._p.fs.stats(c.path).newest_mtime < c.released_ts:
+            p = self._p
+            kept = why_kept(c.path, p.fs.stats(c.path), c.released_ts, c.released_commit, p.jobs.rows(), p.fs, p.procs)
+            if kept is None:
                 return False
-            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "written since it was released"
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, f"released, but {kept}"
             return True
         try:
             reason = self._p.custody.unpreserved_work(c.path)

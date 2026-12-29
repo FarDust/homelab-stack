@@ -27,6 +27,7 @@ class FakeFs:
     def __init__(self, root_free: int) -> None:
         self.nodes: dict[str, tuple[int, float, float, bool]] = {}
         self.root_free = root_free
+        self.changed: dict[str, float] = {}  # change time of a path, when later than its write
         self.used = 50.0
         self.strict_atime = True
         self.foreign: set[str] = set()  # trees that hold files of a third user
@@ -91,7 +92,10 @@ class FakeFs:
     def stats(self, path: str) -> TreeStats:
         self.on_stats(path)
         size, mtime, atime, _ = self.nodes[path]
-        return TreeStats(size_bytes=size, newest_mtime=mtime, newest_atime=atime, has_socket=path in self.sockets)
+        return TreeStats(
+            size_bytes=size, newest_mtime=mtime, newest_atime=atime, newest_ctime=max(mtime, self.changed.get(path, 0.0)),
+            has_socket=path in self.sockets,
+        )
 
     def resolve(self, path: str) -> str:
         for link, target in self.symlinks.items():

@@ -1258,7 +1258,8 @@ commit without a remote, so source custody keeps it for ever: from the node nobo
 
 **Decision.** `NODE_RETENTION_SHM_RELEASE` holds one JSON record: who released the trees, where the receipts are, when that was checked, an
 end date, and for each tree its exact name and tested commit. A named tree goes without the custody check and without a second evidence copy.
-These rules still apply: it belongs to this user, no process, container or running job uses it, and nothing wrote to it since the check, both
+These rules still apply: it belongs to this user, no process, container or running job uses it, no lane that named it has a job running, its
+repository holds the commit of the record, and nothing in it changed since the check began (`verified_at`), by write time and by change time, both
 in the plan and again just before the removal. Reads do not count, because the check itself reads every file.
 
 **Limits.** The tool cannot verify the claim; it is the word of the person who signs the record. That is why only `pc-full-*` names are accepted, no

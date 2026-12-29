@@ -14,7 +14,7 @@ Commit = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
 
 
 class TmpfsRelease(BaseModel):
-    """What a person checked: every commit is stored elsewhere and every receipt is archived, as of `verified_at`."""
+    """What a person checked: every commit is stored elsewhere and every receipt is archived, as of `verified_at`, the time the check began."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

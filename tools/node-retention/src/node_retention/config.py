@@ -198,6 +198,11 @@ class Settings(BaseSettings):
         "*/queue-archives*",
     ]
 
+    @field_validator("shm_release", mode="before")
+    @classmethod
+    def _blank_release_is_none(cls, value: object) -> object:
+        return None if value == "" else value
+
     @field_validator("shm_stray_root", mode="before")
     @classmethod
     def _empty_disables_strays(cls, value: object) -> object:

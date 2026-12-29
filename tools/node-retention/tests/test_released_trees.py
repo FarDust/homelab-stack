@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from node_retention.adapters.local import LocalFileSystem
 from node_retention.application.applying import Applier
 from node_retention.application.planning import Planner, Ports
 from node_retention.config import Settings
@@ -98,6 +100,59 @@ def test_a_write_after_the_plan_keeps_the_tree(tmp_path: Path) -> None:
     assert [e.outcome for e in manifest.entries] == [Outcome.SKIPPED_RECENT] and fs.exists(TREE)
 
 
+def job(event: str, job_id: str, where: str, hours_ago: float, pid: int, who: str = "tests") -> dict[str, object]:
+    ts = datetime.fromtimestamp(NOW - hours_ago * HOUR, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"event": event, "id": job_id, "who": who, "pid": pid, "where": where, "ts": ts, "what": "x"}
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [job("end", "j1", TREE, 40, 1), job("start", "j2", "/elsewhere", 1, 7)],
+        [job("start", "j1", TREE, 40, 7), job("note", "j1", "/elsewhere", 39, 7)],
+    ],
+)
+def test_a_running_job_of_a_lane_that_named_the_tree_keeps_it(tmp_path: Path, rows: list[dict[str, object]]) -> None:
+    settings, ports = wire(tmp_path, tree(), release(), rows)
+    plan = Planner(settings, ports).build_shm()
+    assert paths(plan) == [TREE]  # pid 7 is gone
+    ports.procs.alive = {7}
+    assert paths(Planner(settings, ports).build_shm()) == []
+    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r", 1)
+    assert manifest.entries[0].outcome is not Outcome.DELETED and ports.fs.exists(TREE)
+
+
+def test_a_change_that_keeps_an_old_write_time_keeps_the_tree(tmp_path: Path) -> None:
+    fs = tree()
+    settings, ports = wire(tmp_path, fs, release())
+    plan = Planner(settings, ports).build_shm()
+    fs.changed[TREE] = NOW - 60
+    assert paths(Planner(settings, ports).build_shm()) == []
+    manifest = Applier(settings, ports, FakeLedger(), FakePublisher()).apply(plan, "r", 1)
+    assert [e.outcome for e in manifest.entries] == [Outcome.SKIPPED_RECENT] and fs.exists(TREE)
+
+
+@pytest.mark.parametrize(("head", "goes"), [("a" * 40, True), ("b" * 40, False), ("ref: refs/heads/main", True)])
+def test_the_repository_must_hold_the_released_commit(tmp_path: Path, head: str, goes: bool) -> None:
+    fs = tree()
+    fs.records[f"{TREE}/verified.git/HEAD"] = head + "\n"
+    settings, ports = wire(tmp_path, fs, release())
+    assert paths(Planner(settings, ports).build_shm()) == ([TREE] if goes else [])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX change times")
+def test_the_change_time_covers_a_copy_with_an_old_write_time(tmp_path: Path) -> None:
+    (tmp_path / "old").write_text("x")
+    os.utime(tmp_path / "old", (1, 1))
+    os.utime(tmp_path, (1, 1))
+    stats = LocalFileSystem().stats(str(tmp_path))
+    assert stats.newest_mtime == 1 and stats.newest_ctime > 1e9
+
+
+def test_an_empty_release_is_none(tmp_path: Path) -> None:
+    assert make_settings(tmp_path, shm_release="").shm_release is None
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -115,7 +170,7 @@ def test_a_wide_or_vague_release_is_refused(changes: dict[str, object]) -> None:
         TmpfsRelease.model_validate(release(**changes))
 
 
-def test_the_release_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_release_is_read_from_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NODE_RETENTION_SHM_RELEASE", TmpfsRelease.model_validate(release()).model_dump_json())
-    found = Settings().shm_release
+    found = make_settings(tmp_path).shm_release
     assert found is not None and set(found.trees) == {NAME}
