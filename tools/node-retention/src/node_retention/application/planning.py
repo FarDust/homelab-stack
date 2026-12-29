@@ -19,7 +19,7 @@ from node_retention.application.shm_trees import ShmTreePolicy
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError
-from node_retention.domain.models import DOCKER_ACTIONS, Candidate, Category, OwnerNotice, Plan, Skipped
+from node_retention.domain.models import DOCKER_ACTIONS, Candidate, Category, DanglingImage, OwnerNotice, Plan, Skipped
 from node_retention.domain.rules import in_use, is_within, matches_any, name_matches_any
 
 __all__ = ["Planner", "Ports", "UnknownPullRequests", "UnobservedCustody", "UnobservedProvenance"]
@@ -372,6 +372,9 @@ class Planner:
                 gained_floor += cand.size_bytes if self._path_on_root(path) else 0
         return used
 
+    def _untagged_age(self, image: DanglingImage) -> float:
+        return 0.0 if image.placed_at is None else max(0.0, self._now - image.placed_at)
+
     def _docker(self, *, root_only: bool = False) -> None:
         d = self._p.docker
         # A drifted or missing protected image blocks every image prune and is reported as a failure.
@@ -395,6 +398,16 @@ class Planner:
                     )
                 )
         else:
+            old = [row for row in dangling if self._untagged_age(row) >= self._s.image_untagged_hours * 3600]
+            self.skipped.extend(
+                Skipped(
+                    path=f"docker:image:{row.image_id}",
+                    size_bytes=row.size_bytes,
+                    reason=f"untagged image stored less than {self._s.image_untagged_hours:g} h ago, or at an unknown time",
+                )
+                for row in dangling
+                if row not in old
+            )
             self.candidates.extend(
                 Candidate(
                     category=Category.DOCKER_IMAGES,
@@ -402,10 +415,10 @@ class Planner:
                     path=f"docker:image:{row.image_id}",
                     image_id=row.image_id,
                     size_bytes=row.size_bytes,
-                    age_seconds=0,
+                    age_seconds=self._untagged_age(row),
                     reason="dangling images, not referenced by any container (size is an upper bound; layers may be shared)",
                 )
-                for row in dangling
+                for row in old
             )
             policy = UnusedImagePolicy(self._s, self._p, self.skipped, self._now, pressure=pressure)
             self.candidates.extend(policy.candidates())

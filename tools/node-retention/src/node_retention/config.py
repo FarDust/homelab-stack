@@ -103,6 +103,8 @@ class Settings(BaseSettings):
     # apply while Docker's filesystem is at least this full; the run then stops when host I/O is saturated.
     docker_pressure_percent: float = Field(default=85.0, gt=0, le=100)
     docker_build_cache_pressure_days: int = Field(default=1, ge=1)
+    # An untagged image goes this long after the node stored it: a rebuild leaves the last build of a running lane untagged.
+    image_untagged_hours: float = Field(default=24.0, ge=1)
     image_unused_enabled: bool = True
     image_unused_days: float = Field(default=14.0, ge=1)
     image_unused_pressure_days: float = Field(default=3.0, ge=1)
