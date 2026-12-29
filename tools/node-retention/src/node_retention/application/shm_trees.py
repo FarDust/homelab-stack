@@ -168,7 +168,7 @@ class ShmTreePolicy:
                         ))
                         continue
                     if not cache.release_requested:
-                        idle_s = max(idle_s, s.shm_idle_hours * HOUR)
+                        idle_s = max(idle_s, self._ceiling(path))
                 else:
                     unwritten = self._now - p.fs.stats(path).newest_mtime
                     if idle_s > self._read_window(path) and unwritten >= idle_s:
@@ -188,6 +188,11 @@ class ShmTreePolicy:
         """Seconds a read protects a tree whose last write is old; longer where a repeated read is not recorded."""
         window = self._s.shm_read_protect_hours * HOUR
         return window if self._p.fs.records_every_read(path) else max(window, _RELATIME_READ_WINDOW)
+
+    def _ceiling(self, path: str) -> float:
+        """Idle seconds after which a tree goes whatever its lane does."""
+        ceiling = self._s.shm_idle_hours * HOUR
+        return ceiling if self._p.fs.records_every_read(path) else max(ceiling, _RELATIME_READ_WINDOW)
 
     def _keep_unobserved(self, path: str, exc: IncompleteTreeError) -> None:
         self._skipped.append(unobserved_skip(path, exc))
@@ -211,6 +216,7 @@ class ShmTreePolicy:
         s = self._s
         name = PurePosixPath(path).name
         idle = max(0.0, self._now - st.newest_ts)
+        ceiling = self._ceiling(path)
         if any(fnmatch(name, pattern) for pattern in s.shm_job_keep_names):
             self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="kept by name in the settings"))
             return None, False
@@ -226,10 +232,10 @@ class ShmTreePolicy:
             if cache.owner in active:
                 self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="cache owner has a running job"))
                 return None, False
-            if not cache.release_requested and idle < s.shm_idle_hours * HOUR:
+            if not cache.release_requested and idle < ceiling:
                 self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="cache is recent and release was not requested"))
                 return None, False
-            window = 0.0 if cache.release_requested else s.shm_idle_hours * HOUR
+            window = 0.0 if cache.release_requested else ceiling
             reason = "cache owner requested release" if cache.release_requested else "cache exceeded its idle age"
             candidate = self._gate(path, Category.SHM, 0.0, reason, window, reclaim=False)
             return (None if candidate is None else candidate.model_copy(update={"cache_marker": cache})), False
@@ -244,9 +250,6 @@ class ShmTreePolicy:
             if owner is not None and not self._p.procs.is_alive(owner):
                 reason = f"creator pid {owner} of its .agent-job record is gone"
                 return self._gate(path, Category.SHM, 0.0, reason, s.shm_dead_idle_hours * HOUR), False
-        ceiling = s.shm_idle_hours * HOUR
-        if not self._p.fs.records_every_read(path):
-            ceiling = max(ceiling, _RELATIME_READ_WINDOW)
         if idle >= ceiling:
             reason = f"tree untouched for {idle / HOUR:.1f} h (limit {ceiling / HOUR:g} h, any lane)"
             return self._gate(path, Category.SHM, 0.0, reason, ceiling), False
@@ -264,7 +267,7 @@ class ShmTreePolicy:
                     size_bytes=st.size_bytes,
                     reason=f"lane {lane} has a job running"
                     if lane
-                    else "no ledger lane owns it; kept until the 24 h ceiling",
+                    else f"no ledger lane owns it; kept until the {ceiling / HOUR:g} h ceiling",
                 )
             )
             return None, self._usable(path)

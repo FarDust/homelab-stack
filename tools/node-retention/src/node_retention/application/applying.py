@@ -314,8 +314,8 @@ class Applier:
             return
         use = image_use.load(self._s)
         gate = min(self._s.image_unused_days, self._s.image_unused_pressure_days) * 86400
-        if use is not None and self._p.clock.now() - use.seen.get(image_id, 0.0) < gate:
-            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "a container used the image since the plan was made"
+        if use is None or self._p.clock.now() - use.seen.get(image_id, 0.0) < gate:
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "image use since the plan is recent or unknown"
             return
         root = docker.data_root()
         before = self._p.fs.free_bytes(root)

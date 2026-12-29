@@ -199,6 +199,9 @@ def test_an_image_seen_after_planning_stays(tmp_path: Path) -> None:
     image_use.record(w.settings, {iid(1)}, NOW)
     entry = Applier(w.settings, w.ports(), w.ledger, FakePublisher()).apply(plan, "retention-apply", 1, what="retention-apply").entries[0]
     assert entry.outcome is Outcome.SKIPPED_RECENT and "since the plan" in entry.detail
+    (w.settings.state_dir / image_use.STATE_NAME).unlink()
+    again = Applier(w.settings, w.ports(), w.ledger, FakePublisher()).apply(plan, "retention-apply", 2, what="retention-apply")
+    assert again.entries[0].outcome is Outcome.SKIPPED_RECENT
 
 
 def test_sightings_outlive_a_long_age_gate(tmp_path: Path) -> None:
