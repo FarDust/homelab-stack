@@ -150,6 +150,7 @@
 - [Private indicator guard](adr/private_indicator_guard_adr.md)
 - [Private static journey hosting](adr/private_static_journey_adr.md)
 - [Scoped Rust recovery controller rollout](adr/rclone_fixer_rust_rollout_adr.md)
+- [Qdrant API key loaded from its secret at start](adr/qdrant_api_key_from_secret_adr.md)
 - [RustFS single-node storage](adr/rustfs_single_node_storage_adr.md)
 - [Independent secret gates in Linux CI](adr/secret_scan_ci_adr.md)
 - [Grafana-managed alerts for task churn, log storms and Loki archives](adr/workload_churn_log_storm_alerts_adr.md)
