@@ -35,10 +35,16 @@ def docker(*args: str, stdin: str | None = None, check: bool = True) -> str:
     return done.stdout.strip()
 
 
+def limit(memory: str) -> list[str]:
+    """A memory limit without swap."""
+    return ["--memory", memory, "--memory-swap", memory]
+
+
 class Drill:
     def __init__(self, prefix: str, image: str) -> None:
         self.prefix, self.image = prefix, image
         self.failed: list[str] = []
+        self.mine = False
         self.manager, self.worker, self.ops = (f"{prefix}-{name}" for name in ("m", "w", "ops"))
 
     def check(self, what: str, ok: object, detail: object = "") -> None:
@@ -63,6 +69,7 @@ class Drill:
 
     def up(self) -> None:
         docker("network", "create", self.prefix)
+        self.mine = True  # the network is the claim on the prefix; Docker refuses a second one
         for node in (self.manager, self.worker):
             docker(
                 "run",
@@ -74,8 +81,7 @@ class Drill:
                 node,
                 "--network",
                 self.prefix,
-                "--memory",
-                "1500m",
+                *limit("1500m"),
                 "--cpus",
                 "1.5",
                 "-e",
@@ -148,8 +154,7 @@ class Drill:
             self.ops,
             "--network",
             self.prefix,
-            "--memory",
-            "512m",
+            *limit("512m"),
             "-e",
             f"DOCKER_HOST=tcp://{self.manager}:2375",
             "-e",
@@ -303,7 +308,7 @@ class Drill:
         self.wait(
             "the lost node", lambda: "Down" in self.on(self.manager, "node", "ls", "--format", "{{.Status}}"), 120
         )
-        lost = json.loads(self.gym("move", "--to", "light", "--source-lost"))
+        lost = json.loads(self.gym("move", "--to", "light", "--source-is-off", self.worker))
         print("LOST", json.dumps(lost), flush=True)
         self.check(
             "after losing a node the data comes back from the store",
@@ -318,7 +323,8 @@ class Drill:
             120,
         )
         time.sleep(15)
-        self.check("the returned node does not start a second openGym", self.running(API) == [self.manager])
+        left = self.on(self.worker, "ps", "-q", "--filter", f"name={API}")
+        self.check("no openGym runs on the returned node", not left and self.running(API) == [self.manager], left)
 
     def evidence(self) -> None:
         for command in (
@@ -330,6 +336,8 @@ class Drill:
             print("---", *command, "\n", self.on(self.manager, *command, check=False)[-OUTPUT_LIMIT:], flush=True)
 
     def down(self) -> None:
+        if not self.mine:
+            return
         for name in (self.ops, self.worker, self.manager):
             docker("rm", "-f", "-v", name, check=False)
         docker("network", "rm", self.prefix, check=False)

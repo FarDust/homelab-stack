@@ -1025,7 +1025,10 @@ groups:
       summary: "openGym: no good copy of the data for more than 20 minutes"
       description: "The last good copy is {{ $value | humanizeDuration }} old; it should be at most 10 minutes. Losing the node now loses the workouts since then. Read the log of apps-opengym_opengym-api: the store may be unreachable, or the data damaged."
   - alert: OpenGymMetricsMissing
-    expr: absent(opengym_keeper_start_timestamp_seconds{job="opengym"})
+    # Only while Swarm is meant to run it: silent before the first deploy and when it is scaled to 0 on purpose.
+    expr: >-
+      absent(opengym_keeper_start_timestamp_seconds{job="opengym"})
+      and on() (max(swarm_replica_tasks_desired{job="node-exporter", service_name="apps-opengym_opengym-api"}) > 0)
     for: 10m
     labels:
       severity: critical

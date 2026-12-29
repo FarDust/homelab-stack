@@ -158,9 +158,10 @@ def store_outage(rig: Rig, checks: Checks, person: Person) -> None:
     checks.that("openGym keeps working while the store is down", status == 200, status)
     code, _ = rig.stop("api")
     checks.that("a stop without the store reports the missing last copy", code == 75, f"exit {code}")
+    failures = rig.logs("api").count("copy failed")  # Docker keeps the log of the stopped process
     docker("start", rig.name("api"))
     wait_for("openGym without the store", lambda: healthy(rig))
-    wait_for("the failed copy", lambda: "copy failed" in rig.logs("api"), 150)
+    wait_for("the failed copy", lambda: rig.logs("api").count("copy failed") > failures, 150)
     checks.that("openGym starts without the store and the metric shows it", metric(rig, "last_copy_ok") == 0)
     before = time.time()
     docker("start", rig.name("rustfs"))
@@ -170,13 +171,19 @@ def store_outage(rig: Rig, checks: Checks, person: Person) -> None:
 
 
 def damage(rig: Rig, checks: Checks, person: Person) -> None:
-    good = report(rig, 1)["newest_verified"]
+    before = report(rig, 1)
+    good = before["newest_verified"]
     state = docker("exec", rig.name("api"), "sh", "-c", "ls /state/data/state-*.json")
     docker("exec", rig.name("api"), "sh", "-c", f"cp {state} /tmp/good && head -c 40 /tmp/good > {state}")
     wait_for("the damage", lambda: metric(rig, "data_damaged") == 1, 150)
     after = report(rig, 1)
     checks.that("a damaged file is reported and never becomes the newest good copy", after["newest_verified"] == good)
-    checks.that("the damaged state is kept apart", after["snapshots"] > 0 and "damaged: state-" in rig.logs("api"))
+    checks.that(
+        "the damaged state is kept apart",
+        after["snapshots"] > before["snapshots"]
+        and re.search(r"snapshot \w+ damaged", rig.logs("api"))
+        and "damaged: state-" in rig.logs("api"),
+    )
     code, _ = rig.stop("api")
     checks.that("a stop with damaged data is not a clean stop", code == 75, f"exit {code}")
     # Recovery on the same node: the newest good copy as the next generation; the damaged files are kept aside.

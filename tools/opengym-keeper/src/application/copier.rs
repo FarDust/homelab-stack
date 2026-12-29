@@ -49,12 +49,33 @@ impl<S: SnapshotStore, C: Clock> Copier<S, C> {
         let staged = files::stage(&self.state.data(), &self.state.stage(), &mut self.cache)?;
         let mut judgement =
             verdict::judge(&staged.manifest, &staged.contents, &self.marker.baseline);
-        // Taken at every copy, so an old request can never approve a later loss.
-        if self.guard.take_acceptance()? && judgement.verdict == Verdict::Suspect {
-            judgement.verdict = Verdict::Verified;
-        }
         let fingerprint = staged.manifest.fingerprint();
+        if judgement.verdict == Verdict::Suspect {
+            if self.guard.is_accepted(&fingerprint)? {
+                judgement.verdict = Verdict::Verified;
+            } else {
+                self.guard.note_suspect(&fingerprint)?;
+            }
+        }
         let mut snapshots = self.store.list().await?;
+        let superseded_by = snapshots
+            .iter()
+            .map(|s| s.epoch)
+            .max()
+            .filter(|e| *e > self.state.epoch);
+        // Reported before anything is saved: a store that refuses the copy must not keep the old writer alive.
+        if superseded_by.is_some() && !is_final {
+            return Ok(CopyReport {
+                verdict: judgement.verdict,
+                reasons: judgement.reasons,
+                scan: staged.scan,
+                users: judgement.baseline.users,
+                bytes: staged.manifest.bytes(),
+                snapshots,
+                new_snapshot: None,
+                superseded_by,
+            });
+        }
         let already_there = !is_final
             && snapshots
                 .iter()
@@ -83,6 +104,7 @@ impl<S: SnapshotStore, C: Clock> Copier<S, C> {
             self.marker.baseline = judgement.baseline.clone();
             self.marker.last_verified_unix = Some(self.clock.unix());
             self.guard.save(&self.marker)?;
+            self.guard.clear_suspect()?;
         }
         Ok(CopyReport {
             verdict: judgement.verdict,
@@ -90,11 +112,7 @@ impl<S: SnapshotStore, C: Clock> Copier<S, C> {
             scan: staged.scan,
             users: judgement.baseline.users,
             bytes: staged.manifest.bytes(),
-            superseded_by: snapshots
-                .iter()
-                .map(|s| s.epoch)
-                .max()
-                .filter(|e| *e > self.state.epoch),
+            superseded_by,
             snapshots,
             new_snapshot,
         })

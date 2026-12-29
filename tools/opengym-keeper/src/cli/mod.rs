@@ -144,7 +144,7 @@ async fn execute(command: Command) -> Result<Outcome> {
                 "this volume does not belong to {}",
                 state.instance_id
             );
-            guard.request_acceptance()?;
+            guard.accept_suspect()?;
             log("the next copy accepts a suspect state; a damaged one is never accepted");
             Ok(Outcome::Clean)
         }

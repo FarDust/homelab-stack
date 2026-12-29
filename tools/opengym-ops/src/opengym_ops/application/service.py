@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 from opengym_ops.application.ports import Clock, Cluster
 from opengym_ops.domain.errors import OpsError
 from opengym_ops.domain.models import ApiSpec, Job, Report, Restored, Task
-from opengym_ops.domain.rules import final_since, has_ended, the_node_of, usable_target
+from opengym_ops.domain.rules import final_since, has_ended, the_node_of, usable_target, writers
 from opengym_ops.settings import Settings
 
 STOP_LIMIT_SECONDS = 240
@@ -96,17 +96,25 @@ class Ops:
     def report(self) -> Report:
         return self._report(self._cluster.spec({}))
 
-    def move(self, tier: str, *, source_lost: bool = False) -> MoveResult:
+    def move(self, tier: str, *, source_off: str | None = None) -> MoveResult:
+        """`source_off` names the old node, which the caller has confirmed to be switched off."""
+        with self._cluster.exclusive():  # two moves would restore the same epoch twice
+            return self._move(tier, source_off)
+
+    def _move(self, tier: str, source_off: str | None) -> MoveResult:
         steps: dict[str, float] = {}
         now = self._cluster.spec({})
         nodes = self._cluster.nodes()
         source, target = the_node_of(nodes, now.tier), usable_target(nodes, tier)
         if source.name == target.name:
             raise OpsError(f"openGym already belongs to {source.name}")
+        source_lost = source_off is not None
+        if source_lost and source_off != source.name:
+            raise OpsError(f"the data belong to {source.name}, not to {source_off}")
         if source_lost and source.ready:
-            raise OpsError(f"{source.name} is still ready; without --source-lost nothing is lost")
+            raise OpsError(f"{source.name} is still ready; a normal move loses nothing")
         if not source_lost and not source.ready:
-            raise OpsError(f"{source.name} is not ready, so it cannot make a last copy; see --source-lost")
+            raise OpsError(f"{source.name} is not ready, so it cannot make a last copy; see --source-is-off")
         free = self._cluster.free_addresses(self._settings.shared_network)
         if free < self._settings.min_free_addresses:
             raise OpsError(f"only {free} addresses are left on {self._settings.shared_network}")
@@ -158,9 +166,12 @@ class Ops:
         return MoveResult(source.name, target.name, after.epoch, snapshot.id, snapshot.users, age, downtime, steps)
 
     def _stop(self) -> None:
-        self._cluster.scale(self._api, 0)
+        stopping = writers(self._cluster.tasks(self._api))
         try:
-            self._wait(lambda: has_ended(self._cluster.tasks(self._api)), STOP_LIMIT_SECONDS, "openGym did not stop")
+            self._cluster.scale(self._api, 0)
+            self._wait(
+                lambda: has_ended(self._cluster.tasks(self._api), stopping), STOP_LIMIT_SECONDS, "openGym did not stop"
+            )
         except OpsError:
             self._cluster.scale(self._api, 1)
             raise

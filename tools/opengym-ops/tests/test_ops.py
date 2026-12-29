@@ -1,13 +1,17 @@
 """The move and the bucket job against a cluster in memory."""
 
 import json
+import sys
+from contextlib import AbstractContextManager, nullcontext
+from pathlib import Path
 
 import pytest
 
+from opengym_ops.adapters.docker_cli import DockerCli
 from opengym_ops.application.service import Ops
 from opengym_ops.domain.errors import OpsError
 from opengym_ops.domain.models import ApiSpec, Job, Node, SecretFile, Task
-from opengym_ops.domain.rules import set_variables, the_node_of
+from opengym_ops.domain.rules import read_variable, set_variables, the_node_of
 from opengym_ops.settings import Settings
 
 
@@ -73,14 +77,16 @@ class FakeCluster:
             tier=values["OPENGYM_LOAD_TIER"],
         )
 
+    def exclusive(self) -> AbstractContextManager[None]:
+        return nullcontext()
+
     def nodes(self) -> list[Node]:
         return self.known
 
     def tasks(self, service: str) -> list[Task]:
         name = next(n.name for n in self.known if n.labels["load.tier"] == self.variables["OPENGYM_LOAD_TIER"])
-        if self.replicas == 0:
-            return []
-        return [Task("t", name, "running", None), *([self.ghost] if self.ghost else [])]
+        ghosts = [self.ghost] if self.ghost else []
+        return ghosts if self.replicas == 0 else [Task("t", name, "running", None), *ghosts]
 
     def service_exists(self, service: str) -> bool:
         return False
@@ -180,7 +186,7 @@ def test_a_failed_move_starts_the_old_node_again(cluster: FakeCluster, change: d
         ({}, "absent", "exactly one permanent node; it fits: none"),
         ({"known": [node("a", "light"), node("b", "heavy"), node("c", "heavy")]}, "heavy", "b, c"),
         ({"known": [node("a", "light"), node("b", "heavy", ready=False)]}, "heavy", "not ready and active"),
-        ({"known": [node("a", "light", ready=False), node("b", "heavy")]}, "heavy", "see --source-lost"),
+        ({"known": [node("a", "light", ready=False), node("b", "heavy")]}, "heavy", "see --source-is-off"),
     ],
 )
 def test_a_move_that_cannot_work_stops_nothing(cluster: FakeCluster, change: dict, tier: str, message: str) -> None:
@@ -193,12 +199,19 @@ def test_a_move_that_cannot_work_stops_nothing(cluster: FakeCluster, change: dic
 
 def test_a_lost_node_uses_the_newest_copy_and_says_how_old_it_is(cluster: FakeCluster) -> None:
     with pytest.raises(OpsError, match="still ready"):
-        ops(cluster).move("heavy", source_lost=True)
+        ops(cluster).move("heavy", source_off="a")
     cluster.known[0] = node("a", "light", ready=False)
     cluster.final_copy = False
     cluster.ghost = Task("old", "a", "running", None, wanted=False)  # Swarm never hears that this task ended
-    result = ops(cluster).move("heavy", source_lost=True)
+    with pytest.raises(OpsError, match="belong to a, not to b"):
+        ops(cluster).move("heavy", source_off="b")
+    result = ops(cluster).move("heavy", source_off="a")
     assert result.snapshot == "1-990" and result.data_age_seconds >= 10
+
+
+def test_the_task_of_a_lost_node_does_not_block_a_later_move(cluster: FakeCluster) -> None:
+    cluster.ghost = Task("old", "c", "running", None, wanted=False)
+    assert ops(cluster).move("heavy").epoch == 2
 
 
 def test_jobs_get_only_the_keepers_settings(cluster: FakeCluster) -> None:
@@ -232,3 +245,25 @@ def test_variables_are_replaced_in_place_and_only_once() -> None:
 def test_an_ephemeral_node_is_never_the_node_of_a_tier() -> None:
     laptop = Node("c", True, True, {"load.tier": "heavy", "node.ephemeral": "true"})
     assert the_node_of([laptop, node("b", "heavy")], "heavy").name == "b"
+
+
+def test_the_variables_file_wins_over_a_shell_that_loaded_it_before_a_move() -> None:
+    text = "export OPENGYM_LOAD_TIER=heavy\nOPENGYM_EPOCH='2'\n"
+    assert (read_variable(text, "OPENGYM_LOAD_TIER"), read_variable(text, "OPENGYM_EPOCH")) == ("heavy", "2")
+    with pytest.raises(OpsError, match="exactly once"):
+        read_variable(text + "OPENGYM_EPOCH=3\n", "OPENGYM_EPOCH")
+
+
+def test_a_command_that_hangs_is_an_error(tmp_path: Path) -> None:
+    docker = DockerCli(Settings(_env_file=None, root=tmp_path))
+    with pytest.raises(OpsError, match="did not answer within 1 s"):
+        docker._run(sys.executable, "-c", "import time; time.sleep(30)", limit=1)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the manager is Linux; Windows has no flock")
+def test_a_second_move_is_refused_at_once(tmp_path: Path) -> None:
+    first, second = (DockerCli(Settings(_env_file=None, root=tmp_path)) for _ in range(2))
+    with first.exclusive(), pytest.raises(OpsError, match="another move is running"), second.exclusive():
+        pass
+    with second.exclusive():
+        pass

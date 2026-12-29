@@ -34,9 +34,17 @@ FIRST=$(rc version list "root/$PROOF" --json | tr '{' '\n' | sed -n 's/.*"versio
 [ "$(rc -q cat --version-id "$FIRST" "root/$PROOF")" = first ] || fail "the overwritten version cannot be recovered"
 for attempt in "" "--version-id $FIRST" "--versions" "--purge"; do
   # shellcheck disable=SC2086 # the options are split on purpose
-  if rc -q rm --force $attempt "limited/$PROOF" 2> /dev/null; then fail "the limited key can delete a snapshot (${attempt:-plain})"; fi
+  if ANSWER=$(rc -q rm --force $attempt "limited/$PROOF" 2>&1); then fail "the limited key can delete a snapshot (${attempt:-plain})"; fi
+  # Any other error, such as a timeout, proves nothing.
+  case "$ANSWER" in *"code: AccessDenied"*) ;; *) fail "the delete (${attempt:-plain}) failed for another reason: $ANSWER" ;; esac
 done
 if rc -q bucket version suspend "limited/$BUCKET" 2> /dev/null; then fail "the limited key can suspend versioning"; fi
+# That error names no reason, so the effect is checked: another write must still add a version of its own.
+versions() { rc version list "root/$PROOF" --json | tr '{' '\n' | grep '"version_id"'; }
+BEFORE=$(versions | wc -l)
+printf second | rc -q pipe "limited/$PROOF" || fail "the limited key cannot write any more"
+[ "$(versions | wc -l)" -eq $((BEFORE + 1)) ] || fail "versioning no longer keeps every version"
+if versions | grep -q '"version_id" *: *"null"'; then fail "versioning is suspended"; fi
 [ "$(rc -q cat "root/$PROOF")" = second ] || fail "the object changed although every delete was refused"
 [ "$(rc -q cat --version-id "$FIRST" "root/$PROOF")" = first ] || fail "the old version changed although every delete was refused"
 printf lock | rc -q pipe "limited/$BUCKET/live/locks/bootstrap-proof" || fail "the limited key cannot write a lock"

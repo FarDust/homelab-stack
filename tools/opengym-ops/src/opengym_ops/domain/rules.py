@@ -24,9 +24,14 @@ def usable_target(nodes: list[Node], tier: str) -> Node:
     return node
 
 
-def has_ended(tasks: list[Task]) -> bool:
-    """Swarm deletes the tasks of a service that is scaled to zero once they have stopped, so none left also counts."""
-    return all(task.state in ENDED for task in tasks)
+def writers(tasks: list[Task]) -> set[str]:
+    """Tasks that Swarm wants; the history can also hold the last one of a node that was lost, "running" for ever."""
+    return {task.id for task in tasks if task.wanted and task.state not in ENDED}
+
+
+def has_ended(tasks: list[Task], stopping: set[str]) -> bool:
+    """Swarm deletes the stopped tasks of a service that is scaled to zero, so a missing one has ended."""
+    return all(task.state in ENDED for task in tasks if task.id in stopping)
 
 
 def final_since(snapshot: Snapshot | None, epoch: int, since: int) -> Snapshot:
@@ -34,6 +39,13 @@ def final_since(snapshot: Snapshot | None, epoch: int, since: int) -> Snapshot:
     if snapshot is None or snapshot.epoch != epoch or snapshot.unix < since:
         raise OpsError("openGym stopped without a good last copy in the store; read its log")
     return snapshot
+
+
+def read_variable(text: str, name: str) -> str:
+    found = re.findall(rf"^(?:export[ \t]+)?{name}=[\"']?([A-Za-z0-9._-]+)[\"']?[ \t]*$", text, re.M)
+    if len(found) != 1:
+        raise OpsError(f"{name} must be assigned a plain value exactly once in the variables file")
+    return found[0]
 
 
 def set_variables(text: str, values: dict[str, str]) -> str:

@@ -38,11 +38,17 @@ def wait_for(what: str, probe: Callable[[], object], limit: float = 90, pause: f
         time.sleep(pause)
 
 
+def limit(memory: str) -> list[str]:
+    """A memory limit without swap."""
+    return ["--memory", memory, "--memory-swap", memory]
+
+
 class Rig:
     """One network with RustFS, Keycloak, openGym's web image and any number of API containers and volumes."""
 
     def __init__(self, prefix: str, api_image: str, web_image: str) -> None:
         self.prefix, self.api_image, self.web_image = prefix, api_image, web_image
+        self.mine = False
         self.values = {
             "rustfs_access_key": "root" + secrets.token_hex(6),
             "rustfs_secret_key": secrets.token_hex(20),
@@ -60,6 +66,7 @@ class Rig:
 
     def up(self) -> None:
         docker("network", "create", self.prefix)
+        self.mine = True  # the network is the claim on the prefix; Docker refuses a second one
         docker("volume", "create", self.name("secrets"))
         script = 'cat > /s/all; cd /s; while read -r n v; do printf %s "$v" > $n; done < all; rm all; chmod 444 *'
         lines = "".join(f"{n} {v}\n" for n, v in self.values.items())
@@ -67,8 +74,7 @@ class Rig:
             "run",
             "--rm",
             "-i",
-            "--memory",
-            "64m",
+            *limit("64m"),
             "-v",
             f"{self.name('secrets')}:/s",
             "--entrypoint",
@@ -88,8 +94,7 @@ class Rig:
             self.name("keycloak"),
             "--network",
             self.prefix,
-            "--memory",
-            "768m",
+            *limit("768m"),
             "--cpus",
             "2",
             "-e",
@@ -110,8 +115,7 @@ class Rig:
             self.name("web"),
             "--network",
             self.prefix,
-            "--memory",
-            "192m",
+            *limit("192m"),
             "--cpus",
             "0.25",
             *HARDENED[1:],  # Swarm cannot give nginx a writable tmpfs, see the stack file
@@ -138,8 +142,7 @@ class Rig:
             self.prefix,
             "--network-alias",
             "rustfs",
-            "--memory",
-            "1g",
+            *limit("1g"),
             "--cpus",
             "1",
             "-v",
@@ -166,8 +169,7 @@ class Rig:
             "--rm",
             "--network",
             self.prefix,
-            "--memory",
-            "256m",
+            *limit("256m"),
             "--tmpfs",
             "/tmp:mode=1777",
             "-v",
@@ -225,8 +227,7 @@ class Rig:
             self.name(name),
             "--network",
             self.prefix,
-            "--memory",
-            "512m",
+            *limit("512m"),
             "--cpus",
             "0.5",
             *HARDENED,
@@ -275,6 +276,8 @@ class Rig:
         socket.getaddrinfo = lookup
 
     def down(self) -> None:
+        if not self.mine:
+            return
         mine = docker("ps", "-aq", "--filter", f"name=^{self.prefix}-", check=False).split()
         if mine:
             docker("rm", "-f", *mine, check=False)

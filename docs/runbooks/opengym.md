@@ -37,9 +37,12 @@ Stop at the first step that fails.
    Save `restic_password` in the operator's password store **now**. Without it every copy is unreadable.
 5. **Bucket:** `gym bootstrap-bucket` must print `PROVED ... snapshot_delete=refused`.
 6. **Volume:** `gym init`. It refuses when the store already holds copies.
-7. **Deploy:** `uv run cluster-utils deploy stack apps-opengym`, then deploy the monitoring stack for the scrape job, the alerts and the probe.
+7. **Deploy:** `uv run cluster-utils deploy stack apps-opengym`, then load the
+   scrape job and the alerts: raise `CONFIG_VERSION` and deploy `main-traefik`, whose stack holds the Prometheus configuration.
 8. **Drill before real data:** `gym move --to <other tier>` and back. Write both times in the ADR.
 9. **Route:** set `OPENGYM_ROUTE_ENABLED=true` and deploy again.
+10. **Probe:** in a pull request, remove `opengym` from `disabled` in `stacks/main/configs/gatus/probes.yml` and run `scripts/gatus_probes.py generate`.
+    After the merge, deploy `main-uptime`.
 
 ## Check
 
@@ -52,8 +55,10 @@ Stop at the first step that fails.
 `gym move --to <load.tier of the target>`. It prints the time of each step. A failure before the target owns the data starts the old node
 again. After that point, going back is another move.
 
-If the old node is down: `gym move --to <tier> --source-lost`. It uses the newest good copy and prints its age. When the old node returns, its volume
-refuses to start because its epoch is older. Keep that volume until someone has checked it for newer workouts.
+If the old node is down, **first switch it off or confirm that it is off**. Swarm also reports a node as down when only the network is cut, and openGym then
+keeps running there. Two running copies would each accept workouts, and one set would be lost. Then run `gym move --to <tier> --source-is-off <old node>`. It uses the
+newest good copy and prints its age. When the old node returns, Swarm does not start openGym there, and the keeper refuses its older epoch as long as it can
+read the store. Keep that volume until someone has checked it for newer workouts.
 
 ## Alerts
 
@@ -62,16 +67,16 @@ refuses to start because its epoch is older. Keep that volume until someone has 
 | `OpenGymCopyLate` | Read the API log. If RustFS is down, repair it; copies continue by themselves. |
 | `OpenGymMetricsMissing` | Read the API log for `REFUSED`. Never run `init` over a volume that had data. |
 | `OpenGymDataDamaged` | Restore, see below. |
-| `OpenGymDataSuspect` | Was the loss intended, for example a deleted profile? Run `opengym-keeper accept` in the container. Otherwise restore. |
+| `OpenGymDataSuspect` | Was the loss intended, for example a deleted profile? Run `opengym-keeper accept` in the container. It accepts only the state that was reported; after another change, wait for the new report. Otherwise restore. |
 | `OpenGymDataNotWritable` | Check free space and the mount on the node. A restart does not help. |
 | `OpenGymRestoreCheckFailed`, `OpenGymRestoreCheckOld` | Read the log. Do not move or upgrade until a check passes. |
 | `OpenGymSnapshotsMany` | Run `restic forget --prune` with the RustFS root key, from a one-off job. The keeper's key cannot. |
 
 ## Recover
 
-- **Damaged data on a healthy node:** move to the other node with the snapshot you want, or restore in place: scale the API to 0, raise `OPENGYM_EPOCH` by
-  one, run the image's `restore` command as a one-off job with the service's volume, network and secrets, and deploy. Damaged files stay in
-  `/state/aside`.
+- **Damaged data on a healthy node:** restore in place. `move` refuses here, because it needs a good last copy. Scale the API to 0, raise `OPENGYM_EPOCH` by
+  one, run the image's `restore` command as a one-off job with the service's volume, network and secrets (`restore --snapshot <id>` for a certain copy;
+  the default is the newest good one), and deploy. Damaged files stay in `/state/aside`.
 - **RustFS lost:** restore its volume from the off-host backup first. Those copies can be 24 hours old, and the live volume is newer: do not
   overwrite it.
 

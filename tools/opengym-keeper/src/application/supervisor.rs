@@ -79,9 +79,14 @@ pub async fn run<S: SnapshotStore, C: Clock>(
         db_exists: data.join("db.json").is_file(),
         secret_exists: data.join("secret").is_file(),
     };
-    let listed = timeout(START_LIST_LIMIT, store.list())
-        .await
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("no answer in time")));
+    let listed = tokio::select! {
+        biased;
+        _ = stop_signal.recv() => return stopped_before_start(),
+        _ = interrupt.recv() => return stopped_before_start(),
+        listed = timeout(START_LIST_LIMIT, store.list()) => {
+            listed.unwrap_or_else(|_| Err(anyhow::anyhow!("no answer in time")))
+        }
+    };
     let remote_epoch = match listed {
         Ok(snapshots) => snapshots.iter().map(|s| s.epoch).max(),
         Err(e) => {
@@ -165,6 +170,12 @@ pub async fn run<S: SnapshotStore, C: Clock>(
     watch.finish(&mut child, ending).await
 }
 
+/// openGym never ran, so the data are as the last run left them, but no new last copy exists.
+fn stopped_before_start() -> Result<Outcome> {
+    log("stopped before openGym started; no copy was made");
+    Ok(Outcome::FinalCopyFailed)
+}
+
 fn start_app(args: &RunArgs) -> Result<Child> {
     let (program, rest) = args.command.split_first().context("no command to run")?;
     let mut command = Command::new(program);
@@ -230,7 +241,10 @@ impl<S: SnapshotStore, C: Clock> Watch<S, C> {
             self.changed_at = Some(Instant::now());
         }
         let now = Instant::now();
-        if now >= self.due_at
+        // First, because copies can be due at every poll; a failed check waits for an hour.
+        if now >= self.restore_check_at {
+            self.restore_check().await;
+        } else if now >= self.due_at
             || self
                 .changed_at
                 .is_some_and(|t| now >= t + self.args.debounce())
@@ -247,8 +261,6 @@ impl<S: SnapshotStore, C: Clock> Watch<S, C> {
                 }
             }
             self.changed_at = None;
-        } else if now >= self.restore_check_at {
-            self.restore_check().await;
         }
         sleep(self.args.poll()).await;
         None

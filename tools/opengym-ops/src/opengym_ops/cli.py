@@ -53,10 +53,15 @@ def status() -> None:
 @app.command()
 def move(
     to: Annotated[str, typer.Option(help="load.tier label of the target node, for example heavy")],
-    source_lost: Annotated[
-        bool, typer.Option("--source-lost", help="The old node is down: use the newest copy instead of a last one")
-    ] = False,
+    source_is_off: Annotated[
+        str | None,
+        typer.Option(
+            metavar="NODE",
+            help="The old node, if it is down. First make sure that it is switched off: a node that Swarm cannot reach "
+            "may still run openGym. Uses the newest copy instead of a last one",
+        ),
+    ] = None,
 ) -> None:
     """Move openGym and its data to another node, and print the time of each step."""
     with _ops() as ops:
-        typer.echo(as_json(ops.move(to, source_lost=source_lost)))
+        typer.echo(as_json(ops.move(to, source_off=source_is_off)))

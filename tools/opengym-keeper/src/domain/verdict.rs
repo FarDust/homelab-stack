@@ -121,10 +121,10 @@ pub fn judge(
         }
     }
 
-    if previous.users > 0 && baseline.users == 0 {
+    if baseline.users < previous.users {
         suspect.push(format!(
-            "db.json lists no profiles, it had {}",
-            previous.users
+            "db.json lists {} profiles, it had {}",
+            baseline.users, previous.users
         ));
     } else if baseline.db_bytes < previous.db_bytes / 2 {
         suspect.push(format!(
@@ -251,7 +251,10 @@ mod tests {
         let mut large = good();
         large.db_bytes = 10_000;
         type Files<'a> = &'a [(&'a str, &'a [u8])];
-        let cases: [(Files, Baseline); 4] = [
+        let mut two_profiles = good();
+        two_profiles.users = 2;
+        let cases: [(Files, Baseline); 5] = [
+            (&[("db.json", DB), ("secret", SECRET)], two_profiles),
             (
                 &[("db.json", br#"{"users":[]}"#), ("secret", SECRET)],
                 good(),

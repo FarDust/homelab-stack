@@ -4,7 +4,8 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +13,12 @@ from tenacity import RetryError, Retrying, retry_if_result, stop_after_delay, wa
 
 from opengym_ops.domain.errors import OpsError
 from opengym_ops.domain.models import ApiSpec, Job, Node, SecretFile, Task
-from opengym_ops.domain.rules import ENDED, set_variables
+from opengym_ops.domain.rules import ENDED, read_variable, set_variables
 from opengym_ops.settings import Settings
+
+COMMAND_LIMIT_SECONDS = 60
+DEPLOY_LIMIT_SECONDS = 600
+MOVED = ("OPENGYM_LOAD_TIER", "OPENGYM_EPOCH")
 
 
 class DockerCli:
@@ -22,17 +27,25 @@ class DockerCli:
         self._environment = dict(os.environ if environment is None else environment)
 
     def _run(
-        self, *args: str, extra: Mapping[str, str] | None = None, check: bool = True
+        self,
+        *args: str,
+        extra: Mapping[str, str] | None = None,
+        check: bool = True,
+        limit: float = COMMAND_LIMIT_SECONDS,
     ) -> subprocess.CompletedProcess[str]:
-        done = subprocess.run(
-            args,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            cwd=self._settings.root,
-            env={**self._environment, **(extra or {})},
-        )
+        try:
+            done = subprocess.run(
+                args,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                cwd=self._settings.root,
+                env={**self._environment, **(extra or {})},
+                timeout=limit,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise OpsError(f"{' '.join(args[:3])} did not answer within {limit:.0f} s") from exc
         if check and done.returncode != 0:
             raise OpsError(f"{' '.join(args[:3])} failed: {done.stderr.strip()[-600:]}")
         return done
@@ -40,7 +53,22 @@ class DockerCli:
     def _json(self, *args: str) -> Any:
         return json.loads(self._run(*args).stdout)
 
+    @contextmanager
+    def exclusive(self) -> Iterator[None]:
+        """Refuses at once when another move runs. The kernel frees the lock when the process ends in any way."""
+        import fcntl  # only on the manager; the tests also run on Windows
+
+        with (self._settings.root / f"{self._settings.env_file}.opengym-ops.lock").open("w") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise OpsError("another move is running") from exc
+            yield
+
     def spec(self, overrides: dict[str, str]) -> ApiSpec:
+        # The caller's shell may have loaded the file before the last move.
+        text = (self._settings.root / self._settings.env_file).read_text(encoding="utf-8")
+        self._environment.update({name: read_variable(text, name) for name in MOVED})
         file = str(self._settings.stack_file)
         rendered = json.loads(
             self._run("docker", "compose", "-f", file, "config", "--format", "json", extra=overrides).stdout
@@ -190,4 +218,4 @@ class DockerCli:
         self._environment.update(values)
 
     def deploy(self) -> None:
-        self._run(*self._settings.deploy_command)
+        self._run(*self._settings.deploy_command, limit=DEPLOY_LIMIT_SECONDS)

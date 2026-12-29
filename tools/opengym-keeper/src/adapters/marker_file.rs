@@ -7,6 +7,9 @@ use anyhow::{Context, Result, bail};
 
 use crate::domain::marker::Marker;
 
+const SUSPECT: &str = "suspect";
+const ACCEPTED: &str = "accepted";
+
 #[derive(Debug)]
 pub struct Guard {
     dir: PathBuf,
@@ -40,15 +43,12 @@ impl Guard {
 
     pub fn load(&self) -> Result<Option<Marker>> {
         let path = self.dir.join("instance.json");
-        match fs::read(&path) {
-            Ok(bytes) => {
-                Ok(Some(serde_json::from_slice(&bytes).with_context(|| {
-                    format!("{} is damaged", path.display())
-                })?))
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
-        }
+        read_optional(&path)?
+            .map(|bytes| {
+                serde_json::from_slice(&bytes)
+                    .with_context(|| format!("{} is damaged", path.display()))
+            })
+            .transpose()
     }
 
     pub fn save(&self, marker: &Marker) -> Result<()> {
@@ -59,17 +59,38 @@ impl Guard {
         )
     }
 
-    pub fn request_acceptance(&self) -> Result<()> {
-        write_durably(&self.dir, "accept", b"")
+    /// Remembers which state was reported as suspect, so an operator can only accept that one.
+    pub fn note_suspect(&self, fingerprint: &str) -> Result<()> {
+        write_durably(&self.dir, SUSPECT, fingerprint.as_bytes())
     }
 
-    /// True once for each request.
-    pub fn take_acceptance(&self) -> Result<bool> {
-        match fs::remove_file(self.dir.join("accept")) {
-            Ok(()) => Ok(true),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e.into()),
+    pub fn accept_suspect(&self) -> Result<()> {
+        let reported = read_optional(&self.dir.join(SUSPECT))?
+            .context("the last copy was not suspect, so there is nothing to accept")?;
+        write_durably(&self.dir, ACCEPTED, &reported)
+    }
+
+    pub fn is_accepted(&self, fingerprint: &str) -> Result<bool> {
+        Ok(read_optional(&self.dir.join(ACCEPTED))?.is_some_and(|a| a == fingerprint.as_bytes()))
+    }
+
+    /// Called once a good copy is in the store: neither the report nor the acceptance may outlive it.
+    pub fn clear_suspect(&self) -> Result<()> {
+        for name in [ACCEPTED, SUSPECT] {
+            match fs::remove_file(self.dir.join(name)) {
+                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
         }
+        Ok(())
+    }
+}
+
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
 }
 
@@ -117,11 +138,16 @@ mod tests {
     }
 
     #[test]
-    fn acceptance_counts_once() {
+    fn acceptance_covers_only_the_reported_state() {
         let dir = tempfile::tempdir().unwrap();
         let guard = Guard::open(dir.path().into()).unwrap();
-        guard.request_acceptance().unwrap();
-        assert!(guard.take_acceptance().unwrap());
-        assert!(!guard.take_acceptance().unwrap());
+        assert!(guard.accept_suspect().is_err());
+        guard.note_suspect("one").unwrap();
+        guard.accept_suspect().unwrap();
+        assert!(guard.is_accepted("one").unwrap());
+        assert!(!guard.is_accepted("two").unwrap());
+        guard.clear_suspect().unwrap();
+        assert!(!guard.is_accepted("one").unwrap());
+        assert!(guard.accept_suspect().is_err());
     }
 }

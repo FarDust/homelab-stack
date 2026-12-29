@@ -65,6 +65,11 @@ pub async fn fetch_and_compare<S: SnapshotStore>(
         "snapshot {} is not a verified copy",
         snapshot.id
     );
+    ensure!(
+        snapshot.is_final || !only_final,
+        "snapshot {} was not made after a stop",
+        snapshot.id
+    );
     store.fetch(&snapshot.id, target).await?;
     let (recorded, found, contents) = files::read_restored(target)?;
     let differences = recorded.differences(&found);

@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from typing import Protocol
 
 from opengym_ops.domain.models import ApiSpec, Job, Node, Task
@@ -6,6 +7,9 @@ from opengym_ops.domain.models import ApiSpec, Job, Node, Task
 class Cluster(Protocol):
     def spec(self, overrides: dict[str, str]) -> ApiSpec:
         """The API service rendered from the stack file with the variables file and `overrides`."""
+
+    def exclusive(self) -> AbstractContextManager[None]:
+        """Held for a whole move; raises OpsError at once when another one holds it."""
 
     def nodes(self) -> list[Node]: ...
     def tasks(self, service: str) -> list[Task]:

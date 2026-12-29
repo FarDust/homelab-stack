@@ -37,13 +37,15 @@ below removes the files.
 The exception ends when openGym can keep its data in PostgreSQL and its uploads in S3. Until then:
 
 - **One writer.** One replica, `stop-first`, a lock on the volume, and an *epoch*: a number that each move raises. A
-  volume with an older epoch refuses to start, so the old node cannot come back with old data.
+  volume with an older epoch refuses to start when the keeper can read the store. This is no fence against a node that is only cut
+  off from the network: after losing a node, the operator must confirm that it is switched off before the move (`--source-is-off`).
 - **No silent empty instance.** openGym starts empty when `db.json` is missing. The keeper refuses a volume without
   its marker; only the `init` command creates one, and it refuses when the store already holds copies.
 - **Copies to RustFS.** One minute after a change, at least every 10 minutes, and once more after openGym has
   exited. They are restic snapshots: encrypted, deduplicated and versioned.
 - **Damage never replaces a good copy.** Each file is parsed and hashed before it is stored. Damaged data, or data that
-  lost profiles, goes in under its own tag, and is never chosen as the newest good copy.
+  lost a profile, goes in under its own tag, and is never chosen as the newest good copy. An intended loss, such as a deleted profile,
+  needs `opengym-keeper accept`, which covers only the state that was reported.
 - **The key cannot delete a copy.** Its bucket policy allows deleting only restic's lock files, and the bucket keeps old
   versions. `opengym-ops bootstrap-bucket` proves both at every run.
 - **Daily restore check** that restores the newest good copy and compares every hash.
