@@ -57,3 +57,12 @@ def test_the_definition_leaves_the_key_to_the_start_command(service):
 def test_the_image_is_pinned(service):
     assert "@sha256:" in service["image"]
     assert ":latest" not in service["image"]
+
+
+def test_anythingllm_gives_its_client_a_port_that_it_keeps():
+    """The client library drops the default port of an https address and then calls 6333."""
+    governance = STACK.parents[1] / "llms" / "governance.yml"
+    service = yaml.safe_load(governance.read_text(encoding="utf-8"))["services"]["anythingllm"]
+    assert "QDRANT_ENDPOINT=http://qdrant:6333" in service["environment"]
+    assert "traefik" in service["networks"]
+    assert "@sha256:" in service["image"]
