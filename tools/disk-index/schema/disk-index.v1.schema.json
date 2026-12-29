@@ -1,0 +1,1002 @@
+{
+  "$defs": {
+    "Counters": {
+      "description": "What one run did. Stored with the scan and part of its answer.",
+      "properties": {
+        "directories_checked": {
+          "description": "Directories compared with the index by one stat call.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "directories_listed": {
+          "description": "Directories read and measured entry by entry.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "directories_relinked": {
+          "description": "Unchanged directories measured again because one of their files got a second name elsewhere.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "directories_reverified": {
+          "description": "Unchanged directories measured again in this run, and how many the share asked for.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "directories_unchanged": {
+          "description": "Of those, the ones that needed no listing.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "disk_read_bytes": {
+          "description": "Bytes the disks delivered to this process; absent when the system does not say.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "elapsed_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "listing_calls": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reverification_planned": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stat_calls": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vanished": {
+          "description": "Entries that disappeared while they were read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "directories_checked",
+        "directories_unchanged",
+        "directories_listed",
+        "directories_reverified",
+        "reverification_planned",
+        "directories_relinked",
+        "vanished",
+        "stat_calls",
+        "listing_calls",
+        "elapsed_ms"
+      ],
+      "type": "object"
+    },
+    "DockerObject": {
+      "enum": [
+        "image",
+        "container",
+        "volume"
+      ],
+      "type": "string"
+    },
+    "DockerSize": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Image or container id, or volume name, exactly as Docker returned it.",
+          "type": "string"
+        },
+        "object": {
+          "$ref": "#/$defs/DockerObject"
+        },
+        "shared_bytes": {
+          "default": null,
+          "description": "Part of `size_bytes` that other images share; absent when Docker did not say.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "size_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "object",
+        "id",
+        "size_bytes"
+      ],
+      "type": "object"
+    },
+    "DockerSizesAnswer": {
+      "properties": {
+        "age_seconds": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "observed_at": {
+          "description": "Unix seconds when the caller asked Docker; absent when nothing was stored.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sizes": {
+          "items": {
+            "$ref": "#/$defs/DockerSize"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sizes"
+      ],
+      "type": "object"
+    },
+    "DockerSizesInput": {
+      "additionalProperties": false,
+      "description": "Input of `docker-sizes put`: one complete answer of the Docker API, reduced to these fields.",
+      "properties": {
+        "observed_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "sizes": {
+          "items": {
+            "$ref": "#/$defs/DockerSize"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "observed_at",
+        "sizes"
+      ],
+      "type": "object"
+    },
+    "ErrorAnswer": {
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ErrorCode": {
+      "oneOf": [
+        {
+          "enum": [
+            "not_a_directory",
+            "permission_denied",
+            "other_filesystem",
+            "invalid_input",
+            "filesystem"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "no_index",
+          "description": "No index file yet.",
+          "type": "string"
+        },
+        {
+          "const": "not_indexed",
+          "description": "No indexed root holds the path, or the last scan did not see it.",
+          "type": "string"
+        },
+        {
+          "const": "filesystem_changed",
+          "description": "The root is not on the filesystem it was indexed on: the disk is not mounted, or it is another one. The index\nkeeps what it knows and calls it stale.",
+          "type": "string"
+        },
+        {
+          "const": "index_unusable",
+          "description": "The index file is damaged, of another version or of another program.",
+          "type": "string"
+        }
+      ]
+    },
+    "ExportAnswer": {
+      "properties": {
+        "roots": {
+          "items": {
+            "$ref": "#/$defs/RootSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "roots"
+      ],
+      "type": "object"
+    },
+    "LargeFile": {
+      "description": "A file with at least 64 MiB allocated. Smaller files are only part of the sums.",
+      "properties": {
+        "allocated_bytes": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "atime": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "inode": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "links": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "mtime": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "owner_uid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "$ref": "#/$defs/PathName"
+        },
+        "protection": {
+          "$ref": "#/$defs/Protection"
+        },
+        "size_bytes": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "inode",
+        "links",
+        "owner_uid",
+        "allocated_bytes",
+        "size_bytes",
+        "mtime",
+        "atime",
+        "protection"
+      ],
+      "type": "object"
+    },
+    "LastScan": {
+      "properties": {
+        "counters": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Counters"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finished_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "started_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "state": {
+          "description": "`running`, `complete`, `partial`, `failed` or `interrupted`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "ListingState": {
+      "oneOf": [
+        {
+          "enum": [
+            "listed",
+            "pending",
+            "denied",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other_filesystem",
+          "description": "Another filesystem starts here, such as a btrfs subvolume. It was not entered.",
+          "type": "string"
+        }
+      ]
+    },
+    "PathName": {
+      "description": "A path is bytes. `text` is absent when they are not UTF-8; `base64` is always there.",
+      "properties": {
+        "base64": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "base64"
+      ],
+      "type": "object"
+    },
+    "Protection": {
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PathName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The protected root, model folder or file that decides it."
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProtectionRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ProtectionState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "ProtectionRule": {
+      "oneOf": [
+        {
+          "enum": [
+            "model_weights",
+            "world_or_save"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "protected_root",
+          "description": "Media library, Docker data, game servers or a system tree.",
+          "type": "string"
+        },
+        {
+          "const": "model_folder",
+          "description": "The model folder of a common tool.",
+          "type": "string"
+        }
+      ]
+    },
+    "ProtectionState": {
+      "description": "Whether a tree or a file must stay, by the rules that no cleaner can switch off.",
+      "oneOf": [
+        {
+          "const": "protected",
+          "description": "It is, holds or belongs to protected data; `rule` and `path` say which.",
+          "type": "string"
+        },
+        {
+          "const": "none_found",
+          "description": "Everything was read and no rule applies. This does not say that it can go.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Part of it was not read, so it can hold protected data. Never a candidate.",
+          "type": "string"
+        }
+      ]
+    },
+    "QueryAnswer": {
+      "properties": {
+        "large_files": {
+          "items": {
+            "$ref": "#/$defs/LargeFile"
+          },
+          "type": "array"
+        },
+        "skipped_filesystems": {
+          "description": "Every directory below the queried path where another filesystem starts without a mount, such as a btrfs subvolume.\nNone was entered, so the answer is partial. Each can be scanned as a root of its own.",
+          "items": {
+            "$ref": "#/$defs/PathName"
+          },
+          "type": "array"
+        },
+        "trees": {
+          "description": "The queried directory first, then what `--depth` asked for. Without a path: the indexed roots.",
+          "items": {
+            "$ref": "#/$defs/Tree"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "description": "`true` when `--limit` cut `trees` short.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "trees",
+        "truncated",
+        "large_files",
+        "skipped_filesystems"
+      ],
+      "type": "object"
+    },
+    "RootSummary": {
+      "description": "One row for a table of roots over time.",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "last_scan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastScan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pass_open": {
+          "description": "A structure pass has begun and not ended.",
+          "type": "boolean"
+        },
+        "root": {
+          "$ref": "#/$defs/Tree"
+        },
+        "skipped_filesystems": {
+          "description": "As in a query.",
+          "items": {
+            "$ref": "#/$defs/PathName"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "host",
+        "root",
+        "pass_open",
+        "skipped_filesystems"
+      ],
+      "type": "object"
+    },
+    "RunningScan": {
+      "properties": {
+        "pid": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "started_at": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "ScanAnswer": {
+      "properties": {
+        "counters": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Counters"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "running": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunningScan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skipped_filesystems": {
+          "description": "As in a query.",
+          "items": {
+            "$ref": "#/$defs/PathName"
+          },
+          "type": "array"
+        },
+        "stopped_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoppedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when the budget ended the run early. The next run goes on from there."
+        },
+        "tree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tree"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The scanned root or the refreshed tree; absent when another scan was running."
+        },
+        "unvisited_directories": {
+          "description": "Known directories that this run did not reach.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "unvisited_directories",
+        "skipped_filesystems"
+      ],
+      "type": "object"
+    },
+    "Staleness": {
+      "properties": {
+        "files_age_seconds": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "files_measured_since": {
+          "description": "Unix seconds. No file in the tree was measured before this time.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/StalenessKind"
+        },
+        "structure_age_seconds": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "structure_as_of": {
+          "description": "Unix seconds. Every entry added, removed or renamed before this time is reflected.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unavailable_since": {
+          "description": "Unix seconds, with `root_unavailable` only.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "StalenessKind": {
+      "description": "Which figures may differ from the disk now.",
+      "oneOf": [
+        {
+          "const": "since_last_scan",
+          "description": "Every file was measured when the names were last compared.",
+          "type": "string"
+        },
+        {
+          "const": "file_facts_older_than_structure",
+          "description": "Names are as of `structure_as_of`; a file that was written or read in place since `files_measured_since` can\nhave another size or time. This is what an unchanged directory cannot show.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Some directory was never listed.",
+          "type": "string"
+        },
+        {
+          "const": "root_unavailable",
+          "description": "The last attempt did not find the root on its filesystem, as with a disk that is not mounted. The figures are from\nbefore, and the answer is never `complete`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Status": {
+      "description": "How much an answer can be trusted. Each status has its own exit code.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "Exit 0. Nothing is missing and nothing is older than the caller accepts.",
+          "type": "string"
+        },
+        {
+          "const": "partial",
+          "description": "Exit 10. Part of the tree was not read; the answer says how much.",
+          "type": "string"
+        },
+        {
+          "const": "stale",
+          "description": "Exit 11. Nothing is missing, but the figures are older than the caller accepts.",
+          "type": "string"
+        },
+        {
+          "const": "already_running",
+          "description": "Exit 12. Another process scans a volume on the same disk; nothing was read, the index is as it was.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "Exit 1. No answer. (Exit 2 is a wrong command line, without JSON.)",
+          "type": "string"
+        }
+      ]
+    },
+    "StoppedBy": {
+      "enum": [
+        "time_budget",
+        "call_budget"
+      ],
+      "type": "string"
+    },
+    "Tree": {
+      "properties": {
+        "complete": {
+          "description": "`true` when every directory was listed and every entry measured.",
+          "type": "boolean"
+        },
+        "ctime_ns": {
+          "description": "Absent when the directory changed within two seconds of its listing, so that its times prove nothing.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "depth": {
+          "description": "Levels below the queried path.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "device": {
+          "description": "`st_dev` at the last scan. It can change with a restart.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inode": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "listing": {
+          "$ref": "#/$defs/ListingState"
+        },
+        "missing_directories": {
+          "description": "Directories that were never listed or could not be read the last time.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "mtime_ns": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "own_allocated_bytes": {
+          "description": "Blocks of the directory and of its own files with one link, without subdirectories.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "owner_uid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/PathName"
+        },
+        "protection": {
+          "$ref": "#/$defs/Protection"
+        },
+        "staleness": {
+          "$ref": "#/$defs/Staleness"
+        },
+        "sums": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeSums"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent until the scan that found the directory ends."
+        },
+        "unreadable_entries": {
+          "description": "Entries whose size could not be read.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "depth",
+        "device",
+        "inode",
+        "listing",
+        "own_allocated_bytes",
+        "complete",
+        "missing_directories",
+        "unreadable_entries",
+        "protection",
+        "staleness"
+      ],
+      "type": "object"
+    },
+    "TreeSums": {
+      "description": "Sums over a directory and everything below it on the same filesystem. Times are Unix seconds.",
+      "properties": {
+        "allocated_bytes": {
+          "description": "Allocated blocks, every inode once.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "apparent_bytes": {
+          "description": "Sizes of regular files, every inode once. Larger than `allocated_bytes` for sparse files.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "directories": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "entries": {
+          "description": "Entries below the directory: `files` + `directories`.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "files": {
+          "description": "Entries that are not directories; each hard link is one.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "mount_points": {
+          "description": "Places in the tree where another filesystem is mounted; nothing below them is counted.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "newest_atime": {
+          "description": "Newest read of a regular file, as precise as the mount option (`relatime`, `noatime`) allows.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "newest_atime_outside_git": {
+          "description": "The same without `.git` directories and git's own files, which every git command reads.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "newest_mtime": {
+          "description": "Newest modification of any entry, the directories included.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reclaimable_bytes": {
+          "description": "Allocated blocks without inodes that also have a name outside this tree: what removing it can free. Absent unless\n`protection.state` is `none_found`.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "single_owner": {
+          "description": "`true` when every entry belongs to `owner_uid`; absent when unread entries leave it open.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sockets": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "allocated_bytes",
+        "apparent_bytes",
+        "entries",
+        "files",
+        "directories",
+        "mount_points",
+        "sockets"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/QueryAnswer",
+      "properties": {
+        "kind": {
+          "const": "query",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/ScanAnswer",
+      "properties": {
+        "kind": {
+          "const": "scan",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/ScanAnswer",
+      "properties": {
+        "kind": {
+          "const": "refresh",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/ExportAnswer",
+      "properties": {
+        "kind": {
+          "const": "export",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/DockerSizesAnswer",
+      "properties": {
+        "kind": {
+          "const": "docker_sizes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/ErrorAnswer",
+      "properties": {
+        "kind": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "exit_code": {
+      "format": "uint8",
+      "maximum": 255,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "generated_at": {
+      "description": "Unix time in seconds.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "schema_version": {
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/Status"
+    },
+    "tool_version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool_version",
+    "generated_at",
+    "status",
+    "exit_code"
+  ],
+  "title": "disk-index answers, version 1",
+  "type": "object"
+}

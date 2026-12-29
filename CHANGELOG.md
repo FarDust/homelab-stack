@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `tools/disk-index` 0.1.0: one bounded filesystem scanner with a persistent index, so that cleaners stop reading
+  whole trees from a slow disk. Nothing uses it yet. See [the disk index ADR](docs/adr/disk_index_adr.md).
+
 - Fix: Langfuse web and worker follow the application-stack rule and stay off ephemeral nodes.
 
 - Fix: Langfuse web listens on both of its networks, which ends the 502 answers, and both Langfuse images are pinned. The

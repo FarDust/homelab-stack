@@ -1,0 +1,101 @@
+name: Check disk-index
+
+on:
+  pull_request:
+    paths:
+      - 'tools/disk-index/**'
+      - 'tools/shared/protection_cases.json'
+      - 'tools/node-retention/src/node_retention/domain/protection.py'
+      - '.github/workflows/check-disk-index.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'tools/disk-index/**'
+      - 'tools/shared/protection_cases.json'
+      - 'tools/node-retention/src/node_retention/domain/protection.py'
+      - '.github/workflows/check-disk-index.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: '1.100.1'
+  TARGET: x86_64-unknown-linux-musl
+
+jobs:
+  test:
+    name: disk-index tests, benchmark and static binary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tools/disk-index
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          version: '0.12.5'
+          python-version: '3.13'
+          enable-cache: false
+      - name: Install the pinned toolchain, the musl compiler and strace
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --target "$TARGET"
+          rustup override set "$RUST_VERSION"
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends musl-tools strace btrfs-progs
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            tools/disk-index/target
+          key: disk-index-${{ env.RUST_VERSION }}-${{ hashFiles('tools/disk-index/Cargo.lock') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --target "$TARGET" -- -D warnings
+      - name: Write the schema that the types give
+        run: |
+          mkdir -p dist
+          cargo run --locked --quiet --target "$TARGET" -- schema > dist/disk-index.v1.schema.json
+      - name: Tests
+        run: cargo test --locked --target "$TARGET"
+      - name: The same protection cases through the rules of node-retention
+        run: |
+          rules="$GITHUB_WORKSPACE/tools/node-retention/src"
+          if [ ! -f "$rules/node_retention/domain/protection.py" ]; then
+            # Not on main yet: pull request 324 brings the module.
+            git fetch --quiet --depth 1 origin refs/pull/324/head
+            git -C "$GITHUB_WORKSPACE" archive FETCH_HEAD tools/node-retention/src | tar -x -C "$RUNNER_TEMP"
+            rules="$RUNNER_TEMP/tools/node-retention/src"
+          fi
+          PYTHONPATH="$rules" uv run --script bench/check_protection.py
+      - name: Static binary with its checksum
+        run: |
+          cargo build --locked --release --target "$TARGET"
+          name="disk-index-$(cargo pkgid | sed 's/.*[#@]//')-$TARGET"
+          install -m 0755 "target/$TARGET/release/disk-index" "dist/$name"
+          file "dist/$name" | tee /dev/stderr | grep -Eq 'static(ally|-pie) linked'
+          (cd dist && sha256sum "$name" | tee "$name.sha256")
+      - name: Real answers match the schema
+        run: uv run --script bench/check_schema.py "target/$TARGET/release/disk-index"
+      - name: Real ext4 and btrfs filesystems, mounted and not
+        run: uv run --script bench/check_filesystems.py "target/$TARGET/release/disk-index"
+      - name: Modules stay below 1,000 lines
+        run: |
+          find . -path ./target -prune -o \( -name '*.rs' -o -name '*.py' -o -name '*.sql' \) -print0 |
+            xargs -0 wc -l | awk '$2 != "total" && $1 > 1000 { print; bad = 1 } END { exit bad }'
+      - name: Benchmark
+        run: uv run --script bench/bench.py "target/$TARGET/release/disk-index" | tee dist/benchmark.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: disk-index-x86_64-linux-musl
+          path: tools/disk-index/dist/
+          if-no-files-found: error
+          retention-days: 30
