@@ -1998,10 +1998,11 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                sum by (job, instance) (pg_stat_activity_count{backend_type="client backend"})
+                avg_over_time(sum by (job, instance) (pg_stat_activity_count{backend_type="client backend"})[5m:30s])
                   / on (job, instance)
-                (pg_settings_max_connections - pg_settings_superuser_reserved_connections - pg_settings_reserved_connections)
-                  > 0.85
+                (max_over_time(pg_settings_max_connections[5m])
+                  - max_over_time(pg_settings_superuser_reserved_connections[5m])
+                  - max_over_time(pg_settings_reserved_connections[5m]))
               intervalMs: 15000
               legendFormat: '{{ job }}'
               maxDataPoints: 43200
@@ -2017,7 +2018,7 @@ groups:
               conditions:
                 - evaluator:
                     params:
-                      - 0
+                      - 0.85
                     type: gt
                   operator:
                     type: and
@@ -2035,12 +2036,13 @@ groups:
               maxDataPoints: 43200
               refId: C
               type: threshold
-        noDataState: OK
-        execErrState: Error
+        # A full server also refuses the exporter: a gap must not reset or resolve this alert.
+        noDataState: KeepLast
+        execErrState: KeepLast
         for: 10m
         annotations:
           summary: "PostgreSQL ({{ $labels.job }}) has over 85% of its usable connection slots occupied"
-          description: "Client connections use {{ $value }} of the slots open to ordinary roles. Group pg_stat_activity_count by usename and state, find the pool that holds idle sessions and shrink it at its source; see docs/adr/postgres_connection_budget_adr.md."
+          description: "Client connections use {{ humanizePercentage $values.A.Value }} of the slots open to ordinary roles. Group pg_stat_activity_count by usename and state, find the pool that holds idle sessions and shrink it at its source; see docs/adr/postgres_connection_budget_adr.md."
         labels:
           severity: warning
           tier: maintenance
@@ -2112,7 +2114,7 @@ groups:
         execErrState: Error
         for: 0s
         annotations:
-          summary: "{{ $labels.service_name }} refused {{ $value }} connections in 5 minutes"
+          summary: "{{ $labels.service_name }} refused {{ $values.B.Value }} connections in 5 minutes"
           description: "Clients got SQLSTATE 53300 because no connection slot was free. Bursts shorter than a scrape show up only here. The log line names the refused role, which is the victim and not necessarily the holder; see docs/adr/postgres_connection_budget_adr.md."
         labels:
           severity: critical

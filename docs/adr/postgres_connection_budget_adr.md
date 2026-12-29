@@ -36,7 +36,8 @@ adds both servers and overstates this one.
 2. Marquez keeps 2 idle connections, starts with 1 and stops at 10.
 3. The Marquez configuration gets a versioned Swarm config name, because Swarm configs are immutable.
 4. Two Grafana-managed alerts: `pg_server_connections_near_limit` (over 85 % of the usable slots for 10 minutes, per server)
-   and `pg_connections_refused` (any refusal logged in 5 minutes). The second one catches bursts shorter than a scrape.
+   and `pg_connections_refused` (any refusal logged in 5 minutes). The second one catches bursts shorter than a scrape. The
+   first one keeps its state when data is missing, because a full server refuses the exporter as well.
 5. Rule for a new client: set the pool's minimum and maximum explicitly, keep the idle minimum at 2 or less per replica, and
    count replicas times maximum against the free slots before the deploy.
 
@@ -58,6 +59,12 @@ The agent message bus is the largest single holder (14 to 21). Its owner reduces
   more backends.
 - Deploying `supavisor-apps` closes the sessions of its tenants (Langfuse and Grafana) for the length of the task change.
 
+## Deploy
+
+Deploy one service at a time with `cluster-utils deploy service`: `supavisor-apps`, then `marquez`, then `grafana` with
+`--bump-config`, which its rules file needs. Keep to single services. A deploy of the whole storage stack renames the
+configs of PostgreSQL to the current `CONFIG_VERSION` and restarts the shared server.
+
 ## Verification
 
 - `sum by (usename) (pg_stat_activity_count{job="postgres-exporter",backend_type="client backend"})` shows at most 3 for
@@ -67,5 +74,5 @@ The agent message bus is the largest single holder (14 to 21). Its owner reduces
 
 ## Rollback
 
-Revert the change and deploy `supavisor-apps`, `marquez` and `grafana` again. Add the two rule uids to `deleteRules`, because
+Revert the change and deploy the same three services again, one at a time. Add the two rule uids to `deleteRules`, because
 Grafana keeps provisioned rules in its database.

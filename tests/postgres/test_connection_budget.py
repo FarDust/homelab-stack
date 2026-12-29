@@ -25,6 +25,12 @@ def _query(rule: dict) -> str:
     return expression
 
 
+def _threshold(rule: dict) -> dict:
+    (model,) = [item["model"] for item in rule["data"] if item["refId"] == "C"]
+    (condition,) = model["conditions"]
+    return condition["evaluator"]
+
+
 def test_apps_pooler_keeps_a_small_metadata_pool() -> None:
     environment = _load("stacks/main/storage.yml")["services"]["supavisor-apps"]["environment"]
     values = dict(entry.split("=", 1) for entry in environment)
@@ -46,16 +52,34 @@ def test_near_limit_alert_compares_each_server_with_its_usable_slots() -> None:
     rule = _rule("pg_server_connections_near_limit")
     query = _query(rule)
     assert "sum by (job, instance)" in query
+    assert "/ on (job, instance)" in query
     assert 'backend_type="client backend"' in query
     assert "pg_settings_superuser_reserved_connections" in query
-    assert query.rstrip().endswith("> 0.85")
+    assert _threshold(rule) == {"params": [0.85], "type": "gt"}
     assert rule["for"] == "10m"
+
+
+def test_near_limit_alert_survives_a_refused_exporter() -> None:
+    """The query always returns a ratio, so a gap keeps the state and a normal value still resolves it."""
+    rule = _rule("pg_server_connections_near_limit")
+    assert ">" not in _query(rule)
+    assert rule["noDataState"] == "KeepLast"
+    assert "avg_over_time(" in _query(rule)
+
+
+def test_messages_show_one_number() -> None:
+    """In a Grafana-managed rule $value is a text with every query, not a number."""
+    for uid in ("pg_server_connections_near_limit", "pg_connections_refused"):
+        text = " ".join(_rule(uid)["annotations"].values())
+        assert "$value " not in text
+        assert "$values." in text
 
 
 def test_a_single_refusal_fires() -> None:
     rule = _rule("pg_connections_refused")
     assert "remaining connection slots" in _query(rule)
-    (condition,) = [item["model"] for item in rule["data"] if item["refId"] == "C"]
-    assert condition["conditions"][0]["evaluator"] == {"params": [0], "type": "gt"}
+    assert "main-storage_postgres" in _query(rule)
+    assert _threshold(rule) == {"params": [0], "type": "gt"}
+    assert rule["noDataState"] == "OK"
     assert rule["for"] == "0s"
     assert rule["labels"]["severity"] == "critical"
