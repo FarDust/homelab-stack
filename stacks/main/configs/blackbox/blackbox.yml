@@ -34,6 +34,15 @@ modules:
         - '"runtime"\s*:\s*"desktop"'
         - '"openCodeRunning"\s*:\s*true'
         - '"isOpenCodeReady"\s*:\s*true'
+  # OpenBao seal state. The target asks for sealedcode=299, so a sealed store cannot be confused with a proxy's own 503;
+  # as decided in docs/adr/openbao_auto_unseal_adr.md
+  openbao_unsealed:
+    prober: http
+    timeout: 10s
+    http:
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp:
+        - '"sealed":\s*false'
   http_2xx:
     prober: http
     timeout: 10s

@@ -195,7 +195,8 @@ failed fetch aborts the deploy with the variable name instead of rendering an em
    by name. Run for a full deploy cycle of every stack.
 5. Cut over per stack, lowest blast radius first: deploy from the materialised tmpfs tree, confirm the service is healthy and the secret
    was read by the expected role in the audit log, then delete that stack's plaintext files.
-6. Tier-0 hardening: move unseal custody offline, optionally configure auto-unseal, and run the cold-start drill from offline material.
+6. Tier-0 hardening: auto-unseal and the cold-start drill from offline material.
+   The proposed seal is in [OpenBao opens itself after a restart](openbao_auto_unseal_adr.md).
 7. Retire: remove the remaining plaintext tier-1 files, bump the contract version, and record the rotation procedure.
 
 Stages 1 to 4 change nothing at runtime. Stage 5 is reversible per stack by re-materialising the files from OpenBao; stage 7 removes

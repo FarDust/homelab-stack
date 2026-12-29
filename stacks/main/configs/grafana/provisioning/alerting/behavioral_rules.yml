@@ -973,6 +973,193 @@ groups:
           tier: core
           severity: critical
           service: alert-delivery
+  # Seal state of OpenBao, sent by Grafana itself like the login alerts; as decided in docs/adr/openbao_auto_unseal_adr.md
+  - orgId: 1
+    name: OpenBao seal alerts
+    folder: Behavioral
+    interval: 30s
+    rules:
+      - uid: openbao_sealed
+        title: OpenBao is sealed
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                openbao_seal:held:state == bool 0
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ probe }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: KeepLast
+        execErrState: KeepLast
+        for: 1m
+        annotations:
+          summary: "OpenBao is sealed"
+          description: "Every credential read through the Trust Agent fails until the store is unsealed. Unseal it with the canonical command, then look for the task restart that caused it."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: openbao
+      - uid: trust_agent_healthy_store_sealed
+        title: Trust Agent healthy over a sealed store
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                trust_agent:custody:state == bool 0
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ probe }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: KeepLast
+        execErrState: KeepLast
+        for: 1m
+        annotations:
+          summary: "The Trust Agent reports healthy while OpenBao is sealed"
+          description: "Its health route answers 200 but custody routes answer 502. Restarting the Trust Agent does not help: unseal OpenBao."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md
+        labels:
+          tier: core
+          severity: critical
+          service: openbao
+        # Only this rule reports missing data, so one blind check sends one message.
+      - uid: openbao_seal_unknown
+        title: OpenBao seal state unknown
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: PBFA97CFB590B2093
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              datasource:
+                type: prometheus
+                uid: PBFA97CFB590B2093
+              editorMode: code
+              expr: |-
+                (openbao_seal:probe:state == bool -1) or (trust_agent:custody:state == bool -1)
+              instant: true
+              interval: ""
+              intervalMs: 15000
+              legendFormat: '{{ probe }}'
+              maxDataPoints: 43200
+              range: false
+          - refId: C
+            datasourceUid: __expr__
+            relativeTimeRange:
+              from: 0
+              to: 0
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: "Seal state is unknown: {{ if $labels.probe }}{{ $labels.probe }}{{ else }}Prometheus gave no answer{{ end }}"
+          description: "No usable answer for 5 minutes. The store or its route is down, or Prometheus, the blackbox exporter or its private targets are missing."
+          runbook_url: https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md
+        labels:
+          tier: core
+          severity: warning
+          service: openbao
   - orgId: 1
     name: Ingress control-plane alerts
     folder: Behavioral

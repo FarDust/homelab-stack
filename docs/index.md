@@ -99,6 +99,7 @@
 
 ## Configuration and secrets
 
+- [OpenBao opens itself after a restart](adr/openbao_auto_unseal_adr.md): proposed static-key seal compared with Cloud KMS, transit and the Trust Agent, migration, rollback, seal alerts and the rehearsal `scripts/openbao_seal_drill.py` (tests in `tests/test_openbao_seal.py`).
 - [Android signing key custody policy](adr/openbao_android_signing_custody_adr.md): application-specific OpenBao permissions, effective policy verification and rollback.
 - [TechDocs and Backstage catalog files](adr/techdocs_backstage_adr.md): `docs/index.md` as the published entry point, link rules and the strict build (tests in `tests/test_docs_site.py`).
 - [Private deployment directory](homelab-private.md): `HOMELAB_PRIVATE_DIR`, the files each stack expects there, and the templates in `examples/homelab-private/`.

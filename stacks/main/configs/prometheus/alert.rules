@@ -725,6 +725,75 @@ groups:
       summary: "Grafana is down, so its alerts are not being sent"
       description: "Prometheus has not scraped Grafana for 5 minutes. Grafana sends the login and disk alerts to the broadcast channel."
 
+# OpenBao seal state and what it does to the Trust Agent, whose /health is liveness only and stays 200 while every custody
+# route answers 502. As decided in docs/adr/openbao_auto_unseal_adr.md
+- name: openbao-seal
+  interval: 15s
+  rules:
+  # 1 unsealed, 0 sealed (the probe asks for sealedcode=299), -1 unknown: no fresh answer from the store itself.
+  - record: openbao_seal:probe:state
+    expr: |
+      label_replace(
+        max(probe_success{job="blackbox",probe="openbao_seal"} == 1)
+        or 0 * max(probe_http_status_code{job="blackbox",probe="openbao_seal"} == 299)
+        or vector(-1),
+        "probe", "openbao_seal", "", ""
+      )
+  # The same, but a store last seen sealed stays 0 through unknown answers for up to 10 minutes: only an unsealed answer clears it.
+  # The rule reads its own previous value, so keep it after openbao_seal:probe:state.
+  - record: openbao_seal:held:state
+    expr: |
+      openbao_seal:probe:state >= 0
+      or 0 * (
+        openbao_seal:probe:state
+        and on () openbao_seal:held:state == 0
+        and on () count_over_time((openbao_seal:probe:state == 0)[10m:15s]) > 0
+      )
+      or openbao_seal:probe:state
+  # 1 consistent, 0 the Trust Agent reports healthy over a sealed store, -1 its health route fails or is not probed.
+  - record: trust_agent:custody:state
+    expr: |
+      label_replace(
+        0 * (max(probe_success{job="blackbox",probe="trust_agent_health"}) == 1 and on () openbao_seal:held:state == 0)
+        or -1 * max(absent(probe_success{job="blackbox",probe="trust_agent_health"}))
+        or (vector(-1) and on () max(probe_success{job="blackbox",probe="trust_agent_health"}) == 0)
+        or vector(1),
+        "probe", "trust_agent_health", "", ""
+      )
+
+  - alert: OpenBaoSealed
+    expr: openbao_seal:held:state == 0
+    for: 1m
+    labels:
+      severity: critical
+      tier: core
+    annotations:
+      summary: "OpenBao is sealed"
+      description: "The store has answered as sealed for more than 1 minute, so every credential read through the Trust Agent fails. Unseal it with the canonical command, then look for the task restart that caused it."
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+
+  - alert: TrustAgentHealthyStoreSealed
+    expr: trust_agent:custody:state == 0
+    for: 1m
+    labels:
+      severity: critical
+      tier: core
+    annotations:
+      summary: "The Trust Agent reports healthy while OpenBao is sealed"
+      description: "Its health route answers 200 but custody routes answer 502. Restarting the Trust Agent does not help: unseal OpenBao."
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+
+  - alert: OpenBaoSealUnknown
+    expr: openbao_seal:probe:state == -1 or trust_agent:custody:state == -1
+    for: 5m
+    labels:
+      severity: warning
+      tier: core
+    annotations:
+      summary: "Seal state is unknown: {{ $labels.probe }}"
+      description: "No usable answer for 5 minutes. The store or its route is down, or the blackbox exporter or its private targets are missing."
+      runbook_url: "https://github.com/FarDust/homelab-stack/blob/main/docs/adr/openbao_auto_unseal_adr.md"
+
 # One statement holding a sustained share of the shared PostgreSQL's backend time. On 2026-12-08 a recurring
 # anti-join over a growing mailbox table held about 0.28 s/s, roughly 75 % of all statement time.
 # See docs/adr/postgres_hot_statement_alert_adr.md.
