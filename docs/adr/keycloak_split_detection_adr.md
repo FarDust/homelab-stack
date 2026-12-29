@@ -53,4 +53,4 @@ Why the two did not merge again in 42 minutes. JGroups normally merges two group
 
 ## Rollout and rollback
 
-Deploy `prometheus` first and check both states, then `grafana` with `--bump-config`: missing data raises the alert. To roll back, add both rule identifiers to `deleteRules`, deploy `grafana`, then revert the Prometheus part.
+Deploy `prometheus` first and check both states, then `grafana`: missing data raises the alert. Use `--bump-config` for both, because their configuration files change and Swarm does not accept new content under a name that is already in use. To roll back, add both rule identifiers to `deleteRules`, deploy `grafana`, then revert the Prometheus part.
