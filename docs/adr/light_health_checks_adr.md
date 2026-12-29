@@ -31,6 +31,7 @@ For the seven services in the table this should save about 11 % of one CPU. The 
 - A hung service is noticed later: after about 90 s instead of 60 s for most, 3 min for RabbitMQ and the queue worker. A process that exits is still noticed at once.
 - `bash` has no time limit of its own here. Docker's `timeout` ends a check that hangs.
 - Checks built into our own images (`python -I -S`) are cheaper and stay as they are. Changing them needs new images.
+- The health tracker's prediction worker keeps its Python check every 5 s. It normally has no running task, is placed on heavy nodes only, and the request that wakes it waits for the first healthy answer.
 - A check of an image that loses `bash` fails, and the update rolls back or pauses.
 
 ## Verification

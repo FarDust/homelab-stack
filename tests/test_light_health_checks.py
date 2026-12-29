@@ -12,6 +12,7 @@ STACKS = Path(__file__).resolve().parents[1] / "stacks"
 INTERPRETER = re.compile(r"(^|[\s/])(python3?|node)(\s|$)")
 # Not on the manager, or they test more than one HTTP answer.
 ALLOWED = {
+    ("apps/health-tracker.yml", "prediction"),
     ("hobby/olympus.yml", "olympus-bridge"),
     ("llms/speech.yml", "qwen3-asr"),
     ("main/messaging.yml", "rq-worker"),
