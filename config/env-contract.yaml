@@ -441,6 +441,15 @@ variables:
   required: true
   description: CrowdSec enrollment key from https://app.crowdsec.net
   example: your_crowdsec_enroll_key
+- name: DECISION_INBOX_AI_RISK_EXECUTOR_CLIENTS
+  kind: literal
+  owner: apps/decision-inbox
+  used_by:
+  - apps/decision-inbox
+  required: false
+  default: '["decision-inbox-executor"]'
+  description: JSON list of OIDC service-account clients accepted as AI Risk executors.
+  example: '["decision-inbox-executor"]'
 - name: DECISION_INBOX_DB_SECRET_VERSION
   kind: literal
   owner: apps/decision-inbox
