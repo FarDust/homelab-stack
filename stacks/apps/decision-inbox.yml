@@ -76,6 +76,7 @@ services:
         ["https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services"]
       # Readable names of service-account clients.
       DECISION_INBOX_CLIENT_LABELS: '{"decision-inbox-agent": "Decision Inbox agent"}'
+      DECISION_INBOX_AI_RISK_EXECUTOR_CLIENTS: '${DECISION_INBOX_AI_RISK_EXECUTOR_CLIENTS:-["decision-inbox-executor"]}'
       DECISION_INBOX_FLAGS_URL: https://flags.${LOCAL_DOMAIN?err}
       DECISION_INBOX_FLAGS_TOKEN_FILE: /run/secrets/decision_inbox_flags_token
       # Instant push through ntfy: publish over the cluster network, the phone subscribes on the tailnet host.
