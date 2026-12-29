@@ -36,11 +36,17 @@ def test_there_is_never_a_second_writer() -> None:
 
 @pytest.mark.parametrize("service", [API, WEB], ids=["api", "web"])
 def test_runtime_is_hardened_and_bounded(service: dict) -> None:
-    assert service["read_only"] is True and service["cap_drop"] == ["ALL"]
+    assert service["cap_drop"] == ["ALL"] and service["security_opt"] == ["no-new-privileges:true"]
     assert "ports" not in service
     assert service["deploy"]["resources"]["limits"]["memory"]
     assert "node.labels.node.ephemeral != true" in service["deploy"]["placement"]["constraints"]
     assert _seconds(service["healthcheck"]["interval"]) * service["healthcheck"]["retries"] > MEASURED_STALL_S
+
+
+def test_only_the_api_has_a_read_only_filesystem() -> None:
+    """Swarm mounts a tmpfs as root and drops its mode, so nginx (uid 101) could not write its configuration."""
+    assert API["read_only"] is True
+    assert "read_only" not in WEB and [v["target"] for v in WEB["volumes"]] == ["/tmp"]
 
 
 def test_the_stop_leaves_time_for_the_last_copy() -> None:

@@ -99,7 +99,7 @@ services:
   web:
     image: ghcr.io/duartesantos8/opengym-web:1.4.7@sha256:f513e0e257cfdc729a032bbb76e6c2edd2a634bb02f4ef657de0321c9d0d8ea9
     networks: [internal, traefik-public]
-    read_only: true
+    # Not read_only: nginx renders its configuration as uid 101 at the start, and Swarm drops the owner and mode of a tmpfs.
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     volumes:
@@ -107,14 +107,6 @@ services:
         target: /tmp
         tmpfs:
           size: 134217728
-      - type: tmpfs
-        target: /etc/nginx/conf.d
-        tmpfs:
-          size: 1048576
-      - type: tmpfs
-        target: /var/cache/nginx
-        tmpfs:
-          size: 16777216
     environment:
       BACKEND: opengym-api
       PORT: '3000'
