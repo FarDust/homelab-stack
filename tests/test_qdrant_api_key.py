@@ -1,5 +1,6 @@
 """Qdrant starts only with the key of its secret; as decided in docs/adr/qdrant_api_key_from_secret_adr.md."""
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -26,13 +27,19 @@ def start(service: dict, tmp_path: Path, secret: str | None) -> subprocess.Compl
     entrypoint.chmod(0o755)
     *shell, script = service["entrypoint"]
     assert SECRET in script
+    # `docker stack deploy` replaces a single `$` with a value of its own.
+    assert not re.search(r"(?<!\$)(\$\$)*\$(?!\$)", script), "every `$` of the script must be written as `$$`"
     script = script.replace("$$", "$").replace(SECRET, str(path))
     return subprocess.run([*shell, script], cwd=tmp_path, capture_output=True, text=True, check=False, timeout=30)
 
 
 def test_the_key_of_the_secret_reaches_qdrant_without_its_newline(service, tmp_path):
     result = start(service, tmp_path, "synthetic-key\n")
-    assert (result.returncode, result.stdout) == (0, "[synthetic-key]")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "[synthetic-key]", "")
+
+
+def test_the_image_entrypoint_replaces_the_shell(service):
+    assert service["entrypoint"][-1].rstrip().splitlines()[-1] == "exec ./entrypoint.sh"
 
 
 @pytest.mark.parametrize("secret", [None, "", "\n"])

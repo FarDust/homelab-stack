@@ -6,7 +6,7 @@ Date: 2026-12-29. Status: accepted.
 
 The `qdrant` service of `stacks/main/storage.yml` requires an API key, and its two clients in `stacks/llms/governance.yml`
 send one. The key is a Swarm secret. Qdrant documents `QDRANT__SERVICE__API_KEY` and `service.api_key` in its configuration
-file, and no `_FILE` form for either.
+file, and no `_FILE` form for either: it ignores such a variable without a message.
 
 ## Decision
 
@@ -24,8 +24,9 @@ file, and no `_FILE` form for either.
 
 ## Consequences
 
-- Every request needs the key in the `api-key` header, except `/`, `/healthz`, `/readyz` and `/livez`. The Gatus check
-  uses `/` and does not change.
+- Requests need the key in the `api-key` header. Qdrant exempts `/`, `/healthz`, `/readyz`, `/livez` and the static files of
+  its web UI under `/dashboard`, and on gRPC the two health checks. The Gatus checks use `/` and a TLS connection, so they
+  do not change.
 - The key is in the environment of the Qdrant process. It is not in the service definition, the container definition or
   the log.
 - `/metrics` and `/telemetry` need the key too.
@@ -38,6 +39,9 @@ file, and no `_FILE` form for either.
 - A disposable container of the pinned image with a synthetic key: `/collections`, `/telemetry`, `/metrics`, and creating or
   deleting a collection answer 401 without the key; listing answers 401 with a wrong one. The four paths above answer 200.
   With the key, listing and creating work, also after a restart.
+- Before a deploy: the running image has the pinned digest, because Qdrant does not support downgrades, and the key that
+  each client sends equals the secret (compare hashes).
+- Deploy only this service. A deploy of the whole storage stack also restarts the shared PostgreSQL.
 - After a deploy: 401 without the key, the same collections and point counts as before, and one query from each client.
 
 ## Rollback
