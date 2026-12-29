@@ -11,7 +11,7 @@ This directory contains network and security infrastructure services for the Doc
 
 - **network.yml**: `security-redis` (Redis, TCP via `host-internal`), `ntopng-proxy` (Caddy in front of ntopng on the Docker host). See [ntopng proxy wiring](#ntopng-proxy-wiring-swarm--host) below and the compose file for Traefik labels and secrets.
 - **dns.yml**: DNS infrastructure and privacy (Pi-hole, DNSCrypt, DNSCrypt-Proxy).
-- **vendor.yml**: Cloudflare tunnel (`cloudflared`) for **n8n** (`cloudflared-n8n` service; `CLOUDFLARE_N8N_TUNNEL_TOKEN`).
+- **vendor.yml**: Cloudflare tunnel (`cloudflared`) for **n8n** (`cloudflared-n8n` service; token in the Swarm secret `cloudflare_n8n_tunnel_token`, from `secrets/cloudflare/n8n_tunnel_token`).
 
 ## Architecture Philosophy
 
