@@ -172,7 +172,22 @@ Not chosen: jwalk (archived, 292 stars); the `base64` crate (750 stars, one main
 
 ## Measurements
 
-MEASUREMENTS
+`tools/disk-index/bench/bench.py` runs in CI on a generated tree of 200,000 inodes: 20,000 directories with nine files
+each. The calls are counted by `strace`, not by the program. Result of 2026-12-29 on a hosted runner:
+
+| Run | stat | getdents64 | open | Total |
+|---|---|---|---|---|
+| First scan | 200,047 | 40,000 | 20,014 | 260,061 |
+| Second scan, nothing changed, no share | 20,031 | 0 | 10 | 20,041 (7.7 %) |
+| Second scan with the default 5 % share | 30,031 | 2,000 | 1,010 | 33,041 (12.7 %) |
+
+The index took 4.2 MB: 210 bytes per directory, or 20 MiB per million inodes. With one more row per file it would be
+88 MiB per million inodes. By the same rate 3 million inodes need about 60 MiB; that is a projection, not a measurement.
+The size follows the number of directories, the length of their names and how scattered the inode numbers are. The
+generated tree has ten inodes per directory and inode numbers close together, so a real tree can need more.
+
+CI fails when a second scan needs more than 15 % of the calls of the first one. Time and disk reads on the slow disk of
+the build worker are not measured yet.
 
 ## Alternatives
 
