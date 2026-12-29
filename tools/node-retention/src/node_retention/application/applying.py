@@ -429,6 +429,11 @@ class Applier:
 
     def _unpreserved(self, entry: ManifestEntry, c: Candidate) -> bool:
         """Re-check source custody just before removing a tmpfs tree; unknown custody keeps it."""
+        if c.released_ts is not None:
+            if self._p.fs.stats(c.path).newest_mtime < c.released_ts:
+                return False
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "written since it was released"
+            return True
         try:
             reason = self._p.custody.unpreserved_work(c.path)
         except SourceCustodyUnknownError as exc:

@@ -158,6 +158,8 @@ class ShmTreePolicy:
             # A symlink or another user's entry is not this tool's to remove.
             if p.fs.resolve(path) != path or any(overlaps(path, r) for r in roots):
                 continue
+            if self._release(path, name, chosen):
+                continue
             reason, idle_s = self._stray_window(name, known, active)
             window = idle_s
             quiet = lane_of(name, known) not in active and not self._named_by_busy_lane(path)
@@ -193,6 +195,28 @@ class ShmTreePolicy:
             if cand is not None:
                 chosen.append(cand)
         return chosen
+
+    def _release(self, path: str, name: str, chosen: list[Candidate]) -> bool:
+        """Judge a tree that a person released. The checks of the release replace source custody and the evidence copy, so
+        any write since then sends the tree back to the ordinary rules; reads do not, because the checks read it all."""
+        release = self._s.shm_release
+        checked = release.verified_ts(name, self._now) if release is not None else None
+        if release is None or checked is None:
+            return False
+        try:
+            if not self._p.fs.is_dir(path) or not self._p.fs.owned_by_user_or_root(path):
+                return False
+            before = self._p.fs.stats(path)
+            if before.newest_mtime >= checked:
+                return False
+            reason = f"finished run released by {release.released_by}; commit and receipts stored elsewhere"
+            cand = self._policy_gate(path, Category.SHM, 0.0, reason, 0.0)
+        except IncompleteTreeError as exc:
+            self._keep_unobserved(path, exc)
+            return True
+        if cand is not None:
+            chosen.append(cand.model_copy(update={"released_ts": checked, "activity_baseline_ts": before.newest_ts}))
+        return True
 
     def _read_window(self, path: str) -> float:
         """Seconds a read protects a tree whose last write is old; longer where a repeated read is not recorded."""

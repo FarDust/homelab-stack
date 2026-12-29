@@ -96,6 +96,8 @@ class Candidate(BaseModel):
     cache_marker: CacheMarker | None = None
     # Whole tmpfs trees: copy the evidence files to disk first; a failed copy keeps the tree.
     save_evidence: bool = False
+    # A released tmpfs tree: a person checked its commits and receipts at this time. A later write keeps it.
+    released_ts: float | None = None
     # `prune_build_output` only: the exact paths to remove below `path`, and the artifacts that stay.
     removals: list[str] = Field(default_factory=list)
     kept: list[str] = Field(default_factory=list)
