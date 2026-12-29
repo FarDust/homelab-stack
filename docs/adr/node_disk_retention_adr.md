@@ -1208,13 +1208,16 @@ copy of their receipts and logs that was found, usually under 1.5 MB per tree.
 **Decision.**
 
 - Reads extend a tree's life once: by its own window, at most `shm_read_protect_hours`, counted from the last write. A tree with a
-  2 h window goes 4 h after its last write however often it is read, a job tree without a ledger row after 36 h, a stray after 60 h.
-  The size cap keeps counting every read, because it may reach trees whose lane still runs.
+  2 h window goes 4 h after its last write however often it is read, a job tree without a ledger row after 36 h, a stray after 60 h,
+  and a tree whose recorded creator process is gone after 2 h. Every read still counts for the size cap, for a tree whose lane has a job
+  running, and for marked caches, which other lanes use without writing.
 - A tree is finished when every ledger job that named its path (`where`, `where_fs`, `workdir`, `tmpdir`) is over and the last one ended
-  `shm_idle_minutes` ago. It then has the same 2 h window as a tree named after a finished lane. A job that waits for admission, a row
-  without a readable time and a lane with a running job all keep the tree.
-- Before a whole tree goes, the evidence files at its top and in its evidence folders are written to one archive under
-  `<ci_root>/tmpfs-evidence`, read back and compared by name and size. Any failure keeps the tree and says why. The archives follow `evidence_days`.
+  `shm_idle_minutes` ago. It then has the same 2 h window as a tree named after a finished lane. A job that waits for admission, one that died
+  without an end row (its end is unknown), a row without a readable time, and another running job of any lane that named the tree
+  leave the tree to the longer limits. `tmpdir` has the same schema check as the other path fields.
+- Before a whole tree goes, the matching files at its top and every file of its evidence folders are written to one archive under
+  `<ci_root>/tmpfs-evidence`, read back and compared by content. An earlier archive is never replaced. Any failure, and a link or
+  socket in an evidence folder, keeps the tree and says why. Jobs, mounts and open files are checked again after the copy. The archives follow `evidence_days`.
 - Open files, working directories, mounts, sockets, running jobs and source custody keep a tree at any age, as before.
 
 **Alternatives.** Ignoring reads altogether would remove a checkout that a reviewer reads soon after the job ended. Tracing the reader would fix one sweep,

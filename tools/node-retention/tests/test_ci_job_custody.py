@@ -113,7 +113,7 @@ def test_git_work_kept_nowhere_else_or_unknown_custody_keeps_the_dir_without_a_n
         unknown={f"{INBOX}/unwalkable"},
     )
     provenance = FakeProvenance(unknown={f"{INBOX}/no-probe"})
-    _, _, plan = _plan(tmp_path, fs, rows, evidence=FakeEvidence(), custody=custody, provenance=provenance)
+    _, _, plan = _plan(tmp_path, fs, rows, custody=custody, provenance=provenance)
     assert _paths(plan, Category.CI_JOB) == [f"{INBOX}/clean"]
     assert plan.owner_notices == []
     kept = {s.path: s.reason for s in plan.skipped}
@@ -150,7 +150,7 @@ def test_a_write_during_the_custody_check_keeps_the_dir(tmp_path: Path) -> None:
             fs.nodes[path] = (size, NOW, atime, owned)
             return None
 
-    _, _, plan = _plan(tmp_path, fs, _job("a", f"{CI}/old", 5 * DAY), evidence=FakeEvidence(), custody=Writer())
+    _, _, plan = _plan(tmp_path, fs, _job("a", f"{CI}/old", 5 * DAY), custody=Writer())
     assert _paths(plan, Category.CI_JOB) == []
     assert "written during the source custody check" in {s.path: s.reason for s in plan.skipped}[f"{CI}/old"]
 
@@ -162,7 +162,7 @@ def test_apply_rechecks_custody_and_provenance_before_removal(tmp_path: Path) ->
         fs.add(f"{CI}/{name}", 1 * GIB, 5 * DAY)
     rows = [row for n in names for row in _job(n, f"{CI}/{n}", 5 * DAY)]
     custody, provenance = FakeCustody(), FakeProvenance()
-    settings, ports, plan = _plan(tmp_path, fs, rows, evidence=FakeEvidence(), custody=custody, provenance=provenance)
+    settings, ports, plan = _plan(tmp_path, fs, rows, custody=custody, provenance=provenance)
     assert set(_paths(plan, Category.CI_JOB)) == {f"{CI}/{n}" for n in names}
     # between plan and apply: work appears, the lock file vanishes, the walk fails
     custody.work[f"{CI}/gone-git"] = "Git work tree has uncommitted or untracked changes"
@@ -306,7 +306,7 @@ def test_the_one_day_revisit_keeps_the_custody_reason(tmp_path: Path) -> None:
     fs = FakeFs(root_free=int(1 * GIB))
     fs.add(f"{CI}/dirty", 1 * GIB, 5 * DAY)
     custody = FakeCustody(work={f"{CI}/dirty": "Git work tree has uncommitted or untracked changes"})
-    _, _, plan = _plan(tmp_path, fs, _job("a", f"{CI}/dirty", 5 * DAY), evidence=FakeEvidence(), custody=custody)
+    _, _, plan = _plan(tmp_path, fs, _job("a", f"{CI}/dirty", 5 * DAY), custody=custody)
     assert "uncommitted" in {s.path: s.reason for s in plan.skipped}[f"{CI}/dirty"]
     assert custody.asked.count(f"{CI}/dirty") == 1  # not walked again by the 1-day step
 

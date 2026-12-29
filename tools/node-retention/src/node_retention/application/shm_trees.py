@@ -88,7 +88,8 @@ class ShmTreePolicy:
         rows = p.jobs.rows()
         known, active = job_lanes(rows, p.procs.is_alive)
         self._roots = tuple(r.as_posix() for r in (s.shm_jobs_root, s.shm_stray_root) if r is not None)
-        self._finished = finished_trees(rows, self._roots, p.procs.is_alive)
+        self._active = active
+        self._finished = finished_trees(rows, self._roots)
         trees: list[tuple[str, TreeStats]] = []
         jobs_root = p.fs.resolve(s.shm_jobs_root.as_posix())
         for path in p.fs.children(s.shm_jobs_root.as_posix()):
@@ -158,6 +159,7 @@ class ShmTreePolicy:
             if p.fs.resolve(path) != path or any(overlaps(path, r) for r in roots):
                 continue
             reason, idle_s = self._stray_window(name, known, active)
+            window = idle_s
             try:
                 # Files may be the only copy of an archive, and a tree with another user's files is not ours.
                 if not p.fs.is_dir(path):
@@ -181,7 +183,7 @@ class ShmTreePolicy:
                     if idle_s > self._read_window(path) and unwritten >= idle_s:
                         reason = f"stray tmpfs directory not written for {unwritten / HOUR:.0f} h; reads protect it less"
                         idle_s = self._read_window(path)
-                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s, reclaim=cache is None)
+                cand = self._gate(path, Category.SHM, 0.0, reason, idle_s, reclaim=cache is None, bound_reads=cache is None, window_s=window)
                 if cand is not None and cache is not None:
                     cand = cand.model_copy(update={"cache_marker": cache, "save_evidence": False})
             except IncompleteTreeError as exc:
@@ -202,9 +204,12 @@ class ShmTreePolicy:
         return ceiling if self._p.fs.records_every_read(path) else max(ceiling, _RELATIME_READ_WINDOW)
 
     def _job_over(self, path: str) -> bool:
-        """True when ledger jobs named the tree, all are over, and the last one ended a job-tree window ago."""
-        ended = self._finished.ended_at(path)
-        return ended is not None and self._now - ended >= self._s.shm_idle_minutes * MINUTE
+        """True when ledger jobs named the tree, all are over, the last one ended a job-tree window ago, and none of
+        their lanes has another job running: that job may use the tree without naming it."""
+        tree = self._finished.get(path)
+        if tree is None or tree.lanes & self._active:
+            return False
+        return self._now - tree.ended_at >= self._s.shm_idle_minutes * MINUTE
 
     def _read_limit(self, path: str, idle_s: float) -> float:
         """Seconds without a write after which a read no longer protects a tree: its window plus one bounded extension.
@@ -238,9 +243,6 @@ class ShmTreePolicy:
         name = PurePosixPath(path).name
         idle = max(0.0, self._now - st.newest_ts)
         ceiling = self._ceiling(path)
-        unwritten = max(0.0, self._now - st.newest_mtime)
-        if unwritten >= self._read_limit(path, ceiling):
-            idle = unwritten
         if any(fnmatch(name, pattern) for pattern in s.shm_job_keep_names):
             self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="kept by name in the settings"))
             return None, False
@@ -261,7 +263,7 @@ class ShmTreePolicy:
                 return None, False
             window = 0.0 if cache.release_requested else ceiling
             reason = "cache owner requested release" if cache.release_requested else "cache exceeded its idle age"
-            candidate = self._gate(path, Category.SHM, 0.0, reason, window, reclaim=False)
+            candidate = self._gate(path, Category.SHM, 0.0, reason, window, reclaim=False, bound_reads=False)
             return (None if candidate is None else candidate.model_copy(update={"cache_marker": cache, "save_evidence": False})), False
         if pid is not None:
             return self._gate(path, Category.SHM, 0.0, f"job pid {pid} is dead", s.shm_dead_idle_hours * HOUR), False
@@ -273,13 +275,18 @@ class ShmTreePolicy:
             record_who, owner = parse_job_record(record)
             if owner is not None and not self._p.procs.is_alive(owner):
                 reason = f"creator pid {owner} of its .agent-job record is gone"
-                return self._gate(path, Category.SHM, 0.0, reason, s.shm_dead_idle_hours * HOUR), False
+                # Another job of the same lane may still read the tree.
+                quiet = record_who not in active and lane_of(name, known) not in active
+                return self._gate(path, Category.SHM, 0.0, reason, s.shm_dead_idle_hours * HOUR, bound_reads=quiet), False
+        unwritten = max(0.0, self._now - st.newest_mtime)
+        if unwritten >= self._read_limit(path, ceiling):
+            idle = unwritten
         if idle >= ceiling:
             reason = f"tree untouched for {idle / HOUR:.1f} h (limit {ceiling / HOUR:g} h, any lane)"
             return self._gate(path, Category.SHM, 0.0, reason, ceiling), False
         if unwritten >= s.shm_idle_hours * HOUR and idle >= self._read_window(path):
             reason = f"tree not written for {unwritten / HOUR:.1f} h and not read for {idle / HOUR:.1f} h (any lane)"
-            return self._gate(path, Category.SHM, 0.0, reason, self._read_window(path)), False
+            return self._gate(path, Category.SHM, 0.0, reason, self._read_window(path), window_s=ceiling), False
         lane = lane_of(name, known) or (record_who if record_who in known else None)
         over = self._job_over(path)
         if lane in active or (lane is None and not over):
@@ -321,13 +328,16 @@ class ShmTreePolicy:
         *,
         reclaim: bool = True,
         bound_reads: bool = True,
+        window_s: float | None = None,
     ) -> Candidate | None:
         """The planner's gate, then source custody: a tree holding Git work kept nowhere else, or whose custody
         cannot be observed, is never a candidate under any rule, the cap included.
 
         A tree kept because it holds such work (not one whose custody is unknown) still gives up its regenerable
         subtrees (`reclaim`): see `_reclaim_regenerable`."""
-        limit = self._read_limit(path, idle_s) if bound_reads and idle_s else None
+        # A read protects for less than the window here once the tree is old; the limit still counts from the full one.
+        window = window_s or idle_s
+        limit = self._read_limit(path, window) if bound_reads and window else None
         cand = self._policy_gate(path, category, min_age_s, reason, idle_s, read_limit_s=limit)
         if cand is None:
             return None

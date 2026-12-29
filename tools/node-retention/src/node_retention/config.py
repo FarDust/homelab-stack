@@ -77,8 +77,11 @@ class Settings(BaseSettings):
     # ("Reads and forged times (0.21.0)").
     shm_read_protect_hours: float = Field(default=12.0, ge=1)
     # Copied to `<ci_root>/tmpfs-evidence` before a whole tmpfs tree goes, and kept there for `evidence_days`: files at
-    # the top of the tree and directly in these folders. Over the limit, or when the copy fails, the tree stays.
-    shm_evidence_globs: list[str] = ["*.json", "*.log", "*.xml", "*.out", "*.txt", "*evidence*.tar", "*evidence*.tar.gz"]
+    # the top of the tree that match, and all files of these folders. Over the limit, or when the copy fails, the tree stays.
+    shm_evidence_globs: list[str] = [
+        "*.json", "*.jsonl", "*.log", "*.xml", "*.out", "*.err", "*.stderr", "*.stdout", "*.exit", "*.txt", "*.csv",
+        "*evidence*.tar", "*evidence*.tar.gz",
+    ]
     shm_evidence_folders: list[str] = ["receipts", "evidence", "logs"]
     shm_evidence_max_mib: int = Field(default=64, ge=1)
     # Job trees a person asked to keep for now; put the owner and the review date beside it in the private settings.
