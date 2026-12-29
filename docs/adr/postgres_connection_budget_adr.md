@@ -39,7 +39,9 @@ adds both servers and overstates this one.
    and `pg_connections_refused` (any refusal logged in 5 minutes). The second one catches bursts shorter than a scrape. A
    full server refuses its exporter as well, so the first one holds each server's last ratio for up to 30 minutes and
    groups by `job`, which stays the same when the exporter task moves.
-5. Rule for a new client: set the pool's minimum and maximum explicitly, keep the idle minimum at 2 or less per replica, and
+5. The older alert `pg_role_connections_near_limit` matches on `job` and `rolname`. It matched on `rolname` alone, and every
+   evaluation failed from the day the second exporter arrived (2026-12-24), because each role then existed twice.
+6. Rule for a new client: set the pool's minimum and maximum explicitly, keep the idle minimum at 2 or less per replica, and
    count replicas times maximum against the free slots before the deploy.
 
 The agent message bus is the largest single holder (14 to 21). Its owner reduces its idle retention in its own release.

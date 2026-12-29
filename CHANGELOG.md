@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: match the PostgreSQL role connection alert per server; it failed on every evaluation since a second exporter exists.
+
 - Fix: return about 15 idle connections to the shared PostgreSQL by sizing the Marquez pool and the apps pooler metadata
   pool, and alert before and when the server refuses clients. See [the connection budget ADR](docs/adr/postgres_connection_budget_adr.md).
 

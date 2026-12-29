@@ -2013,7 +2013,10 @@ groups:
                 uid: PBFA97CFB590B2093
               editorMode: code
               expr: |-
-                pg_role_activity_connections / on(rolname) pg_roles_connection_limit > 0.75
+                sum by (job, rolname) (pg_role_activity_connections)
+                  / on (job, rolname)
+                (max by (job, rolname) (pg_roles_connection_limit) > 0)
+                  > 0.75
               intervalMs: 15000
               legendFormat: '{{ rolname }}'
               maxDataPoints: 43200
