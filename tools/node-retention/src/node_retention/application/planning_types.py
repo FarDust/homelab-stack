@@ -20,9 +20,11 @@ from node_retention.domain.ports import (
     Processes,
     ServiceImageFeed,
     SourceCustody,
+    TaskContainers,
     TreeProvenanceProbe,
 )
 from node_retention.domain.rules import OpenPrs
+from node_retention.domain.tasks import TaskContainer
 
 
 class UnknownPullRequests:
@@ -47,6 +49,22 @@ class UnsavedEvidence:
 
     def save(self, tree: str) -> str | None:
         raise EvidenceNotSavedError("no evidence store is configured")
+
+
+class NoTaskContainers:
+    """Default when no adapter is wired: no container is ever a candidate."""
+
+    def containers(self) -> list[TaskContainer]:
+        return []
+
+    def writable_bytes(self, container_id: str) -> int:
+        return 0
+
+    def logs_kept(self, container_id: str) -> bool:
+        return False
+
+    def remove(self, container_id: str) -> bool:
+        return False
 
 
 class UnobservedProvenance:
@@ -87,3 +105,4 @@ class Ports:
     services: ServiceImageFeed = field(default_factory=UnknownServiceImages)
     pressure: IoPressure = field(default_factory=UnobservedIoPressure)
     evidence: EvidenceStore = field(default_factory=UnsavedEvidence)
+    tasks: TaskContainers = field(default_factory=NoTaskContainers)

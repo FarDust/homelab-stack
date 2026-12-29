@@ -16,9 +16,10 @@ from node_retention.application.planning_types import (
 from node_retention.application.pytest_scratch import PytestScratchPolicy
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.application.shm_trees import ShmTreePolicy
+from node_retention.application.stopped_tasks import stopped_task_candidates
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
-from node_retention.domain.errors import IncompleteTreeError
+from node_retention.domain.errors import IncompleteTreeError, TaskLookupError
 from node_retention.domain.models import DOCKER_ACTIONS, Candidate, Category, DanglingImage, OwnerNotice, Plan, Skipped
 from node_retention.domain.rules import in_use, is_within, matches_any, name_matches_any
 
@@ -427,6 +428,12 @@ class Planner:
             )
             policy = UnusedImagePolicy(self._s, self._p, self.skipped, self._now, pressure=pressure)
             self.candidates.extend(policy.candidates())
+        try:
+            stopped, kept = stopped_task_candidates(self._s, self._p, self._now)
+        except TaskLookupError as exc:
+            stopped, kept = [], [Skipped(path="docker:stopped-tasks", size_bytes=0, reason=str(exc))]
+        self.candidates.extend(stopped)
+        self.skipped.extend(kept)
         days = self._s.docker_build_cache_pressure_days if pressure else self._s.docker_build_cache_days
         cache = d.build_cache_reclaimable()
         if cache > 0:

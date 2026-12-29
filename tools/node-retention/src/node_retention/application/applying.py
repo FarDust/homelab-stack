@@ -20,6 +20,7 @@ from node_retention.application.metrics import (
 )
 from node_retention.application.planning_types import Ports
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
+from node_retention.application.stopped_tasks import still_replaced
 from node_retention.config import Settings
 from node_retention.domain.errors import (
     EvidenceNotSavedError,
@@ -188,6 +189,8 @@ class Applier:
                     return
                 self._remove_unused_image(entry, c)
                 self._image_failures = 0
+            elif c.action == "docker_container_remove":
+                self._remove_stopped_task(entry, c)
             elif c.action == "prune_stale_files":
                 if self._unsafe(entry, c, whole_path_resolves=True):
                     return
@@ -328,6 +331,24 @@ class Applier:
         entry.observed_filesystem_delta_bytes = self._p.fs.free_bytes(root) - before
         entry.detail = "exact image removal verified; attributable reclaimed bytes unavailable"
         self._p.pressure.settle(self._s.image_pause_seconds)
+
+    def _remove_stopped_task(self, entry: ManifestEntry, c: Candidate) -> None:
+        tasks, now = self._p.tasks, self._p.clock.now()
+        container_id = c.path.removeprefix("docker:container:")
+        containers = tasks.containers()
+        copy = next((t for t in containers if t.container_id == container_id), None)
+        if copy is None:
+            entry.outcome = Outcome.SKIPPED_MISSING
+            return
+        why = still_replaced(copy, containers, self._s, now)
+        if why is not None:
+            entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, why
+            return
+        if not tasks.remove(container_id):
+            entry.outcome, entry.detail = Outcome.FAILED, "docker rm returned success but the container is still there"
+            return
+        entry.outcome, entry.freed_bytes = Outcome.DELETED, c.size_bytes
+        entry.detail = f"stopped copy {copy.name} removed; its volumes were left alone"
 
     def _remove_path(self, entry: ManifestEntry, c: Candidate) -> None:
         p = self._p
