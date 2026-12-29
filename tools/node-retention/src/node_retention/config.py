@@ -9,6 +9,7 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from node_retention.domain.errors import UnsafeRootError
+from node_retention.domain.release import TmpfsRelease
 from node_retention.domain.rules import IMAGE_ID, is_within
 
 GIB = 1024**3
@@ -86,6 +87,8 @@ class Settings(BaseSettings):
     shm_evidence_max_mib: int = Field(default=64, ge=1)
     # Job trees a person asked to keep for now; put the owner and the review date beside it in the private settings.
     shm_job_keep_names: list[str] = []
+    # Finished trees a person released, with an end date ("Released tmpfs trees (0.24.0)").
+    shm_release: TmpfsRelease | None = None
     shm_stray_keep_names: list[str] = ["agent-jobs", "lt-*", "sem.*"]
     # Regenerable subtrees inside a tmpfs tree that source custody keeps (a bare repository, unpushed refs): swap-backed
     # pages of venvs and test scratch are the bulk of what such trees hold, and `uv sync` or the next run rebuilds them.
@@ -194,6 +197,11 @@ class Settings(BaseSettings):
         "*/olympus*",
         "*/queue-archives*",
     ]
+
+    @field_validator("shm_release", mode="before")
+    @classmethod
+    def _blank_release_is_none(cls, value: object) -> object:
+        return None if value == "" else value
 
     @field_validator("shm_stray_root", mode="before")
     @classmethod

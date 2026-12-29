@@ -107,6 +107,10 @@ class LocalFileSystem:
         st = os.statvfs(path)
         return st.f_bavail * st.f_frsize
 
+    def used_bytes(self, path: str) -> int:
+        st = os.statvfs(path)
+        return (st.f_blocks - st.f_bfree) * st.f_frsize
+
     def used_percent(self, path: str) -> float:
         st = os.statvfs(path)
         used = st.f_blocks - st.f_bfree
@@ -191,7 +195,7 @@ class LocalFileSystem:
         than a use of the tree (docs/adr/node_disk_retention_adr.md, "Idle time ignores the collector's own reads").
         Hardlinked files are counted once (uv and npm caches hardlink heavily).
         """
-        size, newest_m, newest_a, has_socket = 0, 0.0, 0.0, False
+        size, newest_m, newest_a, newest_c, has_socket = 0, 0.0, 0.0, 0.0, False
         now = time.time()
         seen: set[tuple[int, int]] = set()
         stack: list[tuple[str, bool]] = [(path, False)]
@@ -209,6 +213,7 @@ class LocalFileSystem:
                 raise IncompleteTreeError(f"cannot stat candidate tree entry: {current}") from exc
             is_dir = stat.S_ISDIR(st.st_mode)
             newest_m = max(newest_m, _plausible(st.st_mtime, st.st_ctime, now))
+            newest_c = max(newest_c, st.st_ctime)
             has_socket = has_socket or stat.S_ISSOCK(st.st_mode)
             if stat.S_ISREG(st.st_mode):
                 if not in_git_dir and os.path.basename(current) not in GIT_METADATA_FILES:
@@ -229,7 +234,9 @@ class LocalFileSystem:
                     raise IncompleteTreeError(f"cannot list candidate tree directory: {current}") from exc
                 except PermissionError as exc:
                     raise IncompleteTreeError(f"cannot list candidate tree directory: {current}") from exc
-        return TreeStats(size_bytes=size, newest_mtime=newest_m, newest_atime=newest_a, has_socket=has_socket)
+        return TreeStats(
+            size_bytes=size, newest_mtime=newest_m, newest_atime=newest_a, newest_ctime=newest_c, has_socket=has_socket
+        )
 
     def _stale_paths(self, path: str, cutoff_ts: float, open_paths: set[str]) -> Iterator[tuple[str, os.stat_result]]:
         """Yield (file, stat) for regular singly linked files not read or written since the cutoff.

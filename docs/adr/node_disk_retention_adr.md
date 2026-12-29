@@ -185,6 +185,11 @@ On 2026-11-26 00:05 UTC the 5.9 GB LV `/ps` (frost-fang, `HEADLESS_PYTEST_SCRATC
 
 `pytest_scratch_roots` names the volumes; `application/pytest_scratch.py` judges their direct children: `run-<pid>-<random>` with a dead pid goes after `pytest_scratch_dead_hours` (2 h) idle, and while the root holds more than `pytest_scratch_cap_gib` (4 GiB of 5.9) dead runs go oldest first after `pytest_scratch_cap_min_idle_minutes` (15). A live pid keeps its run; any other name has an unknown owner and is never a candidate. The shared gate still refuses paths a process holds, a container mounts, a running ledger job names, or that contain a socket. The 10-minute `shm-gc` guard judges the roots as well, so a full volume frees within a tick instead of waiting for the 6 h apply.
 
+Since 0.24.1 the name decides before anything is read: on a volume of its own, a directory with another name, a link and a live run are listed without
+their size, and the cap counts what the volume reports as used. On 2026-12-29 one unknown directory held a copied tool cache; every 10-minute run read all
+of it, and under disk pressure a run took more than three minutes. Name only a volume of its own there, not a
+bind mount: a bind mount reports the use of its whole backing filesystem, so the cap would always apply.
+
 ### Alternatives
 
 - `HEADLESS_PYTEST_SCRATCH_RETENTION=never`: loses the evidence of failed runs and does not help a killed run.
@@ -1250,3 +1255,22 @@ of a service that needs them.
 A `task-history-limit` of 0 would drop the copies at once, before the logs are known to be stored, on every node.
 
 **Verification.** `tests/test_stopped_tasks.py`.
+
+## Released tmpfs trees (0.24.0)
+
+**Context.** Fifty-seven finished full test runs left 2.3 GB in `/dev/shm/pc-full-*`, partly swapped out. Each holds a bare copy of the tested
+commit without a remote, so source custody keeps it for ever: from the node nobody can see that the commit is stored elsewhere.
+
+**Decision.** `NODE_RETENTION_SHM_RELEASE` holds one JSON record: who released the trees, where the receipts are, when that was checked, an
+end date, and for each tree its exact name and tested commit. A named tree goes without the custody check and without a second evidence copy.
+These rules still apply: it belongs to this user, no process, container or running job uses it, no job that named it is still open and none of their lanes has a job
+running, a detached `HEAD` of its repository is the commit of the record, and nothing in it changed since the check began (`verified_at`), by write time and by change time, both
+in the plan and again just before the removal. Reads do not count, because the check itself reads every file.
+
+**Limits.** The tool cannot verify the claim; it is the word of the person who signs the record. That is why only `pc-full-*` names are accepted, no
+globs, and a record lives at most 14 days. An invalid record stops every command. The rule can go once the test runner removes its own folder.
+
+**Alternatives.** Widening the allowed roots of the deletion tool on the node was rejected: that guard protects more than these trees. Asking the Git
+host from the node would need a credential there.
+
+**Verification.** `tests/test_released_trees.py`.

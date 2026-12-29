@@ -2,4 +2,5 @@ GF_USERS_ALLOW_SIGN_UP=false
 GF_LOG_FILTERS=rendering:debug
 GF_UNIFIED_ALERTING_ENABLED=true
 GF_ALERTING_ENABLED=false
-GF_INSTALL_PLUGINS=grafana-image-renderer,grafana-llm-app,grafana-clickhouse-datasource
+# The `renderer` service draws images, so its 509 MB plugin stays out: it filled a new container layer at every start.
+GF_PLUGINS_PREINSTALL_SYNC=grafana-llm-app@1.0.8,grafana-clickhouse-datasource@4.26.0
