@@ -24,10 +24,11 @@ class Category(StrEnum):
     DOCKER_IMAGES = "docker-dangling-images"
     DOCKER_UNUSED_IMAGES = "docker-unused-images"
     DOCKER_BUILD_CACHE = "docker-build-cache"
+    DOCKER_STOPPED_TASKS = "docker-stopped-tasks"
 
 
 # Actions whose bytes live on the filesystem of Docker's data root.
-DOCKER_ACTIONS = ("docker_image_prune", "docker_image_remove", "docker_builder_prune")
+DOCKER_ACTIONS = ("docker_image_prune", "docker_image_remove", "docker_builder_prune", "docker_container_remove")
 
 
 class TreeStats(BaseModel):
@@ -82,6 +83,7 @@ class Candidate(BaseModel):
         "docker_image_prune",
         "docker_image_remove",
         "docker_builder_prune",
+        "docker_container_remove",
     ]
     path: str
     size_bytes: int = Field(ge=0)

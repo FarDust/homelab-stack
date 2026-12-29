@@ -20,6 +20,7 @@ from rich.table import Table
 from node_retention.adapters.build_outputs import LocalBuildOutputs
 from node_retention.adapters.docker_cli import DockerCli
 from node_retention.adapters.docker_engine import DockerEngineBuildCache
+from node_retention.adapters.docker_tasks import DockerTasks
 from node_retention.adapters.evidence_archive import TarEvidenceArchive
 from node_retention.adapters.git_custody import GitCustody
 from node_retention.adapters.handle_tree import LinuxTargetInventory
@@ -125,6 +126,7 @@ def _ports(settings: Settings) -> Ports:
         outputs=LocalBuildOutputs(),
         services=ServiceImagesFile(settings.service_images_file, settings.service_images_max_age_hours * 3600, clock),
         pressure=ProcIoPressure(),
+        tasks=DockerTasks(settings.textfile_helper_image, settings.stopped_task_log_service),
         evidence=TarEvidenceArchive(
             settings.shm_evidence_dir,
             settings.shm_evidence_globs,

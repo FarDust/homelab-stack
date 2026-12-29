@@ -48,6 +48,10 @@ class EvidenceNotSavedError(RetentionError):
     """The evidence of a tmpfs tree could not be copied to disk, so the tree stays."""
 
 
+class TaskLookupError(RetentionError):
+    """The state of a Swarm task container is unknown, so it stays."""
+
+
 class SourceCustodyUnknownError(RetentionError):
     """Whether a tree holds source work kept nowhere else could not be determined: keep the tree."""
 

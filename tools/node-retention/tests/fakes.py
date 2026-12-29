@@ -11,6 +11,7 @@ from node_retention.domain.errors import EvidenceNotSavedError, LedgerUnreadable
 from node_retention.domain.images import ImageRecord, ServiceImages
 from node_retention.domain.models import DanglingImage, StaleFiles, TreeProvenance, TreeStats
 from node_retention.domain.rules import OpenPrs
+from node_retention.domain.tasks import TaskContainer
 
 NOW = 2_000_000_000.0
 DAY = 86400.0
@@ -263,6 +264,28 @@ class FakePrs:
 
     def open_prs(self) -> OpenPrs | None:
         return None if self.value is None else OpenPrs(frozenset(self.value), self.by_repo, self.repos)
+
+
+class FakeTasks:
+    """TaskContainers port: `unlogged` holds the containers whose last line the log store lacks."""
+
+    def __init__(self, containers: list[TaskContainer]) -> None:
+        self.items = {c.container_id: c for c in containers}
+        self.unlogged: set[str] = set()
+        self.removed: list[str] = []
+
+    def containers(self) -> list[TaskContainer]:
+        return list(self.items.values())
+
+    def writable_bytes(self, container_id: str) -> int:
+        return 675
+
+    def logs_kept(self, container_id: str) -> bool:
+        return container_id not in self.unlogged
+
+    def remove(self, container_id: str) -> bool:
+        self.removed.append(self.items.pop(container_id).name)
+        return True
 
 
 class FakeEvidence:

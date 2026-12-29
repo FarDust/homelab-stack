@@ -15,6 +15,7 @@ from node_retention.domain.models import (
     TreeStats,
 )
 from node_retention.domain.rules import OpenPrs
+from node_retention.domain.tasks import TaskContainer
 
 
 class FileSystem(Protocol):
@@ -133,6 +134,24 @@ class Docker(Protocol):
     def remove_unused_image(self, image_id: str, refs: list[str]) -> bool:
         """Remove exactly these tags if they are still all the image has and no container uses it; return whether
         the image is gone."""
+        ...
+
+
+class TaskContainers(Protocol):
+    """Containers that Swarm created on this node. Every method raises `TaskLookupError` when Docker cannot answer."""
+
+    def containers(self) -> list[TaskContainer]: ...
+
+    def writable_bytes(self, container_id: str) -> int:
+        """Size of the container's own layer, 0 when it cannot be read."""
+        ...
+
+    def logs_kept(self, container_id: str) -> bool:
+        """True when the log store provably holds the container's last line, or it never logged."""
+        ...
+
+    def remove(self, container_id: str) -> bool:
+        """Remove a stopped container and no volume; return whether it is gone."""
         ...
 
 

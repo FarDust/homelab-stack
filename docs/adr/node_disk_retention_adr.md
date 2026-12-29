@@ -1227,3 +1227,26 @@ not the next one. Keeping failed trees whole costs tens of megabytes of RAM each
 A file outside the evidence patterns is not saved.
 
 **Verification.** `tests/test_finished_jobs_and_evidence.py`.
+
+## Stopped Swarm task copies (0.23.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** Swarm keeps the last stopped containers of every slot (`task-history-limit`), each with its own writable layer. On a node whose
+Docker disk was 98 % full they held about 2.4 GB, 1.35 GB of it in two copies of one service that were 20 minutes old. The hourly
+prune acts only above 50 stopped containers and does not look at logs or at the service's state.
+
+**Decision.** A stopped copy goes when all of these hold: Swarm created it; it stopped at least `stopped_task_hours` (1 h) ago; a newer container
+of the same service and slot runs on this node, is healthy or has no health check, and has run for `stopped_task_steady_minutes` (10 min);
+and the log store holds its first and last line, matched by container id and nanosecond, or it never logged. The state is checked again just before the
+removal, which is a plain `docker rm`: it refuses a running container and leaves every volume. The rule needs the name of the Loki service
+and is off without it. A copy whose slot moved to another node stays and is listed, because this node cannot see the new one.
+
+**Limits.** Lines that the shipper lost between the first and the last cannot be seen. A log file that was emptied looks like one that was never written.
+Files a service wrote outside a volume go with the copy; Swarm drops them anyway at `task-history-limit`, and `stopped_task_keep` holds the copies
+of a service that needs them.
+
+**Alternatives.** A lower threshold in the hourly prune would also remove containers people stopped by hand and copies whose logs were lost.
+A `task-history-limit` of 0 would drop the copies at once, before the logs are known to be stored, on every node.
+
+**Verification.** `tests/test_stopped_tasks.py`.

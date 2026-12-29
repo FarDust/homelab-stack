@@ -105,6 +105,13 @@ class Settings(BaseSettings):
     # space drops further ("Guard back-off").
     guard_futile_backoff_hours: float = Field(default=6.0, ge=0)
     guard_futile_drop_mib: int = Field(default=512, ge=0)
+    # Stopped copies of Swarm tasks go when a newer copy of the slot runs steadily and the log store (the Loki service
+    # named here, on this node) holds their last line. Without a name the rule is off.
+    stopped_task_log_service: str | None = None
+    # Services (globs of the container name) whose stopped copies stay, because they keep data outside a volume.
+    stopped_task_keep: list[str] = []
+    stopped_task_hours: float = Field(default=1.0, ge=0.25)
+    stopped_task_steady_minutes: float = Field(default=10.0, ge=1)
     docker_build_cache_days: int = 7
 
     # Unused tagged images (docs/adr/node_disk_retention_adr.md, "Unused tagged images (0.21.0)"). The shorter ages
