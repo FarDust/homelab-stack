@@ -14,6 +14,8 @@ file, and no `_FILE` form for either: it ignores such a variable without a messa
   of the image. The shell substitution drops the final newline of the file, as `.env` does for the clients.
 - An empty or missing secret stops the container with a message, so Qdrant does not start without a key.
 - The image is pinned to v1.17.1 with its digest, so a deploy of this change does not also change the version.
+- AnythingLLM uses `http://qdrant:6333` on the overlay network, like its other internal services. Its client library drops the
+  default port of an `https://…:443` address and calls 6333, which is not published. Open WebUI keeps the HTTPS name.
 
 ## Alternatives
 
@@ -31,13 +33,14 @@ file, and no `_FILE` form for either: it ignores such a variable without a messa
   the log.
 - `/metrics` and `/telemetry` need the key too.
 - The key is a shared symmetric value by the design of Qdrant; there is no post-quantum option to choose here. TLS ends at
-  Traefik.
+  Traefik; between containers the key travels over the overlay network without TLS.
 
 ## Verification
 
 - `tests/test_qdrant_api_key.py` runs the start command of the stack with a stand-in entrypoint.
 - A disposable container of the pinned image with a synthetic key: `/collections`, `/telemetry`, `/metrics`, and creating or
-  deleting a collection answer 401 without the key; listing answers 401 with a wrong one. The four paths above answer 200.
+  deleting a collection answer 401 without the key; listing answers 401 with a wrong one. `/`, `/healthz`, `/readyz` and
+  `/livez` answer 200.
   With the key, listing and creating work, also after a restart.
 - Before a deploy: the running image has the pinned digest, because Qdrant does not support downgrades, and the key that
   each client sends equals the secret (compare hashes).
@@ -46,4 +49,7 @@ file, and no `_FILE` form for either: it ignores such a variable without a messa
 
 ## Rollback
 
-`docker service rollback main-storage_qdrant`, or deploy the previous revision of the file.
+Keep the image of any rollback at v1.17.1 with the digest above. A revision of the file from before this decision names
+`latest`, which resolves to a newer version at deploy time, and Qdrant cannot go back from the storage of a newer version.
+Do not roll the start command back alone, because that removes the key check: deploy a corrected file, or scale the service to 0
+until there is one. A rollback of AnythingLLM keeps its image digest too, and changes only the address.
