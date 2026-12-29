@@ -126,7 +126,7 @@ origin, which every circle writes and which is the only channel of circle 0.
   exist in the mirror; circle 0 APKs exist only here and in the app's build output. **No circle-0-only app may depend on
   this origin until the volume backup below has passed its first full drill.** Circle 1 apps are covered by the GitHub
   Releases copy.
-- Memory budget: 16 MiB reservation, 64 MiB resident limit, one CPU; Swarm has no per-task swap limit, so no
+- Memory budget: 16 MiB reservation, 256 MiB limit (superseded value: 64 MiB), one CPU; Swarm has no per-task swap limit, so no
   RAM-plus-swap promise is made.
 - One replica with `stop-first` updates: a deploy causes a short outage, and clients retry.
 
@@ -195,3 +195,13 @@ the publish host keeps its own authentication.
 - Check the service tasks, the container log and the edge proxy access log for errors.
 
 Private values (host names, the client setup on devices, fingerprints) belong in the private deployment records.
+
+## Amendment 2026-12-29: page cache for served APKs
+
+- Evidence: with a 64 MiB limit and APKs of about 64 MB, the web task's `memory.events` `max` counter reached
+  398,317 in 5.5 days (no OOM), with 1.7 million file refaults and 294 GB read from disk. One window on
+  2026-12-29 12:06-12:10 UTC read 36-61 MB/s from the node's disks while a CI gate was loading.
+- Decision: limit 256 MiB. The growth is reclaimable file cache; the reservation stays 16 MiB.
+- Alternatives: `directio` in nginx (avoids the cache, reads disk on every download); leaving it (keeps the reads).
+- Verification after deploy: `memory.events` `max` stays flat and, after one warm-up download,
+  `increase(container_fs_reads_bytes_total[5m])` stays near zero across repeated downloads of the same APK. Rollback: restore 64M.

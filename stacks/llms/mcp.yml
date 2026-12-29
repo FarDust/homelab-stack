@@ -63,6 +63,9 @@ services:
       - traefik
     deploy:
       replicas: 1
+      placement:
+        constraints:
+          - node.labels.site.name != roaming  # docs/adr/roaming_node_placement_adr.md
       labels:
         - traefik.enable=true
         # Basic routing

@@ -6,9 +6,12 @@ from datetime import UTC, datetime
 
 from open_prs_feed.adapters.gh_cli import GhCliSource
 from open_prs_feed.adapters.process import CommandRunner, SubprocessRunner
+from open_prs_feed.adapters.service_images import GcloudRegistry, SwarmServiceImages
 from open_prs_feed.adapters.sinks import LocalAtomicSink, SshAtomicSink
 from open_prs_feed.application.publish import CollectSnapshot, PublishOpenPrs
+from open_prs_feed.application.publish_service_images import PublishServiceImages
 from open_prs_feed.config import Settings
+from open_prs_feed.domain.errors import SourceUnavailableError
 from open_prs_feed.domain.ports import AtomicSink
 
 
@@ -33,6 +36,20 @@ def build_sink(settings: Settings, runner: CommandRunner | None = None) -> Atomi
         settings.remote_dir(),
         settings.ssh_timeout_s,
         settings.ssh_forced_command,
+    )
+
+
+def build_publish_service_images(settings: Settings, runner: CommandRunner | None = None) -> PublishServiceImages:
+    if settings.swarm_manager is None:
+        raise SourceUnavailableError("set OPEN_PRS_FEED_SWARM_MANAGER to read the service specs")
+    runner = runner or SubprocessRunner()
+    return PublishServiceImages(
+        SwarmServiceImages(runner, settings.ssh_command, settings.swarm_manager, settings.ssh_timeout_s),
+        GcloudRegistry(runner, settings.gcloud_command, settings.registry_timeout_s),
+        settings.registry_repositories,
+        SystemClock(),
+        build_sink(settings, runner),
+        settings.service_images_file,
     )
 
 

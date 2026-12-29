@@ -1,0 +1,6 @@
+[Unit]
+Description=Keep game server containers above test containers on CPU
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --script %h/.local/share/game-priority/game_priority.py

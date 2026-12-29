@@ -12,6 +12,11 @@ db:
   url: jdbc:postgresql://${POSTGRES_HOST:-localhost}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-marquez}
   user: ${POSTGRES_USER:-marquez}
   password: ${POSTGRES_PASSWORD}
+  # Dropwizard defaults to 10 idle and 100 maximum connections, more than the shared server can give.
+  # As decided in docs/adr/postgres_connection_budget_adr.md
+  initialSize: 1
+  minSize: 2
+  maxSize: 10
 
 migrateOnStartup: true
 

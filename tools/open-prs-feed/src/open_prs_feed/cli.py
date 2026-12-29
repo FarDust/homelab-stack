@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -12,7 +13,7 @@ from rich.console import Console
 from rich.table import Table
 
 from open_prs_feed import __version__
-from open_prs_feed.composition import build_collect, build_publish
+from open_prs_feed.composition import build_collect, build_publish, build_publish_service_images
 from open_prs_feed.config import Settings
 from open_prs_feed.domain.errors import FeedError
 from open_prs_feed.domain.models import Snapshot
@@ -54,6 +55,19 @@ def publish(env_file: EnvFile = None) -> None:
     err.print(_table(result.snapshot))
     err.print(f"wrote {result.detail_target} and {result.numbers_target}")
     sys.stdout.write(result.snapshot.render_numbers().decode("utf-8"))
+
+
+@app.command()
+def publish_service_images(env_file: EnvFile = None) -> None:
+    """Read every service spec and registry digest, then replace the service images file atomically."""
+    settings = _settings(env_file)
+    try:
+        snap = build_publish_service_images(settings)()
+    except FeedError as exc:
+        err.print(f"[red]service images publish failed, previous file kept[/red]: {type(exc).__name__}: {exc}")
+        raise typer.Exit(1) from exc
+    counts = {"services": snap.services, "images": len(snap.service_refs), "digests": len(snap.registry_digests)}
+    sys.stdout.write(json.dumps(counts) + "\n")
 
 
 @app.command()

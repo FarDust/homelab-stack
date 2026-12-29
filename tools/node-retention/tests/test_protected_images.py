@@ -144,15 +144,14 @@ def test_no_prune_command_ever_contains_all_flag(monkeypatch: pytest.MonkeyPatch
     argvs: list[list[str]] = []
     monkeypatch.setattr(subprocess, "run", _recorder(argvs))
     docker = DockerCli("busybox:1.37")
-    docker.prune_dangling_images()
     docker.prune_build_cache(168)
-    assert len(argvs) == 2 and all("prune" in a for a in argvs)
+    assert len(argvs) == 1 and all("prune" in a for a in argvs)
     for argv in argvs:
         assert not {"-a", "--all", "--volumes"} & set(argv)
     for forbidden in ("-a", "--all", "--all=true", "--volumes"):
         with pytest.raises(ValueError):
             docker._run("image", "prune", "--force", forbidden)
-    assert len(argvs) == 2  # the refused commands never reached subprocess
+    assert len(argvs) == 1  # the refused commands never reached subprocess
 
 
 def test_image_id_distinguishes_missing_from_lookup_failure(monkeypatch: pytest.MonkeyPatch) -> None:

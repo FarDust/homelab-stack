@@ -5,6 +5,8 @@ networks:
 services:
   neo4j:
     image: neo4j:5-community@sha256:5eb12ad77fa46ab73e23df9ea1f43f5c0f2a79523435577648e046be042b9b93
+    # Non-root start skips the entrypoint's recursive chown; see docs/adr/neo4j_non_root_start_adr.md.
+    user: '7474:7474'
     networks:
       - traefik
     volumes:
@@ -26,7 +28,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 60s
+      start_period: 300s
     deploy:
       mode: replicated
       replicas: 1

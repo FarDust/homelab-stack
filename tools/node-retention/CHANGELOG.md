@@ -1,5 +1,86 @@
 # Changelog
 
+## 0.24.1
+
+- Fix: on a pytest scratch volume, directories that can never be removed (another name, a link, a live run) are no longer
+  read. One unknown directory with a copied tool cache made every 10-minute `shm-gc` run read tens of thousands of files. The
+  cap now uses what the volume itself reports as used.
+
+## 0.24.0
+
+- tmpfs: `NODE_RETENTION_SHM_RELEASE` names finished `pc-full-*` trees that a person released after storing their commits and
+  receipts elsewhere. They go although they hold a repository copy, unless something uses them or wrote to them since the
+  check. A release ends at most 14 days after that check.
+
+## 0.23.0
+
+- Remove the stopped copies that Swarm leaves behind after it replaces a task: at least an hour after the copy stopped, once a
+  newer container of the same service and slot has run steadily for 10 minutes on this node, and only when the log store
+  holds the copy's first and last line. Volumes stay, and `stopped_task_keep` holds copies by name. Off until `NODE_RETENTION_STOPPED_TASK_LOG_SERVICE` names the Loki service.
+
+## 0.22.0
+
+- tmpfs: a tree under any name goes 2 hours after its last use once every ledger job that named its path has ended or
+  was refused, the last of them ended 2 hours ago, and none of their lanes has another job running. Such a tree used to wait for the 24 h or 48 h limit
+  when its name did not start with its lane.
+- Fix (tmpfs): reads extend a tree's life once, counted from the last write. A sweep every few hours kept restarting the 12 h
+  read protection, so finished trees still stayed for ever.
+- Before a whole tmpfs tree goes, its small evidence files (reports, logs, receipts) are copied to
+  `<ci_root>/tmpfs-evidence` and kept for `evidence_days`. When the copy fails or is too large, the tree stays.
+- A path in a ledger row's `tmpdir` counts as named by that job, so it is protected while the job runs.
+
+## 0.21.1
+
+- An untagged image goes only 24 hours after this node stored it (`image_untagged_hours`), and stays when that time cannot be
+  read. It used to go at once, although a rebuild leaves the last build of a running lane untagged.
+- `apply`, `guard` and `shm-gc` exit 3 when they free nothing (for `apply` and `guard`: nothing on root) while root is under its floor, also while the guard holds back
+  a repeated scan. Such a run used to exit 0 and looked healthy in systemd.
+
+## 0.21.0
+
+- Remove tagged images that nothing uses. An image goes only when no container, Swarm service spec (current or previous)
+  or unfinished job uses it, its registry still serves the digest, and it is older than 14 days, or 3 days while Docker's
+  filesystem is at least 85 % full. `retained-*` tags, local builds and every unknown case stay and are listed with the
+  reason. Needs the service image feed of `tools/open-prs-feed` 0.3.0; without it no tagged image is removed.
+- Build cache age drops from 7 days to 1 day under the same disk pressure.
+- A run stops removing images while host `full` I/O pressure is above 30 % or cannot be read.
+- Publish Docker's disk use every 10 minutes and after each run, for the alert "cleaner ran and disk is still full".
+- Fix (tmpfs): a read protects a tree for 12 hours only once its last write is older than the window that applies. A scan that
+  read every file kept finished trees for ever.
+- Fix: a thread caught in the middle of its exit no longer aborts a whole run.
+- Fix (tmpfs): a read or write time in the future no longer keeps a tree for ever; the change time stands in.
+- Fix (tmpfs): a stray directory with root-owned files of the user's own containers is collected, and one with another
+  user's files is listed instead of passed over in silence. New `NODE_RETENTION_SHM_JOB_KEEP_NAMES`.
+
+## 0.20.0
+
+- Honor the canonical JRA cache-marker contract: a released cache with no
+  running owner may be collected promptly; otherwise retain its 24-hour
+  idle rule. Preserve process, mount, source custody and quarantine guards,
+  and revalidate cache ownership and release before removal.
+- Treat a concurrently vanished candidate root as skipped with zero attributed
+  bytes only after an independent no-follow absence check. Permissions, root
+  replacements and partial-prune failures remain explicit.
+
+## 0.19.0
+
+- Publish independent last-successful tmpfs collection metrics, including empty
+  collections; preserve the prior success on failures and dry runs. Alert on
+  missing or stale collection even when root guard checks remain fresh.
+- Treat protected-image violations as failed collection attempts even when every
+  candidate removal succeeds, matching the applier's manifest and run status.
+- Add `guard --no-collect-shm` for deployments with the dedicated tmpfs collector.
+  The supplied guard unit uses it, avoiding a second ten-minute tmpfs collection.
+  Manual `guard` retains its existing collection and failure behavior.
+- Keep root-floor decisions, six-hour backoff, deletion eligibility and standalone
+  collection unchanged. Verify the dedicated collector before activating the updated guard unit.
+
+## 0.18.1
+
+- Fix: request only build-cache disk usage from Docker Engine on the selected local Unix socket instead of inventorying
+  images, containers and volumes through `docker system df`. Cache estimation fails explicitly if the scoped API is
+  unavailable or malformed; see [the node retention ADR](../../docs/adr/node_disk_retention_adr.md).
+
 ## 0.17.1
 
 - Fix (safety): torn rows on one ledger line are counted by their opening brace, so a second row torn before its `ts` needs

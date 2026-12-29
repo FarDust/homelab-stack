@@ -141,3 +141,8 @@ contract test `test_apps_dist_web_refills_its_slot_after_a_clean_exit` pins it. 
 replace a clean exit. A service-scoped forced update recovered it; the game server was not touched. Decision: the panel
 takes `condition: any`, `max_attempts: 10` and `window: 300s` with `delay: 35s`. Its old policy had no attempt limit, and with
 the usual 5 s delay a database that starts slowly could use up ten attempts. Wings keeps its policy. Contract test: `test_gaming_panel_refills_its_slot_after_a_clean_exit`. Rollback: revert and redeploy the panel.
+
+## Amendment 2026-12-29: finance-compass
+
+`apps-finance-compass_api` stayed at 0/1 from 2026-12-24 06:44 UTC: its task was stopped, exited 0 and `on-failure` did not
+replace it. Both finance-compass services now use `condition: any` with 10 attempts, 35 s apart, so at most 9 restarts fall inside the 300 s window: in practice there is no cap, and a service that keeps failing is retried every 35 s.

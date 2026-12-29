@@ -459,6 +459,9 @@ services:
       placement:
         constraints:
           - node.platform.os == linux
+          # Prunes containers and build cache that belong to a person on a roaming node;
+          # as decided in docs/adr/roaming_node_placement_adr.md
+          - node.labels.site.name != roaming
 
   vault-sync:
     image: python:3.12-slim

@@ -164,3 +164,28 @@ def test_scratch_roots_are_reserved_from_the_root_floor_step_down(tmp_path: Path
     settings = make_settings(tmp_path, pytest_scratch_roots=[Path(ROOT)], ci_job_roots=[Path("/h"), Path(ROOT)])
     step = FloorStepDown(settings, None, None, 0.0, [], [])  # type: ignore[arg-type]
     assert ROOT in step._reserved()
+
+
+def test_on_its_own_volume_only_dead_runs_are_read(tmp_path: Path) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    fs.mounts.add(ROOT)
+    fs.volume_used[ROOT] = 1 * GIB
+    fs.add(f"{ROOT}/run-111-abc", 900 * MB, 3 * HOUR)
+    fs.add(f"{ROOT}/run-333-ghi", 900 * MB, 3 * HOUR)
+    fs.add(f"{ROOT}/tool-cache-copy", 900 * MB, 72 * HOUR)
+    read: list[str] = []
+    fs.on_stats = read.append
+    plan = _plan(tmp_path, fs, procs=FakeProcs(alive={333}))
+    assert _paths(plan) == {f"{ROOT}/run-111-abc"}
+    assert {path for path in read if path.startswith(ROOT)} == {f"{ROOT}/run-111-abc"}
+    assert "size not read" in _reasons(plan)[f"{ROOT}/tool-cache-copy"]
+
+
+@pytest.mark.parametrize(("used", "goes"), [(5 * GIB, True), (3 * GIB, False)])
+def test_the_cap_uses_what_the_volume_reports(tmp_path: Path, used: int, goes: bool) -> None:
+    fs = FakeFs(root_free=20 * GIB)
+    fs.mounts.add(ROOT)
+    fs.volume_used[ROOT] = used  # mostly in a directory that is not read
+    fs.add(f"{ROOT}/tool-cache-copy", 4 * GIB, 72 * HOUR)
+    fs.add(f"{ROOT}/run-222-def", 900 * MB, 30 * MIN)
+    assert _paths(_plan(tmp_path, fs)) == ({f"{ROOT}/run-222-def"} if goes else set())

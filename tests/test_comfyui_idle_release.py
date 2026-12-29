@@ -216,7 +216,8 @@ def test_stack_runs_the_release_beside_an_unchanged_comfyui() -> None:
     mount = next(v for v in service["volumes"] if v["type"] == "tmpfs")
     assert env["COMFY_IDLE_HEARTBEAT"].startswith(mount["target"] + "/")
     assert service["configs"][0]["target"] == service["command"][-1]
-    assert service["networks"] == STACK["services"]["comfy-gpu"]["networks"]
+    assert service["networks"] == ["traefik"]
+    assert "traefik" in STACK["services"]["comfy-gpu"]["networks"]
     command = STACK["services"]["comfy-gpu"]["command"]
     assert command[-5:] == ["--gpu-only", "--fast", "fp16_accumulation", "fp8_matrix_mult", "cublas_ops"]
 

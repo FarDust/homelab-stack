@@ -2,7 +2,7 @@ version: '3.7'
 
 services:
   langfuse-worker:
-    image: docker.io/langfuse/langfuse-worker:3
+    image: docker.io/langfuse/langfuse-worker:3.225.11@sha256:8a28c946bb5401eef488153fa294db5a79bd99dd5c90db8e4d39559374c9ebd3
     networks:
       - traefik
     environment: &langfuse-worker-env
@@ -64,16 +64,19 @@ services:
           memory: 4G
       placement:
         constraints:
+          - node.labels.node.ephemeral != true
           - node.platform.os == linux
           - node.platform.arch == x86_64
 
   langfuse-web:
-    image: docker.io/langfuse/langfuse:3
+    image: docker.io/langfuse/langfuse:3.225.11@sha256:a343f64e035eb01aeea358703a0428945d909d01e19452509a5a830862dda878
     networks:
       - traefik-public
       - traefik
     environment:
       <<: *langfuse-worker-env
+      # Next.js binds to the container hostname's address only; as decided in docs/adr/langfuse_web_bind_adr.md
+      HOSTNAME: 0.0.0.0
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET?err}
       LANGFUSE_INIT_ORG_ID: ${ORG?err}
       LANGFUSE_INIT_ORG_NAME: ${ORG?err}
@@ -100,6 +103,7 @@ services:
           memory: 4G
       placement:
         constraints:
+          - node.labels.node.ephemeral != true
           - node.platform.os == linux
           - node.platform.arch == x86_64
         preferences:

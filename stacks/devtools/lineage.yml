@@ -162,6 +162,7 @@ configs:
     name: lineage_gate_cfg-${CONFIG_VERSION:-0}
     file: ./configs/lineage/lineage-gate.cfg
   lineage_marquez_config_yml:
+    name: lineage_marquez_config_yml-${CONFIG_VERSION:-0}
     file: ./configs/lineage/marquez-config.yml
   lineage_marquez_entrypoint_sh:
     file: ./configs/lineage/marquez-entrypoint-secret-wrapper.sh
