@@ -224,7 +224,8 @@ services:
         - "traefik.enable=false"
         - "traefik.swarm.network=traefik"
   postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.18.0
+    # 0.18.0 sends a broken query on every scrape; as decided in docs/adr/postgres_exporter_process_idle_adr.md
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.18.1@sha256:fb96c4413985d4b23ab02b19022b3d70a86c8e0a62f41ab15ebb6f4673781a5d
     networks:
       - traefik
     configs:

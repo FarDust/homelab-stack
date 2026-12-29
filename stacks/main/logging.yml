@@ -61,10 +61,6 @@ services:
         - "traefik.http.routers.loki-otlp.priority=120"
         - "traefik.http.routers.loki-otlp.observability.accesslogs=false"
         - "traefik.http.routers.loki.middlewares=oauth2-proxy-forward-auth@swarm"
-        - "traefik.http.middlewares.oauth2-proxy-forward-auth.forwardAuth.address=http://main-identity-gateway_oauth2-proxy:4180/oauth2/auth"
-        - "traefik.http.middlewares.oauth2-proxy-forward-auth.forwardAuth.authRequestHeaders=Authorization,X-Forwarded-Host,X-Forwarded-Proto,X-Forwarded-Uri,X-Forwarded-Method"
-        - "traefik.http.middlewares.oauth2-proxy-forward-auth.forwardAuth.trustForwardHeader=true"
-        - "traefik.http.middlewares.oauth2-proxy-forward-auth.forwardAuth.authResponseHeaders=Authorization,X-Auth-Request-User,X-Auth-Request-Email,X-Auth-Request-Access-Token"
         - "traefik.http.services.loki.loadbalancer.server.port=3100"
         - "traefik.swarm.network=traefik"
 

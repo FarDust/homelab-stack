@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fix: `postgres-exporter` 0.18.1 replaces 0.18.0, which sent a broken query to PostgreSQL on every scrape. See
+  [the ADR](docs/adr/postgres_exporter_process_idle_adr.md).
+
+- Fix: the shared login middleware is defined on oauth2-proxy instead of Loki, so a Loki stop no longer takes down the routes of
+  other stacks. See [the ADR](docs/adr/keycloak_two_instances_adr.md).
+
 - Fix: Langfuse web and worker follow the application-stack rule and stay off ephemeral nodes.
 
 - Fix: Langfuse web listens on both of its networks, which ends the 502 answers, and both Langfuse images are pinned. The
