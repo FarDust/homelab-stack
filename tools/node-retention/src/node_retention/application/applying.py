@@ -22,6 +22,7 @@ from node_retention.application.planning_types import Ports
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.config import Settings
 from node_retention.domain.errors import (
+    EvidenceNotSavedError,
     ImageLookupError,
     IncompleteTreeError,
     PartialPruneError,
@@ -366,12 +367,23 @@ class Applier:
         if in_use(c.path, p.docker.mount_sources()):
             entry.outcome = Outcome.SKIPPED_MOUNTED
             return
+        saved: str | None = None
+        if c.save_evidence:
+            try:
+                saved = p.evidence.save(c.path)
+            except EvidenceNotSavedError as exc:
+                entry.outcome, entry.detail = Outcome.SKIPPED_UNSAFE, f"evidence not saved: {exc}"
+                return
+            if p.fs.stats(c.path).newest_mtime > st.newest_mtime or in_use(c.path, p.procs.open_paths()):
+                entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "used while its evidence was saved"
+                return
+            entry.detail = f"evidence saved to {saved}" if saved else "holds no evidence file"
         try:
             p.fs.remove(c.path)
         except PermissionError:
             # Job containers leave root-owned files behind; a one-shot helper container removes them.
             p.docker.remove_path_as_root(c.path)
-            entry.detail = "removed through the root helper container"
+            entry.detail = "; ".join(filter(None, [entry.detail, "removed through the root helper container"]))
         if p.fs.exists(c.path):
             entry.outcome, entry.detail = Outcome.FAILED, "path still exists after removal"
             return

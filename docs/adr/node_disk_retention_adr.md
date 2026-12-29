@@ -1193,3 +1193,34 @@ a running lane had built two hours before and replaced under the same tag.
 Images with a digest are not untagged for this rule, so none that a service names by digest is a candidate.
 
 **Consequences.** The leftovers of a day of builds stay for that day. **Verification.** `tests/test_untagged_image_age.py`.
+
+## Finished jobs, bounded reads and evidence (0.22.0)
+
+2026-12-29, owner lira, review 2027-01-12.
+
+**Context.** `/dev/shm` held 7.6 GB on a node whose swap was full, about 4.8 GB of it swapped out, and the CI gate refused builds.
+Most of it was finished work. Nearly every file of the finished trees had been read within the same seven minutes: one sweep, not a use.
+The 12 h read protection of 0.21.0 starts again at every read, so a sweep every few hours still kept a tree for ever. The process that
+swept could not be identified: no timer ran then, and the node keeps no record of file reads. Trees whose name does not start with their lane
+waited for the 24 h or 48 h limit, although the ledger named their path and showed the job as ended. The trees of failed runs held the only
+copy of their receipts and logs that was found, usually under 1.5 MB per tree.
+
+**Decision.**
+
+- Reads extend a tree's life once: by its own window, at most `shm_read_protect_hours`, counted from the last write. A tree with a
+  2 h window goes 4 h after its last write however often it is read, a job tree without a ledger row after 36 h, a stray after 60 h.
+  The size cap keeps counting every read, because it may reach trees whose lane still runs.
+- A tree is finished when every ledger job that named its path (`where`, `where_fs`, `workdir`, `tmpdir`) is over and the last one ended
+  `shm_idle_minutes` ago. It then has the same 2 h window as a tree named after a finished lane. A job that waits for admission, a row
+  without a readable time and a lane with a running job all keep the tree.
+- Before a whole tree goes, the evidence files at its top and in its evidence folders are written to one archive under
+  `<ci_root>/tmpfs-evidence`, read back and compared by name and size. Any failure keeps the tree and says why. The archives follow `evidence_days`.
+- Open files, working directories, mounts, sockets, running jobs and source custody keep a tree at any age, as before.
+
+**Alternatives.** Ignoring reads altogether would remove a checkout that a reviewer reads soon after the job ended. Tracing the reader would fix one sweep,
+not the next one. Keeping failed trees whole costs tens of megabytes of RAM each for less than 1.5 MB of evidence.
+
+**Consequences.** A checkout that is only read, without an open file or a ledger job, goes 4 h after its last write; `shm_job_keep_names` holds it.
+A file outside the evidence patterns is not saved.
+
+**Verification.** `tests/test_finished_jobs_and_evidence.py`.

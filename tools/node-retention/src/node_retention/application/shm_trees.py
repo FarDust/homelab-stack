@@ -12,6 +12,9 @@ Rules, evaluated per tree and then for the whole directory:
     for admission holds no tree, and the placeholder lane `unspecified` owns nothing);
 3c. a tree not written for `shm_idle_hours` goes `shm_read_protect_hours` after its last read (a daily scan of the
     node refreshes every atime; the same limit applies to strays);
+3d. reads extend a tree's life once, by at most its own window and `shm_read_protect_hours`, counted from the last
+    write; and a tree whose every ledger job is over takes the window of 3b under any name
+    (section "Finished jobs, bounded reads and evidence (0.22.0)");
 4. while the directory exceeds `shm_cap_gib`, the oldest trees idle for at least `shm_cap_min_idle_minutes` go first.
 
 Under every rule a tree that holds Git work kept nowhere else (uncommitted or untracked changes, commits, tags or
@@ -35,6 +38,7 @@ from node_retention.application.cache_marker import read_cache_marker
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError, SourceCustodyUnknownError
+from node_retention.domain.job_trees import finished_trees
 from node_retention.domain.models import Candidate, Category, Skipped, TreeStats
 from node_retention.domain.rules import (
     in_use,
@@ -52,8 +56,8 @@ if TYPE_CHECKING:
 HOUR = 3600.0
 MINUTE = 60.0
 
-# gate(path, category, min_age_s, reason, idle_s) -> Candidate | None; records its own skip reason.
-Gate = Callable[[str, Category, float, str, float | None], Candidate | None]
+# gate(path, category, min_age_s, reason, idle_s, read_limit_s=...) -> Candidate | None; records its own skip reason.
+Gate = Callable[..., Candidate | None]
 
 # `relatime` records at most one read a day.
 _RELATIME_READ_WINDOW = 25 * HOUR
@@ -81,7 +85,10 @@ class ShmTreePolicy:
     def candidates(self) -> list[Candidate]:
         s, p = self._s, self._p
         # Fails closed: an unreadable ledger raises, so no tree is judged without knowing the active lanes.
-        known, active = job_lanes(p.jobs.rows(), p.procs.is_alive)
+        rows = p.jobs.rows()
+        known, active = job_lanes(rows, p.procs.is_alive)
+        self._roots = tuple(r.as_posix() for r in (s.shm_jobs_root, s.shm_stray_root) if r is not None)
+        self._finished = finished_trees(rows, self._roots, p.procs.is_alive)
         trees: list[tuple[str, TreeStats]] = []
         jobs_root = p.fs.resolve(s.shm_jobs_root.as_posix())
         for path in p.fs.children(s.shm_jobs_root.as_posix()):
@@ -116,7 +123,7 @@ class ShmTreePolicy:
                     break
                 # The cap may reach a tree whose lane still runs: such a tree gives up nothing but its whole self.
                 try:
-                    cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_cap_min_idle_minutes * MINUTE, reclaim=False)
+                    cand = self._gate(path, Category.SHM, 0.0, reason, s.shm_cap_min_idle_minutes * MINUTE, reclaim=False, bound_reads=False)
                 except IncompleteTreeError as exc:
                     self._keep_unobserved(path, exc)
                     continue
@@ -176,7 +183,7 @@ class ShmTreePolicy:
                         idle_s = self._read_window(path)
                 cand = self._gate(path, Category.SHM, 0.0, reason, idle_s, reclaim=cache is None)
                 if cand is not None and cache is not None:
-                    cand = cand.model_copy(update={"cache_marker": cache})
+                    cand = cand.model_copy(update={"cache_marker": cache, "save_evidence": False})
             except IncompleteTreeError as exc:
                 self._keep_unobserved(path, exc)
                 continue
@@ -194,6 +201,17 @@ class ShmTreePolicy:
         ceiling = self._s.shm_idle_hours * HOUR
         return ceiling if self._p.fs.records_every_read(path) else max(ceiling, _RELATIME_READ_WINDOW)
 
+    def _job_over(self, path: str) -> bool:
+        """True when ledger jobs named the tree, all are over, and the last one ended a job-tree window ago."""
+        ended = self._finished.ended_at(path)
+        return ended is not None and self._now - ended >= self._s.shm_idle_minutes * MINUTE
+
+    def _read_limit(self, path: str, idle_s: float) -> float:
+        """Seconds without a write after which a read no longer protects a tree: its window plus one bounded extension.
+
+        A sweep of the node reads every file again and again, so a window that each read restarts may never end."""
+        return idle_s + min(idle_s, self._read_window(path))
+
     def _keep_unobserved(self, path: str, exc: IncompleteTreeError) -> None:
         self._skipped.append(unobserved_skip(path, exc))
 
@@ -201,6 +219,9 @@ class ShmTreePolicy:
         """(reason, idle seconds) for a stray directory: the finished-lane and dead-pid windows, else the stray one."""
         s, p = self._s, self._p
         lane = lane_of(name, known)
+        if lane not in active and s.shm_stray_root and self._job_over(f"{s.shm_stray_root.as_posix()}/{name}"):
+            reason = f"stray tmpfs directory untouched for {s.shm_idle_minutes:g} min; every ledger job in it is over"
+            return reason, s.shm_idle_minutes * MINUTE
         if lane is not None and lane not in active:
             reason = f"stray tmpfs directory untouched for {s.shm_idle_minutes:g} min; lane {lane} has no job running"
             return reason, s.shm_idle_minutes * MINUTE
@@ -217,6 +238,9 @@ class ShmTreePolicy:
         name = PurePosixPath(path).name
         idle = max(0.0, self._now - st.newest_ts)
         ceiling = self._ceiling(path)
+        unwritten = max(0.0, self._now - st.newest_mtime)
+        if unwritten >= self._read_limit(path, ceiling):
+            idle = unwritten
         if any(fnmatch(name, pattern) for pattern in s.shm_job_keep_names):
             self._skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="kept by name in the settings"))
             return None, False
@@ -238,7 +262,7 @@ class ShmTreePolicy:
             window = 0.0 if cache.release_requested else ceiling
             reason = "cache owner requested release" if cache.release_requested else "cache exceeded its idle age"
             candidate = self._gate(path, Category.SHM, 0.0, reason, window, reclaim=False)
-            return (None if candidate is None else candidate.model_copy(update={"cache_marker": cache})), False
+            return (None if candidate is None else candidate.model_copy(update={"cache_marker": cache, "save_evidence": False})), False
         if pid is not None:
             return self._gate(path, Category.SHM, 0.0, f"job pid {pid} is dead", s.shm_dead_idle_hours * HOUR), False
         # A gate `.agent-job` record (lanes_job_dir, or run.sh stamping a hand-made checkout) names its creator: once
@@ -253,12 +277,12 @@ class ShmTreePolicy:
         if idle >= ceiling:
             reason = f"tree untouched for {idle / HOUR:.1f} h (limit {ceiling / HOUR:g} h, any lane)"
             return self._gate(path, Category.SHM, 0.0, reason, ceiling), False
-        unwritten = self._now - st.newest_mtime
         if unwritten >= s.shm_idle_hours * HOUR and idle >= self._read_window(path):
             reason = f"tree not written for {unwritten / HOUR:.1f} h and not read for {idle / HOUR:.1f} h (any lane)"
             return self._gate(path, Category.SHM, 0.0, reason, self._read_window(path)), False
         lane = lane_of(name, known) or (record_who if record_who in known else None)
-        if lane is None or lane in active:
+        over = self._job_over(path)
+        if lane in active or (lane is None and not over):
             # An unknown lane left no ledger row, so nothing says its job is over: it is kept like an active lane.
             self._kept_for_lane.add(path)
             self._skipped.append(
@@ -271,11 +295,12 @@ class ShmTreePolicy:
                 )
             )
             return None, self._usable(path)
-        if idle >= s.shm_idle_minutes * MINUTE:
-            reason = (
-                f"tree untouched for {idle / MINUTE:.0f} min (limit {s.shm_idle_minutes:g} min); "
-                f"lane {lane} has no job running"
-            )
+        window = s.shm_idle_minutes * MINUTE
+        if unwritten >= self._read_limit(path, window):
+            idle = unwritten
+        if idle >= window:
+            why = "every ledger job in it is over" if over else f"lane {lane} has no job running"
+            reason = f"tree untouched for {idle / MINUTE:.0f} min (limit {s.shm_idle_minutes:g} min); {why}"
             return self._gate(path, Category.SHM, 0.0, reason, s.shm_idle_minutes * MINUTE), False
         self._skipped.append(
             Skipped(
@@ -295,13 +320,15 @@ class ShmTreePolicy:
         idle_s: float | None,
         *,
         reclaim: bool = True,
+        bound_reads: bool = True,
     ) -> Candidate | None:
         """The planner's gate, then source custody: a tree holding Git work kept nowhere else, or whose custody
         cannot be observed, is never a candidate under any rule, the cap included.
 
         A tree kept because it holds such work (not one whose custody is unknown) still gives up its regenerable
         subtrees (`reclaim`): see `_reclaim_regenerable`."""
-        cand = self._policy_gate(path, category, min_age_s, reason, idle_s)
+        limit = self._read_limit(path, idle_s) if bound_reads and idle_s else None
+        cand = self._policy_gate(path, category, min_age_s, reason, idle_s, read_limit_s=limit)
         if cand is None:
             return None
         known_work = False
@@ -322,7 +349,8 @@ class ShmTreePolicy:
             reason = "written during the source custody check"
             self._skipped.append(Skipped(path=path, size_bytes=cand.size_bytes, reason=reason))
             return None
-        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts})
+        whole = PurePosixPath(path).parent.as_posix() in self._roots
+        return cand.model_copy(update={"activity_baseline_ts": after.newest_ts, "save_evidence": whole})
 
     def _reclaim_regenerable(self, tree: str, kept_for: str, idle_s: float | None) -> None:
         """Propose the regenerable subtrees (`.venv`, `node_modules`, test scratch) of a tree that source custody keeps.

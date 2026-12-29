@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.22.0
+
+- tmpfs: a tree under any name goes 2 hours after its last use once every ledger job that named its path has ended, was
+  refused or lost its process, and the last of them ended 2 hours ago. Such a tree used to wait for the 24 h or 48 h limit
+  when its name did not start with its lane.
+- Fix (tmpfs): reads extend a tree's life once, counted from the last write. A sweep every few hours kept restarting the 12 h
+  read protection, so finished trees still stayed for ever.
+- Before a whole tmpfs tree goes, its small evidence files (reports, logs, receipts) are copied to
+  `<ci_root>/tmpfs-evidence` and kept for `evidence_days`. When the copy fails or is too large, the tree stays.
+- A path in a ledger row's `tmpdir` counts as named by that job, so it is protected while the job runs.
+
 ## 0.21.1
 
 - An untagged image goes only 24 hours after this node stored it (`image_untagged_hours`), and stays when that time cannot be

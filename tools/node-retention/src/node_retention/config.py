@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     # read of a day (`relatime`), because a recent read is not visible there
     # ("Reads and forged times (0.21.0)").
     shm_read_protect_hours: float = Field(default=12.0, ge=1)
+    # Copied to `<ci_root>/tmpfs-evidence` before a whole tmpfs tree goes, and kept there for `evidence_days`: files at
+    # the top of the tree and directly in these folders. Over the limit, or when the copy fails, the tree stays.
+    shm_evidence_globs: list[str] = ["*.json", "*.log", "*.xml", "*.out", "*.txt", "*evidence*.tar", "*evidence*.tar.gz"]
+    shm_evidence_folders: list[str] = ["receipts", "evidence", "logs"]
+    shm_evidence_max_mib: int = Field(default=64, ge=1)
     # Job trees a person asked to keep for now; put the owner and the review date beside it in the private settings.
     shm_job_keep_names: list[str] = []
     shm_stray_keep_names: list[str] = ["agent-jobs", "lt-*", "sem.*"]
@@ -284,6 +289,10 @@ class Settings(BaseSettings):
         if self.open_prs_detail_file is not None or self.open_prs_file is None:
             return self.open_prs_detail_file
         return self.open_prs_file.with_name(f"{self.open_prs_file.stem}.detail.json")
+
+    @property
+    def shm_evidence_dir(self) -> Path:
+        return self.ci_root / "tmpfs-evidence"
 
     @property
     def shm_cap_bytes(self) -> int:

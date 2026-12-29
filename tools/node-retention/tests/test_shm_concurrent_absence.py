@@ -17,6 +17,7 @@ from tests.fakes import (
     FakeClock,
     FakeCustody,
     FakeDocker,
+    FakeEvidence,
     FakeFs,
     FakeJobs,
     FakeLedger,
@@ -45,7 +46,7 @@ def test_root_absence_revalidated_with_real_lstat(tmp_path: Path, stage: int, in
     fs.add(str(candidate), 100, 26 * HOUR)
     ledger = FakeLedger()
     ports = Ports(fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(),
-                  jobs=FakeJobs(ledger), custody=FakeCustody())
+                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody())
     plan = Planner(settings, ports).build_shm()
     assert [c.path for c in plan.candidates] == [str(candidate)]
     calls = 0
@@ -97,7 +98,7 @@ def test_partial_prune_failure_is_not_reclassified_as_missing(tmp_path: Path):
     fs.add(path, 100, 26 * HOUR)
     ledger = FakeLedger()
     ports = Ports(fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(),
-                  jobs=FakeJobs(ledger), custody=FakeCustody())
+                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody())
     plan = Planner(settings, ports).build_shm()
 
     def partial_remove(path: str):

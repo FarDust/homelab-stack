@@ -92,6 +92,8 @@ class Candidate(BaseModel):
     # atimes). When set, apply skips the path only on activity newer than this, not on the idle window.
     activity_baseline_ts: float | None = None
     cache_marker: CacheMarker | None = None
+    # Whole tmpfs trees: copy the evidence files to disk first; a failed copy keeps the tree.
+    save_evidence: bool = False
     # `prune_build_output` only: the exact paths to remove below `path`, and the artifacts that stay.
     removals: list[str] = Field(default_factory=list)
     kept: list[str] = Field(default_factory=list)

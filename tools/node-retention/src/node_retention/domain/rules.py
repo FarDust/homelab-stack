@@ -79,7 +79,7 @@ def contains_mount(path: str, mount_points: set[str]) -> bool:
 # Job-ledger events after which a job no longer runs. Every other last event (start, deferred, note) means
 # the job may still be running or about to create its scratch.
 FINISHED_EVENTS = frozenset({"end", "refused"})
-_PATH_FIELDS = ("where_fs", "where", "workdir")
+_PATH_FIELDS = ("where_fs", "where", "workdir", "tmpdir")
 # `LANES_WHO` defaults that name no lane: every job without a lane id shared them, so one waiting job kept every
 # other job's trees. They are not owners.
 PLACEHOLDER_LANES = frozenset({"unspecified", ""})

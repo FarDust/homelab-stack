@@ -16,6 +16,7 @@ from tests.fakes import (
     FakeClock,
     FakeCustody,
     FakeDocker,
+    FakeEvidence,
     FakeFs,
     FakeJobs,
     FakeLedger,
@@ -40,7 +41,7 @@ def _planner(
         docker=docker or FakeDocker(),
         clock=FakeClock(),
         jobs=jobs or FakeJobs(FakeLedger()),
-        custody=FakeCustody(),
+        evidence=FakeEvidence(), custody=FakeCustody(),
     )
     return settings, ports, Planner(settings, ports)
 
