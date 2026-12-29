@@ -24,7 +24,7 @@ from node_retention.adapters.local import LocalFileSystem
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.skip_summary import reason_class, summarize
 from node_retention.domain.models import Skipped
-from tests.fakes import FakeDocker, FakeEvidence, FakeJobs, FakeLedger, FakeProcs, make_settings
+from tests.fakes import FakeContents, FakeDocker, FakeEvidence, FakeJobs, FakeLedger, FakeProcs, make_settings
 from tests.test_shm_custody import _git
 
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="atime and O_NOATIME semantics are Linux")
@@ -250,7 +250,7 @@ def _ports(procs: FakeProcs | None = None, docker: FakeDocker | None = None, row
         docker=docker or FakeDocker(),
         clock=WallClock(),
         jobs=FakeJobs(FakeLedger(rows or [])),
-        evidence=FakeEvidence(), custody=GitCustody(),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=GitCustody(),
     )
 
 

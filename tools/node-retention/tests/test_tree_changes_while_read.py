@@ -22,6 +22,7 @@ from tests.fakes import (
     GIB,
     HOUR,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -44,7 +45,7 @@ def _ports(fs: FakeFs, ledger: FakeLedger | None = None) -> Ports:
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(ledger or FakeLedger([])),
-        evidence=FakeEvidence(), custody=FakeCustody(),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody(),
     )
 
 

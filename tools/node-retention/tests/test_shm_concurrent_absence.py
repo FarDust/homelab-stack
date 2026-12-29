@@ -15,6 +15,7 @@ from tests.fakes import (
     GIB,
     HOUR,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -43,10 +44,11 @@ def test_root_absence_revalidated_with_real_lstat(tmp_path: Path, stage: int, in
     replacement_inode = replacement.stat().st_ino
     settings = make_settings(tmp_path, shm_jobs_root=root, shm_stray_root=None)
     fs = FakeFs(root_free=20 * GIB)
+    fs.filesystems[str(root)] = "tmpfs"
     fs.add(str(candidate), 100, 26 * HOUR)
     ledger = FakeLedger()
     ports = Ports(fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(),
-                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody())
+                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody())
     plan = Planner(settings, ports).build_shm()
     assert [c.path for c in plan.candidates] == [str(candidate)]
     calls = 0
@@ -98,7 +100,7 @@ def test_partial_prune_failure_is_not_reclassified_as_missing(tmp_path: Path):
     fs.add(path, 100, 26 * HOUR)
     ledger = FakeLedger()
     ports = Ports(fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(),
-                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody())
+                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody())
     plan = Planner(settings, ports).build_shm()
 
     def partial_remove(path: str):

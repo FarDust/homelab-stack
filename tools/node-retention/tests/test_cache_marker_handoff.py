@@ -17,6 +17,7 @@ from tests.fakes import (
     GIB,
     HOUR,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -52,7 +53,7 @@ def setup_cache(tmp_path, *, age=60, release=True, owner_active=False, path=PATH
     procs = FakeProcs(alive={77})
     if owner_active:
         ledger.job_rows.append({"event": "start", "id": "job", "who": "lane-a", "pid": 77, "where": "/unrelated"})
-    ports = Ports(fs=fs, procs=procs, docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody())
+    ports = Ports(fs=fs, procs=procs, docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody())
     return settings, ports, ledger
 
 

@@ -25,6 +25,7 @@ from tests.fakes import (
     HOUR,
     NOW,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -52,7 +53,7 @@ def _plan(tmp_path: Path, fs: FakeFs, custody: FakeCustody, rows=None, procs=Non
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(rows or [])),
-        evidence=FakeEvidence(), custody=custody,
+        evidence=FakeEvidence(), contents=FakeContents(), custody=custody,
     )
     return Planner(settings, ports).build_shm()
 
@@ -140,7 +141,7 @@ def test_the_custody_checks_own_reads_do_not_block_removal(tmp_path: Path) -> No
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(rows)),
-        evidence=FakeEvidence(), custody=AtimeBumpingCustody(fs),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=AtimeBumpingCustody(fs),
     )
     plan = Planner(settings, ports).build_shm()
     assert [c.path for c in plan.candidates] == [f"{ROOT}/orphan-old"]
@@ -160,7 +161,7 @@ def test_apply_rechecks_custody_and_keeps_work_that_appeared_after_the_plan(tmp_
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(rows)),
-        evidence=FakeEvidence(), custody=custody,
+        evidence=FakeEvidence(), contents=FakeContents(), custody=custody,
     )
     plan = Planner(settings, ports).build_shm()
     custody.work[f"{ROOT}/lane-g1"] = "Git work tree has uncommitted or untracked changes"
@@ -344,7 +345,7 @@ def test_a_write_during_the_apply_time_custody_check_keeps_the_tree(tmp_path: Pa
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(rows)),
-        evidence=FakeEvidence(), custody=custody,
+        evidence=FakeEvidence(), contents=FakeContents(), custody=custody,
     )
     plan = Planner(settings, ports).build_shm()
 

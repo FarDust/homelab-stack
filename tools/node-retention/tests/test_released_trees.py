@@ -20,6 +20,7 @@ from tests.fakes import (
     HOUR,
     NOW,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -47,7 +48,7 @@ def wire(tmp: Path, fs: FakeFs, record: dict[str, object], rows: list[dict[str, 
     custody = FakeCustody({TREE: "bare Git repository: its refs may be the only copy"})
     ports = Ports(
         fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(FakeLedger(rows or [])),
-        custody=custody, evidence=FakeEvidence(),
+        custody=custody, evidence=FakeEvidence(), contents=FakeContents(),
     )
     return make_settings(tmp).model_copy(update={"shm_release": TmpfsRelease.model_validate(record)}), ports
 

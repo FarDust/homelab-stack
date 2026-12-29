@@ -22,6 +22,7 @@ from node_retention.application.planning_types import Ports
 from node_retention.application.releases import why_kept
 from node_retention.application.safety import protected_image_violations, running_jobs, unsafe_reason
 from node_retention.application.stopped_tasks import still_replaced
+from node_retention.application.tree_owner import owners_and_jobs
 from node_retention.config import Settings
 from node_retention.domain.errors import (
     EvidenceNotSavedError,
@@ -40,9 +41,11 @@ from node_retention.domain.models import (
     ManifestEntry,
     Outcome,
     Plan,
+    TreeStats,
 )
 from node_retention.domain.ports import Ledger, Publisher
 from node_retention.domain.rules import in_use, job_lanes, unfinished_job_texts
+from node_retention.domain.tree_record import TreeRecord
 
 
 def iso(ts: float) -> str:
@@ -87,6 +90,7 @@ class Applier:
             owner_notices=list(plan.owner_notices),
         )
         s.state_dir.mkdir(parents=True, exist_ok=True)
+        self._run_id, self._persist = run_id, partial(self._write, manifest, run_id)
         # The manifest exists on disk, with path, size, age and reason, before anything is deleted.
         self._write(manifest, run_id)
         self._ledger.append(self._row("start", run_id, pid, manifest))
@@ -345,6 +349,10 @@ class Applier:
         if why is not None:
             entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, why
             return
+        held = tasks.protected_file(container_id)
+        if held is not None:
+            entry.outcome, entry.detail = Outcome.SKIPPED_PROTECTED, held
+            return
         if not tasks.remove(container_id):
             entry.outcome, entry.detail = Outcome.FAILED, "docker rm returned success but the container is still there"
             return
@@ -359,6 +367,8 @@ class Applier:
         if self._unsafe(entry, c):
             return
         st = p.fs.stats(c.path)
+        if self._protected(entry, st):
+            return
         if c.activity_baseline_ts is not None:
             recent = st.newest_ts > c.activity_baseline_ts + 1.0
         else:
@@ -390,9 +400,13 @@ class Applier:
             entry.outcome = Outcome.SKIPPED_MOUNTED
             return
         saved: str | None = None
-        if c.save_evidence:
+        if c.category is not Category.PYTEST_SCRATCH:
             try:
-                saved = p.evidence.save(c.path)
+                contents = p.contents.record(c.path, self._run_id)
+                owners, jobs = owners_and_jobs(c.path, p.jobs.rows(), p.fs)
+                entry.record = TreeRecord(contents=contents, owners=owners, jobs=jobs)
+                saved = p.evidence.save(c.path) if c.save_evidence else None
+                self._persist()  # the record is on disk before anything goes
             except EvidenceNotSavedError as exc:
                 entry.outcome, entry.detail = Outcome.SKIPPED_UNSAFE, f"evidence not saved: {exc}"
                 return
@@ -400,10 +414,14 @@ class Applier:
             if self._unsafe(entry, c):
                 return
             used = in_use(c.path, p.procs.open_paths()) or in_use(c.path, p.docker.mount_sources())
-            if used or p.fs.stats(c.path).newest_mtime > st.newest_mtime:
+            last = p.fs.stats(c.path)
+            if self._protected(entry, last):
+                return
+            if used or last.newest_mtime > st.newest_mtime:
                 entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, "used while its evidence was saved"
                 return
-            entry.detail = f"evidence saved to {saved}" if saved else "holds no evidence file"
+            if c.save_evidence:
+                entry.detail = f"evidence saved to {saved}" if saved else "holds no evidence file"
         try:
             p.fs.remove(c.path)
         except PermissionError:
@@ -414,6 +432,13 @@ class Applier:
             entry.outcome, entry.detail = Outcome.FAILED, "path still exists after removal"
             return
         entry.outcome, entry.freed_bytes = Outcome.DELETED, st.size_bytes
+
+    def _protected(self, entry: ManifestEntry, stats: TreeStats) -> bool:
+        """Protected data may have arrived since the plan, with an old write time, so it is looked for again."""
+        if stats.protected is None:
+            return False
+        entry.outcome, entry.detail = Outcome.SKIPPED_PROTECTED, f"protected data: {stats.protected}"
+        return True
 
     def _unreproducible(self, entry: ManifestEntry, c: Candidate) -> bool:
         """Re-check just before removal that a ci-job dir still holds its own Git work or lock file; unknown keeps it."""

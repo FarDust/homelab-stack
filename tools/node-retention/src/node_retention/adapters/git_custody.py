@@ -16,6 +16,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -24,6 +25,7 @@ import time
 from typing import NamedTuple
 
 from node_retention.domain.errors import SourceCustodyUnknownError
+from node_retention.domain.tree_record import RepositoryHead
 
 _GITLINK = "160000"
 _SYMLINK = "120000"
@@ -89,6 +91,15 @@ def _records(output: bytes) -> list[tuple[list[str], str]]:
     return parsed
 
 
+def _without_secrets(url: str) -> str:
+    """The address without user name, password, query or fragment: a job may put a token in it."""
+    scheme, mark, rest = url.partition("://")
+    if not mark:
+        return url
+    host, slash, tail = rest.partition("/")
+    return f"{scheme}://{host.rpartition('@')[2]}{slash}{re.split('[?#]', tail)[0]}"
+
+
 class GitCustody:
     def __init__(self, timeout_s: float = 60.0, drop_prefix: list[str] | None = None) -> None:
         self._timeout_s = timeout_s
@@ -102,6 +113,17 @@ class GitCustody:
             if reason is not None:
                 return reason
         return None
+
+    def heads(self, path: str) -> list[RepositoryHead]:
+        """The checked-out commit and remotes of every repository below `path`; raises when one cannot be read."""
+        found = []
+        for kind, repo in self._repositories(path):
+            where = ("--git-dir=.",) if kind == "bare" else ()
+            head = self._git(repo, *where, "rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1)).stdout.decode().strip()
+            urls = self._git(repo, *where, "config", "--local", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1)).stdout
+            remotes = [_without_secrets(line.partition(" ")[2]) for line in os.fsdecode(urls).splitlines()]
+            found.append(RepositoryHead(path=repo, commit=head or None, remotes=remotes))
+        return found
 
     def _repositories(self, path: str) -> list[tuple[str, str]]:
         def fail(exc: OSError) -> None:

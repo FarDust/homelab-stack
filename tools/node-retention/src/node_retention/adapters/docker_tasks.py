@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from pydantic import ValidationError
 
 from node_retention.domain.errors import TaskLookupError
+from node_retention.domain.protection import NAME_ONLY, protected_file
 from node_retention.domain.tasks import CONTAINER_ID_PATTERN, TaskContainer
 
 _ID = re.compile(CONTAINER_ID_PATTERN)
@@ -99,6 +100,17 @@ class DockerTasks:
         done = self._call("inspect", "--size", "--type", "container", "--format", "{{.SizeRw}}", container_id)
         text = done.stdout.strip()
         return int(text) if done.returncode == 0 and text.isdigit() else 0
+
+    def protected_file(self, container_id: str) -> str | None:
+        """Weights, a world or a save that the container wrote outside a volume. Sizes are not listed, so a name decides."""
+        done = self._call("diff", container_id)
+        if done.returncode != 0:
+            return "its changed files could not be listed"
+        for line in done.stdout.splitlines():
+            kind, _, path = line.partition(" ")
+            if kind in ("A", "C") and (found := protected_file(path, NAME_ONLY)) is not None:
+                return f"it holds {found} {path!a}"
+        return None
 
     def logs_kept(self, container_id: str) -> bool:
         """True when the container never logged, or the store holds both its first and its last line: same container, same

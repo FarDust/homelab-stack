@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from node_retention.domain.cache_marker import CacheMarker
+from node_retention.domain.tree_record import TreeRecord
 
 
 class Category(StrEnum):
@@ -44,6 +45,8 @@ class TreeStats(BaseModel):
     # A Unix socket is a live IPC endpoint (tmux, ssh-agent, language servers): its holder is not visible as an
     # open path in /proc/<pid>/fd, so a tree that contains one is treated as in use.
     has_socket: bool = False
+    # Model weights, a model folder, a game world or a save found in the tree: it stays, whatever the settings say.
+    protected: str | None = None
 
     @property
     def newest_ts(self) -> float:
@@ -200,6 +203,7 @@ class Outcome(StrEnum):
     SKIPPED_MISSING = "skipped-missing"
     SKIPPED_RUNNING_JOB = "skipped-running-job"
     SKIPPED_UNSAFE = "skipped-unsafe-path"
+    SKIPPED_PROTECTED = "skipped-protected-data"
     SKIPPED_IO_PRESSURE = "skipped-io-pressure"
     SKIPPED_UNPRESERVED_SOURCE = "skipped-unpreserved-source"
     SKIPPED_UNREPRODUCIBLE_SOURCE = "skipped-unreproducible-source"
@@ -215,6 +219,8 @@ class ManifestEntry(BaseModel):
     observed_filesystem_delta_bytes: int | None = None
     # A unique local temporary reference is declared before mutation; a stopped run can leave it as safe custody.
     image_removal_ref: str | None = None
+    # Files, commits and owners of the tree, on disk before it is removed.
+    record: TreeRecord | None = None
     detail: str = ""
 
 

@@ -17,6 +17,7 @@ from tests.fakes import (
     HOUR,
     NOW,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -36,7 +37,7 @@ def _ports(fs: FakeFs) -> Ports:
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger([])),
-        evidence=FakeEvidence(), custody=FakeCustody(),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody(),
     )
 
 

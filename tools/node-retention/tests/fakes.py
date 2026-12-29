@@ -12,6 +12,7 @@ from node_retention.domain.images import ImageRecord, ServiceImages
 from node_retention.domain.models import DanglingImage, StaleFiles, TreeProvenance, TreeStats
 from node_retention.domain.rules import OpenPrs
 from node_retention.domain.tasks import TaskContainer
+from node_retention.domain.tree_record import TreeContents
 
 NOW = 2_000_000_000.0
 DAY = 86400.0
@@ -42,6 +43,8 @@ class FakeFs:
         self.on_stats = lambda path: None  # hook: runs before each stats() call
         # path prefix -> device id; the longest prefix wins, default ROOT_DEV (tmpfs and Docker's data root apart)
         self.devices: dict[str, int] = {"/dev/shm": SHM_DEV, "/var/lib/docker": DOCKER_DEV}
+        self.protected: dict[str, str] = {}  # tree -> the protected data it holds
+        self.filesystems: dict[str, str | None] = {"/dev/shm": "tmpfs"}
         self.records: dict[str, str] = {}  # path of a record file -> its text
 
     def times(self, path: str) -> tuple[int, int]:
@@ -58,6 +61,13 @@ class FakeFs:
             if (path == prefix or path.startswith(prefix.rstrip("/") + "/")) and len(prefix) > len(best):
                 best, dev = prefix, value
         return dev
+
+    def filesystem_type(self, path: str) -> str | None:
+        best, kind = "", "ext4"
+        for prefix, value in self.filesystems.items():
+            if (path == prefix or path.startswith(prefix.rstrip("/") + "/")) and len(prefix) > len(best):
+                best, kind = prefix, value
+        return kind
 
     def read_record(self, path: str) -> str | None:
         return self.records.get(path)
@@ -95,7 +105,7 @@ class FakeFs:
         size, mtime, atime, _ = self.nodes[path]
         return TreeStats(
             size_bytes=size, newest_mtime=mtime, newest_atime=atime, newest_ctime=max(mtime, self.changed.get(path, 0.0)),
-            has_socket=path in self.sockets,
+            has_socket=path in self.sockets, protected=self.protected.get(path),
         )
 
     def resolve(self, path: str) -> str:
@@ -280,6 +290,7 @@ class FakeTasks:
     def __init__(self, containers: list[TaskContainer]) -> None:
         self.items = {c.container_id: c for c in containers}
         self.unlogged: set[str] = set()
+        self.holds: dict[str, str] = {}  # container -> protected data it wrote
         self.removed: list[str] = []
 
     def containers(self) -> list[TaskContainer]:
@@ -288,12 +299,27 @@ class FakeTasks:
     def writable_bytes(self, container_id: str) -> int:
         return 675
 
+    def protected_file(self, container_id: str) -> str | None:
+        return self.holds.get(container_id)
+
     def logs_kept(self, container_id: str) -> bool:
         return container_id not in self.unlogged
 
     def remove(self, container_id: str) -> bool:
         self.removed.append(self.items.pop(container_id).name)
         return True
+
+
+class FakeContents:
+    """TreeContentsStore port: trees in `fails` cannot be listed."""
+
+    def __init__(self, fails: set[str] | None = None) -> None:
+        self.fails = fails or set()
+
+    def record(self, tree: str, run_id: str) -> TreeContents:
+        if tree in self.fails:
+            raise EvidenceNotSavedError("cannot be listed")
+        return TreeContents(files_list=f"/lists/{run_id}", files=1, bytes=1)
 
 
 class FakeEvidence:

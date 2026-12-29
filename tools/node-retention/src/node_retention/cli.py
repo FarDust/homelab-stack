@@ -37,6 +37,7 @@ from node_retention.adapters.procfs.namespaces import LinuxNamespaces
 from node_retention.adapters.procfs.references import ThreadReferences
 from node_retention.adapters.service_images import ServiceImagesFile
 from node_retention.adapters.textfile import TextfilePublisher
+from node_retention.adapters.tree_contents import GzipTreeContents
 from node_retention.adapters.tree_provenance import WalkTreeProvenance
 from node_retention.application import guard_backoff, image_use, skip_summary
 from node_retention.application.applying import Applier
@@ -127,6 +128,7 @@ def _ports(settings: Settings) -> Ports:
         services=ServiceImagesFile(settings.service_images_file, settings.service_images_max_age_hours * 3600, clock),
         pressure=ProcIoPressure(),
         tasks=DockerTasks(settings.textfile_helper_image, settings.stopped_task_log_service),
+        contents=GzipTreeContents(settings.shm_evidence_dir, GitCustody()),
         evidence=TarEvidenceArchive(
             settings.shm_evidence_dir,
             settings.shm_evidence_globs,

@@ -20,7 +20,16 @@ from node_retention.application.stopped_tasks import stopped_task_candidates
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
 from node_retention.domain.errors import IncompleteTreeError, TaskLookupError
-from node_retention.domain.models import DOCKER_ACTIONS, Candidate, Category, DanglingImage, OwnerNotice, Plan, Skipped
+from node_retention.domain.models import (
+    DOCKER_ACTIONS,
+    Candidate,
+    Category,
+    DanglingImage,
+    OwnerNotice,
+    Plan,
+    Skipped,
+    TreeStats,
+)
 from node_retention.domain.rules import in_use, is_within, matches_any, name_matches_any
 
 __all__ = ["Planner", "Ports", "UnknownPullRequests", "UnobservedCustody", "UnobservedProvenance"]
@@ -193,6 +202,9 @@ class Planner:
             return None
         age = max(0.0, self._now - st.newest_mtime)
         idle = max(0.0, self._now - st.newest_ts)
+        if st.protected is not None:
+            self.skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=f"protected data: {st.protected}"))
+            return None
         if matches_any(path, s.protected_globs):
             self.skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="protected path"))
             return None
@@ -308,8 +320,8 @@ class Planner:
         if self._root_only:
             units = [u for u in units if self._path_on_root(u)]
             stale_units = [u for u in stale_units if self._path_on_root(u)]
-        sized = [(u, p.fs.stats(u)) for u in units if p.fs.exists(u)]
-        stale_sized = [(u, p.fs.stats(u)) for u in stale_units if p.fs.exists(u)]
+        sized = self._sized(units)
+        stale_sized = self._sized(stale_units)
         # A unit inside another unit (uv `environments-v2/<hash>` under its cache) is already in the outer size.
         everything = [u for u, _ in sized + stale_sized]
         used = sum(
@@ -377,6 +389,24 @@ class Planner:
                 gained_budget += cand.size_bytes
                 gained_floor += cand.size_bytes if self._path_on_root(path) else 0
         return used
+
+    def _sized(self, units: list[str]) -> list[tuple[str, TreeStats]]:
+        """Caches with their size. One with protected data, or one that cannot be read, neither counts nor goes."""
+        found: list[tuple[str, TreeStats]] = []
+        for unit in units:
+            if not self._p.fs.exists(unit):
+                continue
+            try:
+                stats = self._p.fs.stats(unit)
+            except IncompleteTreeError as exc:
+                self.skipped.append(unobserved_skip(unit, exc))
+                continue
+            if stats.protected is None:
+                found.append((unit, stats))
+            else:
+                reason = f"protected data: {stats.protected}"
+                self.skipped.append(Skipped(path=unit, size_bytes=stats.size_bytes, reason=reason))
+        return found
 
     def _untagged_age(self, image: DanglingImage) -> float:
         return 0.0 if image.placed_at is None else max(0.0, self._now - image.placed_at)

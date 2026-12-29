@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.25.0
+
+- Protected data: model weights and model folders, the media library, game worlds and saves, and Docker data are kept by every
+  rule, in the plan and again just before a removal. No setting turns this off; `NODE_RETENTION_PROTECTED_ROOTS` adds roots.
+  Protected caches do not count toward the cache budget.
+- Job trees on a disk: the size cap and the hourly windows apply only when the jobs root is proven to be memory (`tmpfs`). On a
+  disk, or when the type is unknown, a tree goes only under `NODE_RETENTION_JOB_DISK_FREE_FLOOR_GIB` (50), after its job is over and
+  `NODE_RETENTION_JOB_DISK_IDLE_DAYS` (7) without use.
+- Before a tree goes, the manifest names its owners, its jobs, the commit of every repository in it and a list of all its files,
+  kept for `evidence_days` in `<ci_root>/tmpfs-evidence`. A tree that cannot be recorded stays.
+- One cache that cannot be read no longer stops the plan.
+
 ## 0.24.1
 
 - Fix: on a pytest scratch volume, directories that can never be removed (another name, a link, a live run) are no longer

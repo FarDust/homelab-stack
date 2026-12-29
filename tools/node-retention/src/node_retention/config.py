@@ -9,27 +9,12 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from node_retention.domain.errors import UnsafeRootError
+from node_retention.domain.protection import PROTECTED_ROOTS
 from node_retention.domain.release import TmpfsRelease
 from node_retention.domain.rules import IMAGE_ID, is_within
 
 GIB = 1024**3
 
-# System trees and Docker/Pterodactyl data are never pruned, whatever the configuration says. `/dev/shm`
-# job scratch is the one allowed path under `/dev`.
-FORBIDDEN_ROOTS = (
-    "/bin",
-    "/boot",
-    "/etc",
-    "/lib",
-    "/lib64",
-    "/proc",
-    "/sbin",
-    "/sys",
-    "/usr",
-    "/var/lib",
-    "/srv/docker",
-    "/run",
-)
 
 
 class Settings(BaseSettings):
@@ -59,10 +44,16 @@ class Settings(BaseSettings):
     shm_idle_hours: float = 24.0
     # 2. a tree untouched for this long goes when its lane has no running job in the ledger (deferred rows do not count).
     shm_idle_minutes: float = 120.0
-    # 3. when the whole directory exceeds this size the oldest idle trees go first until it fits.
+    # 3. when the whole directory exceeds this size the oldest idle trees go first until it fits (memory only).
     shm_cap_gib: float = 8.0
     # Trees touched more recently than this survive even a cap eviction.
     shm_cap_min_idle_minutes: float = 10.0
+    # A jobs root on a disk instead of memory: none of the rules above applies. A tree goes only when that disk has less
+    # than this free, the ledger shows its job over, and nothing used it for this long ("Job trees on a disk (0.25.0)").
+    job_disk_free_floor_gib: float = Field(default=50.0, ge=0)
+    job_disk_idle_days: float = Field(default=7.0, ge=1)
+    # Roots no rule may touch, besides the built-in ones (media library, Docker data, game servers, system trees).
+    protected_roots: list[Path] = []
     # A malformed ledger row older than this is skipped (it cannot describe a running job); a recent or
     # undated one still fails closed. A single legacy row once disabled all retention for five days.
     ledger_malformed_tolerance_hours: float = 48.0
@@ -261,7 +252,7 @@ class Settings(BaseSettings):
                 raise UnsafeRootError(f"retention root {text!r} must be an absolute, normalized path other than /")
             if text.startswith("/dev/") and not is_within(text, "/dev/shm"):
                 raise UnsafeRootError(f"retention root {text!r} lies under /dev outside /dev/shm")
-            for forbidden in FORBIDDEN_ROOTS:
+            for forbidden in (*PROTECTED_ROOTS, *(r.as_posix() for r in self.protected_roots)):
                 if is_within(text, forbidden):
                     raise UnsafeRootError(f"retention root {text!r} lies under the forbidden tree {forbidden}")
         return self

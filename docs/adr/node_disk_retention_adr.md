@@ -1274,3 +1274,45 @@ globs, and a record lives at most 14 days. An invalid record stops every command
 host from the node would need a credential there.
 
 **Verification.** `tests/test_released_trees.py`.
+
+## Job trees on a disk (0.25.0)
+
+**Context.** The size cap and the hourly windows of the job trees give memory back. A node without a large `/dev/shm` pointed the jobs root at a
+folder on its disk. The cap of 8 GiB then removed trees that had been idle for ten minutes, while the disk had hundreds of GiB free.
+
+**Decision.** The memory rules apply only when the mount table says the jobs root is `tmpfs` or `ramfs`. Any other type, and a table that cannot be
+read, means a disk. There, no tree is read or judged while the disk has `job_disk_free_floor_gib` free. Below that, a tree goes when a ledger
+job named it or its name gives a lane or a pid, no such job or lane is running, and nothing used it for `job_disk_idle_days`. Source custody, open files, mounts and
+running jobs are checked as before. A cache whose owner asked for its release still goes at once. Strays follow the same test of their root.
+
+**Alternatives.** A separate setting for the cap on each node was the first repair; it depends on somebody remembering it. Refusing a jobs root on a
+disk would leave those nodes without any cleaning.
+
+**Verification.** `tests/test_job_trees_on_disk.py`.
+
+## Protected data and removal records (0.25.0)
+
+**Context.** Some data is never a leftover, wherever it lies: model weights, a media library, game worlds and saves, container volumes. Until now only
+`protected_globs` kept such paths, and a node's own list replaces the default one. And after a removal, the manifest gave a path, a size and a
+reason, which does not answer whose tree it was or whether its content exists elsewhere.
+
+**Decision.** `domain/protection.py` holds the protected roots, the default model folders of the common tools, and the names of weight, world and save
+files. The settings can add roots and cannot remove any entry. The tree walk that measures a path also looks for these entries, before it skips a
+second hard link, so every rule that removes a path sees them: the plan lists the path with the reason, and the removal step looks again, because data
+may arrive in between. Pruning of old cache files and of build output leaves such entries and removes the rest. A stopped container is kept when it
+wrote such a file outside a volume.
+
+Files with a name that always means weights count at any size, except path files under 1 KiB and small ones inside package folders. General
+names such as `.bin` count from 10 MiB. The limit is a choice, not a measurement.
+
+Before a tree is removed, a list of every file (path, size, write time) goes to disk, and the manifest entry names that list, the commit and remotes of every
+repository in the tree, the lanes that named it and their last jobs. A tree whose record cannot be written stays. User names, passwords
+and query strings are cut from remote addresses.
+
+**Limits.** Untagged images and build cache are removed without a look inside; no rule removes a volume. A small weight file committed as a test
+fixture keeps the job tree that holds it.
+
+**Alternatives.** Longer default globs were rejected: a node that sets its own list would lose them. Protecting whole cache roots would stop all
+cache cleaning.
+
+**Verification.** `tests/test_protected_data_and_records.py`, `tests/test_models_in_caches.py`.

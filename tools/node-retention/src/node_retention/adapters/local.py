@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from fnmatch import fnmatch
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from node_retention.domain.errors import (
     IncompleteProcessScanError,
@@ -23,6 +23,8 @@ from node_retention.domain.errors import (
 )
 from node_retention.domain.ledger_rows import check_row, malformed_row_hides_no_job, parsed_object
 from node_retention.domain.models import StaleFiles, TreeStats
+from node_retention.domain.mountinfo import parse_mountinfo
+from node_retention.domain.protection import protected_entry
 from node_retention.domain.rules import FINISHED_EVENTS, in_use
 
 _OCTAL = re.compile(r"\\([0-7]{3})")
@@ -116,6 +118,20 @@ class LocalFileSystem:
         used = st.f_blocks - st.f_bfree
         return 100.0 * used / (used + st.f_bavail)
 
+    def filesystem_type(self, path: str, mountinfo: str = "/proc/self/mountinfo") -> str | None:
+        try:
+            with open(mountinfo, encoding="utf-8", errors="surrogateescape") as handle:
+                mounts = parse_mountinfo(handle.read())
+        except (OSError, ValueError):
+            return None
+        real = PurePosixPath(os.path.realpath(path))
+        # The deepest mount point wins; of two on the same point, the later one covers the earlier.
+        best = None
+        for mount in mounts:
+            if real.is_relative_to(mount.point) and (best is None or len(mount.point.parts) >= len(best.point.parts)):
+                best = mount
+        return None if best is None else best.filesystem
+
     def records_every_read(self, path: str, mountinfo: str = "/proc/self/mountinfo") -> bool:
         """The kernel prints `relatime` or `noatime` for every other mode; an unreadable table answers False."""
         options, best = "relatime", ""
@@ -196,6 +212,7 @@ class LocalFileSystem:
         Hardlinked files are counted once (uv and npm caches hardlink heavily).
         """
         size, newest_m, newest_a, newest_c, has_socket = 0, 0.0, 0.0, 0.0, False
+        protected: str | None = None
         now = time.time()
         seen: set[tuple[int, int]] = set()
         stack: list[tuple[str, bool]] = [(path, False)]
@@ -215,6 +232,9 @@ class LocalFileSystem:
             newest_m = max(newest_m, _plausible(st.st_mtime, st.st_ctime, now))
             newest_c = max(newest_c, st.st_ctime)
             has_socket = has_socket or stat.S_ISSOCK(st.st_mode)
+            # Before the hard link shortcut below: a second link to a weight file is still a weight file.
+            if protected is None and (is_dir or stat.S_ISREG(st.st_mode)):
+                protected = protected_entry(current, is_dir=is_dir, size_bytes=st.st_size)
             if stat.S_ISREG(st.st_mode):
                 if not in_git_dir and os.path.basename(current) not in GIT_METADATA_FILES:
                     newest_a = max(newest_a, _plausible(st.st_atime, st.st_ctime, now))
@@ -235,7 +255,8 @@ class LocalFileSystem:
                 except PermissionError as exc:
                     raise IncompleteTreeError(f"cannot list candidate tree directory: {current}") from exc
         return TreeStats(
-            size_bytes=size, newest_mtime=newest_m, newest_atime=newest_a, newest_ctime=newest_c, has_socket=has_socket
+            size_bytes=size, newest_mtime=newest_m, newest_atime=newest_a, newest_ctime=newest_c, has_socket=has_socket,
+            protected=protected,
         )
 
     def _stale_paths(self, path: str, cutoff_ts: float, open_paths: set[str]) -> Iterator[tuple[str, os.stat_result]]:
@@ -258,7 +279,10 @@ class LocalFileSystem:
                     st = entry.stat(follow_symlinks=False)
                 except (FileNotFoundError, PermissionError) as exc:
                     raise IncompleteTreeError(f"cannot stat stale candidate entry: {entry.path}") from exc
-                if stat.S_ISDIR(st.st_mode):
+                is_dir = stat.S_ISDIR(st.st_mode)
+                if protected_entry(entry.path, is_dir=is_dir, size_bytes=st.st_size) is not None:
+                    continue
+                if is_dir:
                     stack.append(entry.path)
                 elif (
                     stat.S_ISREG(st.st_mode)

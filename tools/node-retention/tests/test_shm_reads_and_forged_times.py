@@ -15,6 +15,7 @@ from tests.fakes import (
     GIB,
     HOUR,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -28,7 +29,7 @@ from tests.fakes import (
 
 def plan(tmp: Path, fs: FakeFs, **settings: object) -> Plan:
     ports = Ports(
-        fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(FakeLedger()), evidence=FakeEvidence(), custody=FakeCustody()
+        fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(FakeLedger()), evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody()
     )
     return Planner(make_settings(tmp, **settings), ports).build_shm()
 

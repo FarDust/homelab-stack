@@ -20,6 +20,7 @@ from tests.fakes import (
     DAY,
     GIB,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -143,7 +144,7 @@ def _ports(fs: FakeFs, ledger: JsonlLedger) -> Ports:
         clock=FakeClock(),
         jobs=ledger,
         prs=FakePrs(set()),
-        evidence=FakeEvidence(), custody=FakeCustody(),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody(),
         provenance=FakeProvenance(),
     )
 
