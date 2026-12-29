@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from node_retention.adapters.io_pressure import ProcIoPressure
 from node_retention.adapters.service_images import ServiceImagesFile
 from node_retention.application import image_use
 from node_retention.application.applying import Applier
+from node_retention.application.image_retention import UnusedImagePolicy
 from node_retention.application.metrics import APPLY_FILE
 from node_retention.application.planning import Planner, Ports
 from node_retention.domain.errors import ImageLookupError
@@ -180,6 +182,29 @@ def test_a_short_lost_or_interrupted_watch_keeps_every_image(tmp_path: Path) -> 
     assert w.chosen() == []
     w.watch(days=3)
     assert w.chosen() == ["a:1"]
+
+
+def test_a_record_written_after_the_plan_started_still_counts(tmp_path: Path) -> None:
+    w = World(tmp_path, image(1, "a:1"))
+    use = image_use.ImageUse(since=NOW - 60 * DAY, updated=NOW + 300, seen={})
+    (w.settings.state_dir / image_use.STATE_NAME).write_text(use.model_dump_json(), encoding="utf-8")
+    ports = replace(w.ports(), clock=FakeClock(NOW + 600))
+    policy = UnusedImagePolicy(w.settings, ports, [], NOW, pressure=True)
+    assert [c.image_refs for c in policy.candidates()] == [["a:1"]]
+
+
+def test_two_failures_in_a_row_end_the_image_removals(tmp_path: Path) -> None:
+    w = World(tmp_path, *(image(n, f"a:{n}") for n in range(1, 5)))
+    tried: list[str] = []
+
+    def fail(image_id: str) -> None:
+        tried.append(image_id)
+        raise ImageLookupError("no answer")
+
+    w.docker.on_remove_image = fail
+    entries = w.apply().entries
+    assert len(tried) == 2 and [e.outcome for e in entries] == [Outcome.FAILED] * 4
+    assert entries[-1].detail.startswith("not tried")
 
 
 def test_the_watch_continues_over_short_gaps_and_restarts_after_long_ones(tmp_path: Path) -> None:
@@ -376,6 +401,36 @@ def test_a_tag_that_moves_during_the_removal_is_left_alone(tmp_path: Path, monke
 
     assert adapter(tmp_path).remove(iid(1), ["app:ci"], moved) is False
     assert d.images[iid(2)] == (["app:ci"], [])
+
+
+def test_a_tag_lost_in_a_timed_out_call_is_given_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    d = Daemon(monkeypatch, {iid(1): (["a:1", "a:2"], ["a@" + iid(9)])})
+
+    def run(argv: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        done = d.run(argv, **kw)
+        if argv[1:3] == ["image", "rm"]:
+            raise subprocess.TimeoutExpired(argv, 5)
+        return done
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(ImageLookupError, match="image rm"):
+        adapter(tmp_path).remove(iid(1), ["a:1", "a:2"], lambda _: False)
+    assert sorted(d.images[iid(1)][0]) == ["a:1", "a:2"]
+
+
+def test_an_unreadable_name_is_reported_and_never_overwritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    d = Daemon(monkeypatch, {iid(1): (["a:1", "a:2", "a:3"], ["a@" + iid(9)])})
+    d.refuse = {iid(1)}
+
+    def run(argv: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        if argv[1:3] == ["image", "inspect"] and argv[-1] == "a:1":
+            return subprocess.CompletedProcess(argv, 1, "", "Error response from daemon: internal error")
+        return d.run(argv, **kw)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(ImageLookupError, match=r"could not be restored: a:1$"):
+        adapter(tmp_path).remove(iid(1), ["a:1", "a:2", "a:3"], lambda _: False)
+    assert sorted(d.images[iid(1)][0]) == ["a:2", "a:3"]
 
 
 def test_registry_questions_share_one_time_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -45,7 +45,8 @@ class UnusedImagePolicy:
         used = p.docker.container_image_ids()
         use = image_use.load(s)
         seen = use.seen if use else {}
-        self._watched = use.watched_for(self._now) if use else 0.0
+        # The guard may have written the record after this plan started; read the clock again, not `self._now`.
+        self._watched = use.watched_for(p.clock.now()) if use else 0.0
         services = p.services.service_images()
         jobs = unfinished_job_texts(p.jobs.rows(), p.procs.is_alive)
         chosen: list[Candidate] = []

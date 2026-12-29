@@ -124,20 +124,25 @@ class ProcProcesses:
         Each thread has its own retry bound, so threads exiting in a busy pool reread only that thread, not the pid;
         as decided in docs/adr/node_disk_retention_adr.md ("Zombie thread-group leaders").
         """
-        try:
-            tids = os.listdir(f"{base}/task")
-        except PermissionError as exc:
-            raise IncompleteProcessScanError(f"cannot inspect process threads: {base}/task") from exc
-        except (FileNotFoundError, ProcessLookupError):
-            if self._identity(base) is None:
-                return set()
-            raise _Unsettled("process threads vanished while process remains") from None
         paths: set[str] = set()
-        for tid in tids:
-            if tid.isdigit():
+        read: set[str] = set()
+        for _ in range(self._attempts + 1):
+            try:
+                tids = {tid for tid in os.listdir(f"{base}/task") if tid.isdigit()} - read
+            except PermissionError as exc:
+                raise IncompleteProcessScanError(f"cannot inspect process threads: {base}/task") from exc
+            except (FileNotFoundError, ProcessLookupError):
+                if self._identity(base) is None:
+                    return paths
+                raise _Unsettled("process threads vanished while process remains") from None
+            if not tids:
+                return paths
+            for tid in tids:
                 thread = f"{base}/task/{tid}"
                 paths |= self._settled(thread, lambda thread=thread: self._read_process(thread, threads=False))
-        return paths
+            # A thread started after the listing may be the only one left holding a path: list again until none is new.
+            read |= tids
+        raise _Unsettled("process keeps starting threads")
 
     def _same_process(self, base: str, before: ProcIdentity) -> ProcIdentity | None:
         """The current identity, None once the process is gone; a reused pid is read again from the start."""

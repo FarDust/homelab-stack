@@ -325,8 +325,11 @@ class FakePublisher:
 
 
 class FakeClock:
+    def __init__(self, at: float = NOW) -> None:
+        self.at = at
+
     def now(self) -> float:
-        return NOW
+        return self.at
 
 
 def make_settings(tmp: Path, **overrides: object) -> Settings:

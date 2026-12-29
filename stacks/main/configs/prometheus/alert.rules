@@ -433,6 +433,17 @@ groups:
       summary: "Retention prune on {{ $labels.host }} has not run"
       description: "The prune runs every 6 hours and has completed no run for more than 8 hours on {{ $labels.host }}. Check node-retention-apply timer and service; a healthy guard does not prove it."
 
+  # A node whose guard reports but whose prune never completed has no timestamp to grow old.
+  - alert: NodeRetentionApplyNeverRan
+    expr: node_retention_docker_used_percent unless on (host) node_retention_apply_last_run_timestamp_seconds
+    for: 8h
+    labels:
+      severity: warning
+      tier: maintenance
+    annotations:
+      summary: "Retention prune on {{ $labels.host }} has never completed"
+      description: "The guard on {{ $labels.host }} reports, but no full prune has completed for 8 hours. Check node-retention-apply timer and service."
+
   # The producer runs on a workstation that may be off overnight, so only a full day without it is a fault.
   - alert: NodeRetentionServiceFeedStale
     expr: node_retention_service_feed_ok == 0

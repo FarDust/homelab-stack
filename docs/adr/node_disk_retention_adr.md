@@ -1122,7 +1122,9 @@ that nothing uses. A pressure-based replacement of the host script had been inst
 7. the repository of every tag still serves the digest, so a pulled image with a local alias stays: asked by this node, or listed by the feed for registries it has no login for.
 
 An unknown answer keeps the image, and `plan` lists the reason. Extra tags go by name and the last one by ID, never with force, so
-Docker itself refuses when a container or a new name appears; tags already taken are then given back. An image in an unknown
+Docker itself refuses when a container or a new name appears; tags already taken are then given back. A name is
+filled again only when Docker says it does not exist, so a newer build keeps it; a name that cannot be given back is reported.
+After two failures in a row the remaining images are not tried. An image in an unknown
 state is reported as failed and the run goes on. Each removal first reads the
 host's `full` I/O pressure and is skipped above 30 %. The manifest holds tags and digests before anything is removed. The
 build cache age falls to one day under the same pressure.

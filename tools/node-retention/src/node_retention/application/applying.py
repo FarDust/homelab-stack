@@ -45,11 +45,15 @@ def iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_MAX_IMAGE_FAILURES = 2
+
+
 class Applier:
     def __init__(self, settings: Settings, ports: Ports, ledger: Ledger, publisher: Publisher) -> None:
         self._s = settings
         self._p = ports
         self._ledger = ledger
+        self._image_failures = 0
         self._pub = publisher
         self._what = "retention-apply"
 
@@ -178,8 +182,10 @@ class Applier:
                     return
                 self._remove_planned_image(entry, c)
             elif c.action == "docker_image_remove":
-                if not self._io_saturated(entry) and not self._image_guard_failed(entry):
-                    self._remove_unused_image(entry, c)
+                if self._docker_silent(entry) or self._io_saturated(entry) or self._image_guard_failed(entry):
+                    return
+                self._remove_unused_image(entry, c)
+                self._image_failures = 0
             elif c.action == "prune_stale_files":
                 if self._unsafe(entry, c, whole_path_resolves=True):
                     return
@@ -201,6 +207,7 @@ class Applier:
             # One tagged image whose state is unknown stays and is reported; it does not stop the other entries.
             if c.action != "docker_image_remove":
                 raise
+            self._image_failures += 1
         except TreeChangedError as exc:
             # An entry vanished while the tree was re-read before removal: it is in use, so it stays.
             entry.outcome, entry.detail = Outcome.SKIPPED_RECENT, f"changed during the removal checks: {exc}"
@@ -268,6 +275,13 @@ class Applier:
         # can affect the measured free-space change, so never count this observation as attributed reclaimed bytes.
         entry.observed_filesystem_delta_bytes = self._p.fs.free_bytes(root) - before
         entry.detail = "exact image ID removal verified; attributable reclaimed bytes unavailable"
+
+    def _docker_silent(self, entry: ManifestEntry) -> bool:
+        """After two failures in a row the rest is not tried: a hung daemon would use up the run call by call."""
+        if self._image_failures < _MAX_IMAGE_FAILURES:
+            return False
+        entry.outcome, entry.detail = Outcome.FAILED, "not tried: Docker failed on the images before it"
+        return True
 
     def _io_saturated(self, entry: ManifestEntry) -> bool:
         """Keep the image while host I/O is saturated or unknown; every later one is asked again."""

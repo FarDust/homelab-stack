@@ -133,32 +133,48 @@ class TaggedImages:
                 # Read again right before: a build may have moved the tag to a new image since.
                 now = self._inspect([image_id]).get(image_id)
                 if now is None or ref not in (now.RepoTags or ()):
-                    return False
-                if self._call("image", "rm", "--no-prune", ref).returncode != 0:
-                    return False
+                    return self._gone_or_restored(image_id, removed)
+                # Noted before the call: Docker may finish a removal whose answer never arrives.
                 removed.append(ref)
+                if self._call("image", "rm", "--no-prune", ref).returncode != 0:
+                    return self._gone_or_restored(image_id, removed)
             home = last.rsplit(":", 1)[0]
             for digest in row.RepoDigests or ():
-                if digest.split("@", 1)[0] != home and self._call("image", "rm", "--no-prune", digest).returncode != 0:
-                    break  # already gone with its tag, or refused: the last step decides
+                # A failure means it went with its tag, or Docker refused: the last step decides.
+                if digest.split("@", 1)[0] != home:
+                    self._call("image", "rm", "--no-prune", digest)
             now = self._inspect([image_id]).get(image_id)
             if now is None or now.RepoTags != [last]:
-                return False
+                return self._gone_or_restored(image_id, removed)
             # By id and without force: Docker refuses when anyone added another name or a container meanwhile, and a
             # tag that moved to a new image is not touched.
-            self._call("image", "rm", "--no-prune", image_id)
             removed.append(last)
-        finally:
-            gone = self._gone_or_restored(image_id, removed)
-        return gone
+            self._call("image", "rm", "--no-prune", image_id)
+        except ImageLookupError as exc:
+            try:
+                self._gone_or_restored(image_id, removed)
+            except ImageLookupError as second:
+                raise ImageLookupError(f"{exc}; then: {second}") from exc
+            raise
+        return self._gone_or_restored(image_id, removed)
 
     def _gone_or_restored(self, image_id: str, removed: list[str]) -> bool:
         """True when the image is gone; otherwise give back the names this run took from it."""
         if self._inspect([image_id]).get(image_id) is None:
             return True
-        for ref in removed:
-            if self._call("image", "inspect", "--format", "{{.Id}}", ref).returncode == 0:
-                continue  # still there, or the name already belongs to a newer image
-            if self._call("image", "tag", image_id, ref).returncode != 0:
-                raise ImageLookupError(f"image {image_id} stayed but its tag {ref} could not be restored")
+        lost = [ref for ref in removed if not self._restored(image_id, ref)]
+        if lost:
+            raise ImageLookupError(f"image {image_id} stayed but these tags could not be restored: {', '.join(lost)}")
         return False
+
+    def _restored(self, image_id: str, ref: str) -> bool:
+        """The name exists, on this image or on a newer one, or was put back. Only a proven absence is filled: any
+        other error could hide a newer image under the name."""
+        try:
+            found = self._call("image", "inspect", "--format", "{{.Id}}", ref)
+            if found.returncode == 0:
+                return True
+            absent = bool(_NO_SUCH_IMAGE.match(found.stderr.strip()))
+            return absent and self._call("image", "tag", image_id, ref).returncode == 0
+        except ImageLookupError:
+            return False
