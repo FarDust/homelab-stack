@@ -4,7 +4,7 @@ Decision record: docs/adr/node_disk_retention_adr.md, "Unused tagged images (0.2
 image ids with the exact tags to remove. An image goes only when every check below passes; anything unknown keeps it and
 is listed in `skipped` with the reason:
 
-1. no tag matches `image_keep_globs` (the `retained-*` tags of the maintenance job, rollback and weight images);
+1. no tag matches `image_names` of the owner's list (docs/adr/protected_data_list_adr.md);
 2. no container, running or stopped, uses it;
 3. it came from a registry (it has a digest), so it was not only built here;
 4. the node was watched for the whole gate, and the image arrived, and was last seen under a container, longer ago than the age gate. The gate is
@@ -21,7 +21,7 @@ from node_retention.application.planning_types import Ports
 from node_retention.config import Settings
 from node_retention.domain.images import ImageRecord, ServiceImages, named_in, normalized
 from node_retention.domain.models import Candidate, Category, Skipped
-from node_retention.domain.rules import name_matches_any, unfinished_job_texts
+from node_retention.domain.rules import unfinished_job_texts
 
 DAY = 86400.0
 
@@ -93,9 +93,9 @@ class UnusedImagePolicy:
         self, image: ImageRecord, last_seen: float | None, services: ServiceImages | None, jobs: list[str]
     ) -> str | None:
         """Why the image stays, or None. The registry is asked last, and only about images that pass the rest."""
-        held = next((g for g in self._s.image_keep_globs if any(name_matches_any(t, [g]) for t in image.tags)), None)
+        held = self._s.protected_data.image(image.tags)
         if held is not None:
-            return f"image kept by the name rule {held}"
+            return f"image kept by the name rule {held.name}: {held.why}"
         if not image.digests:
             return "image has no registry digest; it may exist only here"
         if image.placed_at is None:

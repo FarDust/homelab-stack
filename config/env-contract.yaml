@@ -11,6 +11,113 @@ variables:
   required: true
   description: agenta db url; read by unreferenced-in-tracked-files, not by a stack.
   example: your_agenta_db_url
+- name: ALC_APPROVALS_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret alc_approvals_db_dsn_v<N> (DSN of the service role).
+  example: '1'
+- name: ALC_APPROVALS_FLAGS_SECRET_VERSION
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  - apps/approvals-test
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret alc_approvals_flags_token_v<N> (Unleash frontend token).
+  example: '1'
+- name: ALC_APPROVALS_HUMAN_REALM
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  - apps/approvals-test
+  required: false
+  default: sigilcore
+  description: Realm of the owner's login.
+  example: your-human-realm
+- name: ALC_APPROVALS_IMAGE
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: true
+  description: Approvals API image (tag and digest), built from the agent-lifecycle repository.
+  example: your_alc_approvals_image_reference
+- name: ALC_APPROVALS_MACHINE_REALM
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  - apps/approvals-test
+  required: false
+  default: cluster-services
+  description: Realm of the node workers and the proposing agents.
+  example: your-machine-realm
+- name: ALC_APPROVALS_NODE
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  - apps/approvals-test
+  required: true
+  description: Hostname of the permanent node that runs the service; it must not hold PostgreSQL.
+  example: your-node
+- name: ALC_APPROVALS_NTFY_SECRET_VERSION
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret alc_approvals_ntfy_token_v<N> (write-only publish token).
+  example: '1'
+- name: ALC_APPROVALS_NTFY_TOPIC
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: alc-approvals
+  description: Private notification topic that only this service can publish to.
+  example: your-topic
+- name: ALC_APPROVALS_OWNER_SUBJECT
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: true
+  description: Subject of the one person who owns the service, in the human realm.
+  example: your-subject
+- name: ALC_APPROVALS_SEALING_SECRET_VERSION
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret alc_approvals_sealing_keys_v<N> (keys that seal names and receipts).
+  example: '1'
+- name: ALC_APPROVALS_TEST_IMAGE
+  kind: literal
+  owner: apps/approvals-test
+  used_by:
+  - apps/approvals-test
+  required: true
+  description: Approvals API image (tag and digest) of the short-lived test copy.
+  example: your_alc_approvals_image_reference
+- name: ALC_APPROVALS_TEST_OWNER_SUBJECT
+  kind: literal
+  owner: apps/approvals-test
+  used_by:
+  - apps/approvals-test
+  required: true
+  description: Subject of the test person who owns the test copy, in the human realm.
+  example: your-test-subject
 - name: ANYTHINGLLM_JWT_SECRET
   kind: literal
   owner: llms/governance
@@ -279,14 +386,6 @@ variables:
   default: clickhouse
   description: ClickHouse default user
   example: default
-- name: CLOUDFLARE_N8N_TUNNEL_TOKEN
-  kind: secret-file
-  owner: security/vendor
-  used_by:
-  - security/vendor
-  required: true
-  description: Cloudflare Tunnel token for n8n ingress (from Cloudflare Zero Trust dashboard)
-  secret_file: cloudflare/n8n_tunnel_token
 - name: CLUSTER_UTILS__POSTGRES_DB
   kind: literal
   owner: external
@@ -436,6 +535,7 @@ variables:
   - productivity/tools
   - retrieval/documents
   - security/network
+  - security/vendor
   - vision/generation
   required: false
   default: '0'
@@ -2102,6 +2202,8 @@ variables:
   owner: main/bridges
   used_by:
   - admin/dashboards
+  - apps/approvals
+  - apps/approvals-test
   - apps/ci-dispatch
   - apps/decision-inbox
   - apps/finance-compass

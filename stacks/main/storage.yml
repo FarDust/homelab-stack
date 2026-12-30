@@ -499,7 +499,18 @@ services:
         - "traefik.swarm.network=traefik"
 
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.17.1@sha256:94728574965d17c6485dd361aa3c0818b325b9016dac5ea6afec7b4b2700865f
+    # Qdrant documents no `_FILE` form for its key, so the start command loads it from the secret and refuses an
+    # empty one; as decided in docs/adr/qdrant_api_key_from_secret_adr.md
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -eu
+        key="$$(cat /run/secrets/qdrant_api_key)"
+        [ -n "$$key" ] || { echo "qdrant_api_key is empty" >&2; exit 1; }
+        export QDRANT__SERVICE__API_KEY="$$key"
+        exec ./entrypoint.sh
     networks:
       - traefik
       - traefik-public
@@ -508,7 +519,6 @@ services:
     secrets:
       - qdrant_api_key
     environment:
-      - QDRANT__SERVICE__API_KEY_FILE=/run/secrets/qdrant_api_key
       - QDRANT__SERVICE__ENABLE_TLS=false
       - QDRANT__SERVICE__HTTP_PORT=6333
       - QDRANT__SERVICE__GRPC_PORT=6334

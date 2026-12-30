@@ -16,6 +16,7 @@ from tests.fakes import (
     NOW,
     ROOT_DEV,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -76,7 +77,7 @@ def _plan(
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(list(rows))),
         prs=prs or FakePrs(set()),
-        evidence=FakeEvidence(), custody=custody or FakeCustody(),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=custody or FakeCustody(),
         provenance=provenance or FakeProvenance(),
     )
     return Planner(settings, ports).build()

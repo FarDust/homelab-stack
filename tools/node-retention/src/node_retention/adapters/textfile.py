@@ -21,16 +21,24 @@ class TextfilePublisher:
 
     def publish(self, name: str, text: str) -> None:
         if os.access(self._dir, os.W_OK):
-            tmp = self._dir / f".{name}.tmp"
-            tmp.write_text(text, encoding="utf-8")
-            tmp.chmod(0o644)
-            tmp.replace(self._dir / name)
+            # A name of its own: the guard and `shm-gc` may publish the same file at the same moment.
+            fd, path = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=self._dir)
+            tmp = Path(path)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                tmp.chmod(0o644)
+                tmp.replace(self._dir / name)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
             return
         with tempfile.TemporaryDirectory() as staging:
             src = Path(staging) / name
             src.write_text(text, encoding="utf-8")
             src.chmod(0o644)
-            script = f"cp /src/{name} /m/.{name}.tmp && chmod 644 /m/.{name}.tmp && mv /m/.{name}.tmp /m/{name}"
+            tmp_name = f".{name}.{Path(staging).name}.tmp"
+            script = f"cp /src/{name} /m/{tmp_name} && chmod 644 /m/{tmp_name} && mv /m/{tmp_name} /m/{name}"
             subprocess.run(
                 [
                     "docker",

@@ -29,6 +29,18 @@ endpoints:
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
   - '[STATUS] != 404'
+- name: alc-approvals
+  group: apps/approvals
+  url: https://approvals.${LOCAL_DOMAIN}/health
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] == any(200)'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[BODY].status == ok'
 - name: ci-dispatch
   group: apps/ci-dispatch
   url: https://ci-dispatch.${LOCAL_DOMAIN}/healthz

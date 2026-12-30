@@ -21,6 +21,7 @@ from tests.fakes import (
     HOUR,
     NOW,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -45,7 +46,7 @@ def ports(fs: FakeFs, rows: list[dict[str, object]], evidence: FakeEvidence | No
     procs.alive = alive or set()
     return Ports(
         fs=fs, procs=procs, docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(FakeLedger(rows)),
-        custody=FakeCustody(), evidence=evidence or FakeEvidence(),
+        custody=FakeCustody(), evidence=evidence or FakeEvidence(), contents=FakeContents(),
     )
 
 

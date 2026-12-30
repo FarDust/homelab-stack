@@ -37,10 +37,12 @@ from node_retention.adapters.procfs.namespaces import LinuxNamespaces
 from node_retention.adapters.procfs.references import ThreadReferences
 from node_retention.adapters.service_images import ServiceImagesFile
 from node_retention.adapters.textfile import TextfilePublisher
+from node_retention.adapters.tree_contents import GzipTreeContents
 from node_retention.adapters.tree_provenance import WalkTreeProvenance
 from node_retention.application import guard_backoff, image_use, skip_summary
 from node_retention.application.applying import Applier
 from node_retention.application.handle_scan import HandleScanner, HandleStatus
+from node_retention.application.kept_copies import KeptCopies, kept_for_owner
 from node_retention.application.metrics import (
     CHECK_FILE,
     DOCKER_FILE,
@@ -57,7 +59,7 @@ from node_retention.application.namespaces import NamespaceInspector
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.safety import protected_image_violations
 from node_retention.config import Settings
-from node_retention.domain.errors import ImageLookupError, MountScanError
+from node_retention.domain.errors import ImageLookupError, MountScanError, ProtectedDataListError
 from node_retention.domain.models import Plan
 from node_retention.domain.ports import JobLedger
 from node_retention.inspection_settings import InspectionSettings
@@ -110,10 +112,18 @@ def _warn_skipped_rows(ledger: JobLedger) -> None:
         )
 
 
+def _show_list(settings: Settings) -> None:
+    """Every log names the list in use. An empty `image_names` can be a choice, so it is said and not refused."""
+    err.print(str(settings.protected_data_list), highlight=False, markup=False, soft_wrap=True)
+    if not settings.protected_data.image_names:
+        err.print("[bold yellow]the list of protected data names no image: no image is kept by name[/]")
+
+
 def _ports(settings: Settings) -> Ports:
+    _show_list(settings)
     clock = SystemClock()
     return Ports(
-        fs=LocalFileSystem(),
+        fs=LocalFileSystem(settings.protected_data),
         procs=ProcProcesses(),
         docker=DockerCli(settings.textfile_helper_image, build_cache_reader=DockerEngineBuildCache().read),
         clock=clock,
@@ -123,10 +133,11 @@ def _ports(settings: Settings) -> Ports:
         ),
         custody=GitCustody(),
         provenance=WalkTreeProvenance(),
-        outputs=LocalBuildOutputs(),
+        outputs=LocalBuildOutputs(settings.protected_data),
         services=ServiceImagesFile(settings.service_images_file, settings.service_images_max_age_hours * 3600, clock),
         pressure=ProcIoPressure(),
-        tasks=DockerTasks(settings.textfile_helper_image, settings.stopped_task_log_service),
+        tasks=DockerTasks(settings.textfile_helper_image, settings.stopped_task_log_service, settings.protected_data),
+        contents=GzipTreeContents(settings.shm_evidence_dir, GitCustody()),
         evidence=TarEvidenceArchive(
             settings.shm_evidence_dir,
             settings.shm_evidence_globs,
@@ -206,6 +217,15 @@ def plan(as_json: JsonFlag = False) -> None:
         raise typer.Exit(code=1)
 
 
+@app.command()
+def kept() -> None:
+    """Old entries that only the owner's list keeps, as JSON on stdout, for the owner to decide. Nothing is changed."""
+    settings = _settings()
+    result = Planner(settings, _ports(settings)).build(docker_data=False)
+    rows = kept_for_owner(result.skipped)
+    sys.stdout.write(KeptCopies(host=result.host, observed_ts=time.time(), copies=rows).model_dump_json(indent=2) + "\n")
+
+
 def _fail_if_futile(settings: Settings, *, root_free: int, freed: int) -> None:
     """A run that freed nothing while root is under its floor did not do its job, so it must not look successful."""
     if freed > 0 or root_free >= settings.floor_bytes:
@@ -217,15 +237,22 @@ def _fail_if_futile(settings: Settings, *, root_free: int, freed: int) -> None:
     raise typer.Exit(code=EXIT_FLOOR_UNMET)
 
 
+def _publish_failed_run(settings: Settings, publisher: TextfilePublisher) -> None:
+    publisher.publish(
+        RUN_FILE,
+        render_run_metrics(settings, now=SystemClock().now(), freed_bytes=0, success=False, planned_bytes=0),
+    )
+
+
 def _shm_gc(settings: Settings, *, dry_run: bool, as_json: bool) -> None:
-    ports = _ports(settings)
     publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
     try:
+        ports = _ports(settings)
         freed = _collect_shm(settings, ports, publisher, dry_run=dry_run, as_json=as_json)
     except Exception:
         if not dry_run:
             publisher.publish(
-                SHM_ATTEMPT_FILE, render_shm_attempt_metrics(settings, now=ports.clock.now(), success=False)
+                SHM_ATTEMPT_FILE, render_shm_attempt_metrics(settings, now=SystemClock().now(), success=False)
             )
         raise
     if not dry_run:
@@ -290,9 +317,9 @@ def apply(as_json: JsonFlag = False) -> None:
 
 
 def _apply(settings: Settings, *, as_json: bool, root_only: bool = False) -> None:
-    ports = _ports(settings)
     publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
     try:
+        ports = _ports(settings)
         result = Planner(settings, ports).build(root_only=root_only)
         _render(result)
         run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{os.getpid()}"
@@ -310,9 +337,7 @@ def _apply(settings: Settings, *, as_json: bool, root_only: bool = False) -> Non
             )
     except Exception:
         # A run that aborts (unreadable ledger, df or docker failure) is a failed run: the alert must see it.
-        publisher.publish(
-            RUN_FILE, render_run_metrics(settings, now=ports.clock.now(), freed_bytes=0, success=False, planned_bytes=0)
-        )
+        _publish_failed_run(settings, publisher)
         raise
     err.print(
         f"freed {_gib(manifest.freed_bytes)}; root free {_gib(manifest.root_free_before)} -> {_gib(manifest.root_free_after or 0)}; "
@@ -369,9 +394,13 @@ def guard(
 ) -> None:
     """Publish the free-space metric; collect root-backed paths when root is under its floor."""
     settings = _settings()
-    ports = _ports(settings)
-    free = ports.fs.free_bytes(settings.root_mount.as_posix())
     publisher = TextfilePublisher(settings.textfile_dir, settings.textfile_helper_image)
+    try:
+        ports = _ports(settings)
+    except ProtectedDataListError:
+        _publish_failed_run(settings, publisher)
+        raise
+    free = ports.fs.free_bytes(settings.root_mount.as_posix())
     publisher.publish(
         CHECK_FILE,
         render_metrics(settings, free_bytes=free, now=ports.clock.now(), images_ok=_images_ok(settings, ports)),

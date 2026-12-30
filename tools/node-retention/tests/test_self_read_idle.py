@@ -24,7 +24,16 @@ from node_retention.adapters.local import LocalFileSystem
 from node_retention.application.planning import Planner, Ports
 from node_retention.application.skip_summary import reason_class, summarize
 from node_retention.domain.models import Skipped
-from tests.fakes import FakeDocker, FakeEvidence, FakeJobs, FakeLedger, FakeProcs, make_settings
+from tests.fakes import (
+    PROTECTED,
+    FakeContents,
+    FakeDocker,
+    FakeEvidence,
+    FakeJobs,
+    FakeLedger,
+    FakeProcs,
+    make_settings,
+)
 from tests.test_shm_custody import _git
 
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="atime and O_NOATIME semantics are Linux")
@@ -75,6 +84,9 @@ def _age_everything(root: Path, seconds: float) -> None:
     os.utime(root, (past, past))
 
 
+SERVER = "https://git.example.org/repo.git"  # the clones of these tests stand for clones of a server
+
+
 def _pushed_job_tree(base: Path, name: str) -> Path:
     """A finished job's tree: a clone whose work is all on its remote, with a .gitignore and an ignored output."""
     remote = base / f"{name}-remote.git"
@@ -90,6 +102,7 @@ def _pushed_job_tree(base: Path, name: str) -> Path:
     tree = base / "agent-jobs" / name
     tree.mkdir(parents=True)
     _git(tree, "clone", "-q", "--branch", "main", str(remote), "src")
+    _git(tree / "src", "remote", "set-url", "origin", SERVER)
     (tree / "src" / "out").mkdir()
     (tree / "src" / "out" / "build.log").write_text("ok\n")
     _age_everything(tree, OLD)
@@ -132,6 +145,8 @@ def _tree_with_submodule(base: Path) -> Path:
         "src",
     )
     assert (tree / "src" / "sub" / ".git").is_file()
+    for repo in (tree / "src", tree / "src" / "sub"):
+        _git(repo, "remote", "set-url", "origin", SERVER)
     shutil.rmtree(sub_tree)
     _age_everything(tree, OLD)
     return tree
@@ -151,11 +166,11 @@ def test_stats_count_git_metadata_by_mtime_only(tmp_path: Path) -> None:
     now = time.time()
     for rel in ("src/.gitignore", "src/.git/index", "src/.git/objects/ab", "wt/.git"):
         os.utime(tree / rel, (now, now - OLD))  # read just now, written long ago
-    stats = LocalFileSystem().stats(str(tree))
+    stats = LocalFileSystem(PROTECTED).stats(str(tree))
     assert now - stats.newest_ts > OLD - 60  # reads of Git metadata are not a use
 
     os.utime(tree / "src" / ".git" / "index", (now, now))  # a write to the repository is
-    assert now - LocalFileSystem().stats(str(tree)).newest_ts < 60
+    assert now - LocalFileSystem(PROTECTED).stats(str(tree)).newest_ts < 60
 
 
 @linux_only
@@ -165,7 +180,7 @@ def test_stats_still_count_a_read_of_a_work_tree_file(tmp_path: Path) -> None:
     (tree / "src" / "a.txt").write_text("x")
     _age_everything(tree, OLD)
     os.utime(tree / "src" / "a.txt", (time.time(), time.time() - OLD))
-    assert time.time() - LocalFileSystem().stats(str(tree)).newest_ts < 60
+    assert time.time() - LocalFileSystem(PROTECTED).stats(str(tree)).newest_ts < 60
 
 
 @linux_only
@@ -220,7 +235,7 @@ def test_custody_open_falls_back_only_when_o_noatime_is_refused(
 @needs_git
 def test_a_custody_check_leaves_the_idle_clock_where_it_was(atime_dir: Path) -> None:
     tree = _pushed_job_tree(atime_dir, "lane-a")
-    fs = LocalFileSystem()
+    fs = LocalFileSystem(PROTECTED)
     before = fs.stats(str(tree)).newest_ts
     assert GitCustody().unpreserved_work(str(tree)) is None
     assert fs.stats(str(tree)).newest_ts == pytest.approx(before, abs=1.0)
@@ -231,7 +246,7 @@ def test_a_custody_check_leaves_the_idle_clock_where_it_was(atime_dir: Path) -> 
 @pytest.mark.parametrize("build", [_tree_with_linked_worktree, _tree_with_submodule], ids=["worktree", "submodule"])
 def test_a_gitfile_read_by_the_custody_check_leaves_the_idle_clock_where_it_was(atime_dir: Path, build) -> None:
     tree = build(atime_dir)
-    fs = LocalFileSystem()
+    fs = LocalFileSystem(PROTECTED)
     before = fs.stats(str(tree)).newest_ts
     assert time.time() - before > OLD - 60
     assert GitCustody().unpreserved_work(str(tree)) is None
@@ -243,14 +258,21 @@ def test_a_gitfile_read_by_the_custody_check_leaves_the_idle_clock_where_it_was(
 # -- the skip rule, end to end with the real filesystem and custody adapters ------------------------------------
 
 
+class InMemory(LocalFileSystem):
+    """The rules under test are those for memory, wherever the temporary folder of the host lies."""
+
+    def filesystem_type(self, path: str, mountinfo: str = "") -> str | None:
+        return "tmpfs"
+
+
 def _ports(procs: FakeProcs | None = None, docker: FakeDocker | None = None, rows=None) -> Ports:
     return Ports(
-        fs=LocalFileSystem(),
+        fs=InMemory(PROTECTED),
         procs=procs or FakeProcs(),
         docker=docker or FakeDocker(),
         clock=WallClock(),
         jobs=FakeJobs(FakeLedger(rows or [])),
-        evidence=FakeEvidence(), custody=GitCustody(),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=GitCustody(),
     )
 
 
@@ -296,7 +318,7 @@ def test_a_recent_write_or_work_tree_read_keeps_the_idle_tree(atime_dir: Path) -
     tree = _pushed_job_tree(atime_dir, "lane-a")
     log = tree / "src" / "out" / "build.log"
     # The host's own mount decides: 25 h where it records one read a day.
-    hours = 24 if LocalFileSystem().records_every_read(str(tree)) else 25
+    hours = 24 if LocalFileSystem(PROTECTED).records_every_read(str(tree)) else 25
     kept = f"no ledger lane owns it; kept until the {hours} h ceiling"
     os.utime(log, (time.time(), time.time() - OLD))  # read just now
     assert _reason(_planner(atime_dir, _ports()).build_shm(), tree) == kept

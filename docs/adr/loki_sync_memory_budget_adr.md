@@ -37,3 +37,22 @@ The reserved memory rises by 480M; peak charged allowance rises by 768M. Swarm c
 ## Rollback
 
 Revert this change through the normal reviewed workflow, merge the previous exact service definition (`memory: 256M` limit and `memory: 32M` reservation) into `origin/main`, and fetch the reviewed source before redeploying only the sync service after its active operations are settled. The canonical [deployment-source gate](deploy_source_binding_and_image_retention_adr.md) checks the reviewed source and remains enforced during rollback. Preserve source store, backup and replica content. If the 1G canary proves insufficient or causes sustained swap pressure, inspect its bounded metrics and revise the source budget or transfer mechanism instead of repeatedly restarting it.
+
+## Addendum 2026-12-29: the replica server
+
+`loki-replica`, the WebDAV server that receives the warm copy, was sized at 192M in October, when the store had 14,500 files. It now
+has 118,000 in 28,000 folders. The server keeps the listing of every folder it has read, so its memory grows with that number. The
+kernel stopped it six times between 23 and 29 December, twice just after the daily check at 05:00, which lists the whole store.
+Swarm started it again each time and no copy was lost.
+
+- **Decision:** a limit of 512M, a reservation of 192M and `GOMEMLIMIT` at 320MiB. CPU, image, command and schedules stay.
+- **Measurement:** the same image and command served 112,000 empty files in 28,000 folders to one client, three full listings per run.
+  With the old target of 150MiB and a container limit of 1G the peak was 391 MB, 140 MiB of it live in the process. With the new
+  values (320MiB, 512M) the server finished all three listings with a peak of 281 MB. The limit is the higher peak plus 25 %.
+- **Why the Go target rises too:** the live part was close to the old target, which leaves the garbage collector little room.
+- **Not measured:** other numbers of files, several clients at once, and the CPU cost of the old target.
+- **Growth:** retention is 90 days and the store began in October, so the number of files levels off in January. If the server is
+  stopped again, measure at the new number of files before raising the limit.
+- **Alternative:** a recursive listing in the check would not help, because WebDAV has none; the server reads each folder either way.
+- **Verification:** no new `oom-kill` of the container in the kernel log after the check at 05:00, and `loki_sync_last_run_success` at
+  1 for the check of the replica.

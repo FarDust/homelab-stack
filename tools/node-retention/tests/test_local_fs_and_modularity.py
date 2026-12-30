@@ -9,6 +9,7 @@ import pytest
 
 from node_retention.adapters.local import LocalFileSystem
 from node_retention.domain.errors import IncompleteProcessScanError, IncompleteTreeError, PartialPruneError
+from tests.fakes import PROTECTED
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -30,7 +31,7 @@ def test_stats_use_newest_file_time_and_leave_directories_alone(tmp_path: Path) 
     fresh.write_bytes(b"y" * 4096)
     long_ago = time.time() - 40 * 86400
     os.utime(old, (long_ago, long_ago))
-    stats = LocalFileSystem().stats(str(root))
+    stats = LocalFileSystem(PROTECTED).stats(str(root))
     assert stats.size_bytes >= 8192
     assert time.time() - stats.newest_ts < 60  # the fresh file decides
 
@@ -43,13 +44,13 @@ def test_remove_deletes_trees_and_symlinks_without_following(tmp_path: Path) -> 
     tree = tmp_path / "tree"
     (tree / "a").mkdir(parents=True)
     (tree / "link").symlink_to(target)
-    LocalFileSystem().remove(str(tree))
+    LocalFileSystem(PROTECTED).remove(str(tree))
     assert not tree.exists() and (target / "f").read_text() == "data"
 
 
 @linux_only
 def test_ownership_check_tolerates_entries_that_vanish(tmp_path: Path) -> None:
-    assert LocalFileSystem().owned_by_current_user(str(tmp_path / "gone")) is False
+    assert LocalFileSystem(PROTECTED).owned_by_current_user(str(tmp_path / "gone")) is False
 
 
 @linux_only
@@ -63,7 +64,7 @@ def test_stats_count_hardlinks_once_and_ignore_symlink_and_directory_reads(tmp_p
     old = time.time() - 30 * 86400
     for path in (first,):
         os.utime(path, (old, old))
-    stats = LocalFileSystem().stats(str(root))
+    stats = LocalFileSystem(PROTECTED).stats(str(root))
     assert 8192 <= stats.size_bytes < 16384 + 8192
     assert time.time() - stats.newest_atime > 29 * 86400  # listing and symlink reads did not refresh it
 
@@ -83,7 +84,7 @@ def test_stats_refuses_incomplete_lstat(tmp_path: Path, monkeypatch: pytest.Monk
 
     monkeypatch.setattr(os, "lstat", lstat)
     with pytest.raises(IncompleteTreeError, match="cannot stat candidate tree entry") as failure:
-        LocalFileSystem().stats(str(root))
+        LocalFileSystem(PROTECTED).stats(str(root))
     assert isinstance(failure.value.__cause__, error)
 
 
@@ -101,7 +102,7 @@ def test_stats_refuses_incomplete_scandir(tmp_path: Path, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(os, "scandir", scandir)
     with pytest.raises(IncompleteTreeError, match="cannot list candidate tree directory") as failure:
-        LocalFileSystem().stats(str(root))
+        LocalFileSystem(PROTECTED).stats(str(root))
     assert isinstance(failure.value.__cause__, error)
 
 
@@ -122,13 +123,13 @@ def test_stale_prune_does_not_delete_on_incomplete_scan(tmp_path: Path, monkeypa
 
     monkeypatch.setattr(os, "scandir", scandir)
     with pytest.raises(IncompleteTreeError, match="cannot list stale candidate directory"):
-        LocalFileSystem().prune_stale_files(str(root), 2, lambda: set())
+        LocalFileSystem(PROTECTED).prune_stale_files(str(root), 2, lambda: set())
     assert stale.read_text() == "data"
 
 
 def test_stale_measurement_refuses_disappeared_directory(tmp_path: Path) -> None:
     with pytest.raises(IncompleteTreeError, match="cannot list stale candidate directory"):
-        LocalFileSystem().stale_files(str(tmp_path / "gone"), 2)
+        LocalFileSystem(PROTECTED).stale_files(str(tmp_path / "gone"), 2)
 
 
 @linux_only
@@ -142,7 +143,7 @@ def test_stale_prune_reports_unlink_failure(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(os, "unlink", denied)
     with pytest.raises(IncompleteTreeError, match="cannot remove stale candidate entry"):
-        LocalFileSystem().prune_stale_files(str(tmp_path), 2, lambda: set())
+        LocalFileSystem(PROTECTED).prune_stale_files(str(tmp_path), 2, lambda: set())
     assert stale.exists()
 
 
@@ -163,7 +164,7 @@ def test_stale_prune_reports_prior_unlink_on_later_failure(tmp_path: Path, monke
 
     monkeypatch.setattr(os, "unlink", fail_second)
     with pytest.raises(PartialPruneError) as failure:
-        LocalFileSystem().prune_stale_files(str(tmp_path), 2, lambda: set())
+        LocalFileSystem(PROTECTED).prune_stale_files(str(tmp_path), 2, lambda: set())
     assert failure.value.removed_path_bytes_hex == tuple(os.fsencode(path).hex() for path in removed)
     assert failure.value.freed_bytes > 0
     assert len(list(tmp_path.iterdir())) == 1
@@ -188,7 +189,7 @@ def test_stale_prune_rechecks_each_file_after_scan(tmp_path: Path, change: str) 
             stale.write_text("replacement")
         return {str(stale)} if change == "open" else set()
 
-    assert LocalFileSystem().prune_stale_files(str(tmp_path), 2, current_references) == 0
+    assert LocalFileSystem(PROTECTED).prune_stale_files(str(tmp_path), 2, current_references) == 0
     assert stale.exists()
 
 
@@ -208,7 +209,7 @@ def test_stale_prune_records_partial_result_when_later_process_scan_fails(tmp_pa
         return set()
 
     with pytest.raises(PartialPruneError) as failure:
-        LocalFileSystem().prune_stale_files(str(tmp_path), 2, current_references)
+        LocalFileSystem(PROTECTED).prune_stale_files(str(tmp_path), 2, current_references)
     assert len(failure.value.removed_path_bytes_hex) == 1
     assert failure.value.freed_bytes > 0
     assert len(list(tmp_path.iterdir())) == 1
