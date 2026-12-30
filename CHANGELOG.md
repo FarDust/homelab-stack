@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `host-config/cloudflared` moves the token of a connector installed on a node from its command line to a file only root can
+  read. See [the ADR](docs/adr/cloudflared_tunnel_token_secret_adr.md).
+
 - Fix: the Loki replica server gets 512M instead of 192M, from a measured peak of 391 MB. It holds the whole file list, which
   grew eightfold, and the kernel stopped it six times in a week. See [the ADR](docs/adr/loki_sync_memory_budget_adr.md).
 
