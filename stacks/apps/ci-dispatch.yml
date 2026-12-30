@@ -1,0 +1,75 @@
+version: '3.9'
+# ci-dispatch: CI queue with time leases (FarDust/ci-dispatch, docs/adr/ci_dispatch_adr.md of that repository).
+# Tailnet only. Every endpoint except /healthz validates Keycloak tokens itself (audience ci-dispatch).
+# Environment (.env): CI_DISPATCH_IMAGE (image with digest), LOCAL_DOMAIN.
+# Swarm secret: ci_dispatch_db_dsn_v<N> (secrets/ci-dispatch/postgres_dsn, cluster-utils db write-dsn).
+services:
+  api:
+    image: ${CI_DISPATCH_IMAGE?err}
+    networks: [traefik, traefik-public, prometheus]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      # Sources (24 h) and logs (14 days) only; the queue is in PostgreSQL. The service keeps this under 4 GB.
+      - data:/data
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 67108864
+    secrets:
+      - source: ci_dispatch_db_dsn
+        target: ci_dispatch_db_dsn
+        uid: '10001'
+        mode: 0400
+    environment:
+      CI_DISPATCH_DSN_FILE: /run/secrets/ci_dispatch_db_dsn
+      CI_DISPATCH_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/cluster-services
+      # Pool of three sessions, one idle: postgres_connection_budget_adr.md.
+      CI_DISPATCH_POOL_MAX: '3'
+    deploy:
+      # One replica on purpose: it is the only writer and answers waiting callers from memory.
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.load.tier == light
+          - node.labels.node.ephemeral != true
+      resources:
+        reservations:
+          memory: 96M
+        limits:
+          memory: 384M
+          cpus: '0.5'
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 10
+        window: 300s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.swarm.lbswarm=true
+        - traefik.http.services.ci-dispatch.loadbalancer.server.port=8000
+        - traefik.http.routers.ci-dispatch.rule=Host(`ci-dispatch.${LOCAL_DOMAIN?err}`)
+        - traefik.http.routers.ci-dispatch.entrypoints=websecure
+        - traefik.http.routers.ci-dispatch.tls=true
+        - traefik.http.routers.ci-dispatch.tls.certresolver=le-dns
+        - traefik.http.routers.ci-dispatch.service=ci-dispatch
+networks:
+  prometheus:
+    external: true
+  traefik:
+    external: true
+  traefik-public:
+    external: true
+volumes:
+  data:
+secrets:
+  ci_dispatch_db_dsn:
+    external: true
+    name: ci_dispatch_db_dsn_v${CI_DISPATCH_DB_SECRET_VERSION:-1}

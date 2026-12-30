@@ -1011,6 +1011,55 @@ groups:
       summary: "Image Review: undelivered verdicts are not being measured"
       description: "Prometheus has no fresh image_review_undelivered metrics, so ImageReviewVerdictUndelivered cannot fire. Check the apps-image-review_api service and its logs."
 
+# CI queue with time leases; decision in FarDust/ci-dispatch docs/adr/ci_dispatch_adr.md.
+- name: ci-dispatch
+  rules:
+  - alert: CiDispatchDown
+    expr: absent(ci_dispatch_up) or max(ci_dispatch_up) == 0
+    for: 5m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "ci-dispatch: the queue or its database does not answer"
+      description: "Running jobs finish and report later; nothing new starts through it. Check apps-ci-dispatch_api, then main-storage_postgres. lane-run.sh still works on each node."
+  - alert: CiDispatchJobLost
+    expr: sum(increase(ci_dispatch_attempts_total{outcome="lease_expired"}[30m])) > 0
+    for: 0m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "ci-dispatch: a node stopped renewing the lease of a job"
+      description: "The job returned to the queue, or ended as lost after its last attempt: ci-dispatch jobs --state lost. ci_dispatch_node_seen_age_seconds shows which node is silent."
+  - alert: CiDispatchQueueStuck
+    expr: max(ci_dispatch_oldest_wait_seconds) > 7200 and on() min(ci_dispatch_node_seen_age_seconds) < 120
+    for: 10m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "ci-dispatch: a job has waited more than two hours while a node is present"
+      description: "No present node can or will take it. Compare its needs with the worker profiles: ci-dispatch jobs, then show <id>."
+  - alert: CiDispatchJobUnplaceable
+    expr: max(ci_dispatch_unplaceable_jobs) > 0
+    for: 15m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "ci-dispatch: no known node can take a waiting job"
+      description: "Usually a toolchain or node name that no worker profile has, or more memory than any node allows. ci-dispatch jobs, then show <id>; the job ends as lost after 24 hours."
+  - alert: CiDispatchNoNode
+    expr: max(ci_dispatch_jobs{state="queued"}) > 0 and on() min(ci_dispatch_node_seen_age_seconds) > 600
+    for: 5m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "ci-dispatch: jobs wait and no node has asked for work for ten minutes"
+      description: "Check the user unit ci-dispatch-worker on the nodes."
+
 # Bucket egress guard, as decided in docs/adr/gcp_egress_guard_adr.md.
 # Series come from main-monitoring_gcp-egress-exporter (Cloud Monitoring network/sent_bytes_count of one bucket).
 - name: gcp-egress-guard

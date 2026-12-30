@@ -36,7 +36,7 @@ dashboard_artifacts=(
   swarm-service-detail
   observability-pipeline-health
 )
-expected_scoped_config_count=22
+expected_scoped_config_count=23
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2

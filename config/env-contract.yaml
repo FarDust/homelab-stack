@@ -331,6 +331,23 @@ variables:
   default: 192.168.0.0/24
   description: Example subnet - replace with your private subnet
   example: 10.10.0.0/24
+- name: CI_DISPATCH_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/ci-dispatch
+  used_by:
+  - apps/ci-dispatch
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret ci_dispatch_db_dsn_v<N> (cluster-utils db write-dsn).
+  example: '1'
+- name: CI_DISPATCH_IMAGE
+  kind: literal
+  owner: apps/ci-dispatch
+  used_by:
+  - apps/ci-dispatch
+  required: true
+  description: CI dispatch service image (tag and digest), built and pushed by the application's release.
+  example: your_ci_dispatch_image_reference
 - name: CLICKHOUSE_CLUSTER_ENABLED
   kind: literal
   owner: llms/monitoring
@@ -2187,6 +2204,7 @@ variables:
   - admin/dashboards
   - apps/approvals
   - apps/approvals-test
+  - apps/ci-dispatch
   - apps/decision-inbox
   - apps/finance-compass
   - apps/health-tracker
