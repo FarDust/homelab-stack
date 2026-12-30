@@ -1059,7 +1059,8 @@ The timed and explicit Docker maintenance obtains only the builder-cache value u
 [`GET /system/df?type=build-cache`](https://docs.docker.com/reference/api/engine/version/v1.56/), introduced in
 [API 1.42](https://docs.docker.com/reference/api/engine/version-history/). It uses the Unix socket selected by the
 same CLI context (including `DOCKER_CONTEXT` taking precedence over `DOCKER_HOST`), with version negotiation and an
-explicit error for unavailable, incompatible or malformed answers. API 1.52 introduced `BuildCacheUsage.Reclaimable`;
+explicit error for unavailable, incompatible or malformed answers. API 1.52 introduced `BuildCacheUsage.Reclaimable`
+(left out by the daemon when it is zero, which 0.24.2 reads as zero);
 older supported responses compute the same CLI total by summing unused, unshared records. No request falls back to
 an unfiltered inventory. The existing builder prune command and minimum cache age are unchanged. HTTPX (Encode,
 16,185 GitHub stars observed against the 1,000-star threshold, BSD-3-Clause) provides the maintained Unix-socket HTTP
