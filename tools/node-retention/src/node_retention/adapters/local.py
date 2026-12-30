@@ -278,6 +278,8 @@ class LocalFileSystem:
                     entries = list(it)
             except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
                 raise IncompleteTreeError(f"cannot list stale candidate directory: {current}") from exc
+            if self._protected.whole_folder(current, (entry.name for entry in entries)) is not None:
+                continue
             for entry in entries:
                 try:
                     st = entry.stat(follow_symlinks=False)

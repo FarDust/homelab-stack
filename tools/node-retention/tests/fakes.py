@@ -418,7 +418,7 @@ class FakeClock:
 
 
 LIST_FILE = Path(__file__).resolve().parents[2] / "shared" / "protected_data.json"
-PROTECTED = read_protected_data(LIST_FILE)
+PROTECTED = read_protected_data(LIST_FILE).data
 
 
 def make_settings(tmp: Path, **overrides: object) -> Settings:

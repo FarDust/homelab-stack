@@ -6,7 +6,7 @@ Decision record: docs/adr/protected_data_list_adr.md.
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from fnmatch import fnmatchcase
 from typing import Annotated, Literal
 
@@ -29,13 +29,20 @@ def _name(text: str) -> str:
 
 
 def _root(text: str) -> str:
-    if not text.startswith("/") or text == "/" or posixpath.normpath(text) != text:
-        raise ValueError(f"root {text!r} must be an absolute, normalized path other than /")
+    # POSIX keeps a leading `//`, and `normpath` with it.
+    if not text.startswith("/") or text.startswith("//") or text == "/" or posixpath.normpath(text) != text:
+        raise ValueError(f"root {text!r} must be an absolute path other than /, without `//`, `.`, `..` or a `/` at the end")
     return text
 
 
+def _folder(text: str) -> str:
+    if any(part in ("", ".", "..") for part in text.split("/")):
+        raise ValueError(f"folder {text!r} must be names joined by single `/`, without one at the start or end")
+    return _plain_pattern(text)
+
+
 Name = Annotated[str, AfterValidator(_name)]
-Folder = Annotated[str, AfterValidator(_plain_pattern)]
+Folder = Annotated[str, AfterValidator(_folder)]
 Root = Annotated[str, AfterValidator(_root)]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # The content hash of a file, or None when it cannot be read. Called only for a small file that an exact exception may cover.
@@ -89,6 +96,8 @@ class ProtectedGroup(_Strict):
     roots: tuple[Root, ...] = ()
     folders: tuple[Folder, ...] = ()
     file_names: tuple[Name, ...] = ()
+    # A folder that holds a file with one of these names stays whole, whatever else is in it.
+    whole_folder_with: tuple[Name, ...] = ()
     not_when: tuple[NotWhen, ...] = ()
 
     @model_validator(mode="after")
@@ -119,6 +128,10 @@ class Approval(_Strict):
     card: str = Field(min_length=1)
 
 
+# The groups that the owner approved. A list without one of them is a broken copy, not a choice.
+REQUIRED_GROUPS = ("models", "jellyfin", "game_saves", "minecraft_worlds")
+
+
 class ProtectedData(_Strict):
     """The list. Upper and lower case count as the same in file and folder names."""
 
@@ -127,6 +140,23 @@ class ProtectedData(_Strict):
     approved: Approval
     groups: tuple[ProtectedGroup, ...] = Field(min_length=1)
     image_names: tuple[KeptImage, ...]
+
+    @model_validator(mode="after")
+    def _has_every_approved_group(self) -> ProtectedData:
+        ids = [group.id for group in self.groups]
+        if missing := [name for name in REQUIRED_GROUPS if name not in ids]:
+            raise ValueError(f"the approved groups {missing} are missing")
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"a group appears twice in {ids}")
+        return self
+
+    def whole_folder(self, path: str, names: Iterable[str]) -> ProtectedItem | None:
+        """The rule that keeps the folder `path` with everything in it, given the names it holds."""
+        lowered = [name.lower() for name in names]
+        for group in self.groups:
+            if any(fnmatchcase(name, glob) for glob in group.whole_folder_with for name in lowered):
+                return ProtectedItem(group=group.id, label=group.label, path=path)
+        return None
 
     def image(self, tags: list[str]) -> KeptImage | None:
         """The rule that keeps an image with one of these tags."""

@@ -33,7 +33,7 @@
     },
     {"id": "jellyfin", "label": "Jellyfin library", "roots": ["/srv/media"]},
     {"id": "game_saves", "label": "game saves", "file_names": ["*.ess", "sav.dat", "*.sav"]},
-    {"id": "minecraft_worlds", "label": "Minecraft worlds", "file_names": ["level.dat", "*.mca"]}
+    {"id": "minecraft_worlds", "label": "Minecraft worlds", "file_names": ["level.dat", "*.mca"], "whole_folder_with": ["level.dat"]}
   ],
   "image_names": [
     {"name": "*open-webui*", "why": "the owner keeps every downloaded Open WebUI version"},

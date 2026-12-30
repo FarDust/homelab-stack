@@ -100,6 +100,9 @@ class LocalBuildOutputs:
             if not stat.S_ISDIR(st.st_mode):
                 return False, size
             entries = _entries(current)
+            if self._protected.whole_folder(current, (entry.name for entry in entries)) is not None:
+                kept.append(current)
+                return True, 0
             # A bare repository has no `.git` entry; its refs may be the only copy (as in `git_custody`).
             folders = {e.name for e in entries if e.is_dir(follow_symlinks=False)}
             repository = repository or ({"objects", "refs"} <= folders and any(e.name == "HEAD" for e in entries))

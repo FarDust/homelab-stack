@@ -46,7 +46,21 @@ data can use them: such a file only stays and is shown to the owner. General nam
 
 ## Rollout
 
-Install the list on the node first, then the release that reads it, and compare a report-only run before and after.
+Per node, with the timers enabled the whole time: a clean-up that works is not paused for an upgrade.
+
+1. Install the list as `/etc/homelab/protected-data.json`, readable by the user of the service. Releases before 0.25.0 ignore it.
+2. Look for names of this node in `NODE_RETENTION_IMAGE_KEEP_GLOBS`, which 0.25.0 no longer reads. Carry each one into `image_names` with a reason, and install the list again.
+3. Put the new release in its own folder. Run its `plan --json` and `shm-gc --dry-run --json` from there with the service's user, capabilities and
+   environment. They delete nothing. Read them and explain every difference from the installed release.
+4. Check that no run is active. Then point every copy that the units start to the new folder with an atomic link change (`ln -s` to a new name, `mv -T` over the old
+   one). A node may have two: `node-retention` for the full run and the guard, and `node-retention-shm` for tmpfs. Switch both.
+5. The next normal run uses the new release. Read its log: it names the list in use.
+
+Rollback is the link back to the previous folder, again with the timers enabled. **Release 0.24 does not have the protection of the list**: after a rollback only its own
+settings protect models, worlds and image names, so keep `NODE_RETENTION_IMAGE_KEEP_GLOBS` and `NODE_RETENTION_PROTECTED_GLOBS` in the settings until the new release has run well.
+
+The Swarm manager and the WSL node on the desktop do not run node-retention, so steps 2 to 5 do not apply there. Install the list on them all the same, for the other cleaners that will read
+it, and do not install a release before 0.25.0 there.
 
 ### Moving another cleaner to the list
 
@@ -60,6 +74,13 @@ The job gate still has its own check. To switch it:
 5. Compare a report-only run of the old and the new check on each node, and explain every folder that only the old check keeps.
 6. In the same release, remove the old name list, the size rule for unknown files and the separate list of exempt hashes.
 
+## Checks on the list itself
+
+- The four approved groups must all be there; a list without one of them is refused as a broken copy. An empty `image_names` is accepted, because it can be a choice, and every log says so.
+- A folder is written as names joined by single `/`, and a root as an absolute path without `//`. Any other form would match nothing, so it is refused.
+- `whole_folder_with` keeps a folder with everything in it when it holds such a file. A world is more than its `level.dat`: players, large chunks and the earlier `level.dat_old` stay too.
+- A list that cannot be used ends the run with an error and publishes it as a failed run. Every log names the list by schema, approval and content hash.
+
 ## Verification
 
-`tools/node-retention/tests/test_protected_data_list.py`, `test_protected_data_and_records.py` and `test_models_in_caches.py`.
+`tools/node-retention/tests/test_protected_data_list.py`, `test_protected_data_review.py`, `test_protected_data_and_records.py` and `test_models_in_caches.py`.

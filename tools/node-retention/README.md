@@ -21,6 +21,9 @@ Data that stays whatever the rules say is listed in one file for all cleaners, w
 sudo install -D -m 644 tools/shared/protected_data.json /etc/homelab/protected-data.json
 ```
 
+To upgrade a node, keep the timers enabled and follow the [rollout order](../../docs/adr/protected_data_list_adr.md#rollout): list first, a plan from the new folder, then an
+atomic link change between runs.
+
 Configuration comes from `NODE_RETENTION_*` variables (see `deploy/node-retention.env.example`). Two system
 timers run it (with the read capabilities the process scan needs): `node-retention-guard@<user>` every 10 minutes and `node-retention-apply@<user>` every 6 hours. The system timer
 `node-retention-shm-gc@<user>` runs `shm-gc` on its own, 10 minutes after its previous run ends, from `~<user>/node-retention-shm`, so a hold

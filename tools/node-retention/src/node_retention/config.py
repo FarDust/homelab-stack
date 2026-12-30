@@ -13,7 +13,7 @@ from node_retention.domain.errors import UnsafeRootError
 from node_retention.domain.protection import ProtectedData
 from node_retention.domain.release import TmpfsRelease
 from node_retention.domain.rules import IMAGE_ID, is_within
-from node_retention.protected_data_file import read_protected_data
+from node_retention.protected_data_file import ProtectedDataList, read_protected_data
 
 GIB = 1024**3
 
@@ -257,9 +257,13 @@ class Settings(BaseSettings):
         return self
 
     @cached_property
-    def protected_data(self) -> ProtectedData:
+    def protected_data_list(self) -> ProtectedDataList:
         """Raises `ProtectedDataListError` when the list cannot be used."""
         return read_protected_data(self.protected_data_file)
+
+    @property
+    def protected_data(self) -> ProtectedData:
+        return self.protected_data_list.data
 
     def deletion_roots(self) -> list[Path]:
         """Directories whose children may be removed, plus the cache units that may be pruned themselves."""

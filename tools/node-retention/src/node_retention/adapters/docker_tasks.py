@@ -105,13 +105,15 @@ class DockerTasks:
         return int(text) if done.returncode == 0 and text.isdigit() else 0
 
     def protected_file(self, container_id: str) -> str | None:
-        """Listed data that the container wrote outside a volume. Sizes are not known here, so a name decides."""
+        """Listed data that the container wrote outside a volume: a file by its name, or anything in a listed folder. Sizes
+        are not known here."""
         done = self._call("diff", container_id)
         if done.returncode != 0:
             return "its changed files could not be listed"
         for line in done.stdout.splitlines():
             kind, _, path = line.partition(" ")
-            if kind in ("A", "C") and (found := self._protected.file(path, None)) is not None:
+            found = self._protected.folder(path) or self._protected.file(path, None)
+            if kind in ("A", "C") and found is not None:
                 return f"it holds {found}"
         return None
 
