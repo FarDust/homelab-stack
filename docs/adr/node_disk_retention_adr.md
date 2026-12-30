@@ -247,7 +247,7 @@ checkout with uncommitted changes.
    directories included, so a repository nested under an ignored directory is still found) and keeps it on unmerged or
    staged changes, a tracked file whose bytes differ from the indexed blob or that is missing without
    `skip-worktree`, an untracked file, any ref, stash or detached HEAD that reaches a commit no remote-tracking ref
-   reaches (including a submodule repository left under `modules`), an operation in progress (rebase or merge
+   of a real server reaches (since 0.24.2, "Real Git servers"; including a submodule repository left under `modules`), an operation in progress (rebase or merge
    autostash), or a bare repository. A walk, read or git failure, an incomplete untracked listing, or hashing past the
    timeout is `SourceCustodyUnknownError`: the tree is kept and the reason reported. Without a wired adapter the
    planner's default answers unknown, so a composition that forgets it collects nothing. Apply checks custody again
@@ -1274,3 +1274,28 @@ globs, and a record lives at most 14 days. An invalid record stops every command
 host from the node would need a credential there.
 
 **Verification.** `tests/test_released_trees.py`.
+
+## Real Git servers (0.24.2)
+
+2026-12-29, owner lira, review 2027-01-29.
+
+**Context.** Source custody accepted any remote-tracking branch as the copy elsewhere, whatever the remote was. Two clones that fetched from
+each other, a clone of a bundle inside its own folder, and a clone whose local origin was already gone all passed, so a clean-up run
+could remove commits that no server had. Versions 0.17.1 and 0.24.1 answered so for test repositories of each kind.
+
+**Decision.** A commit counts as stored elsewhere when a remote-tracking branch reaches it and every address of that remote is a real server: `https`,
+`ssh` or `user@host:path` on another host. Git moves such a branch after a fetch or a push, so no login is needed. The address is
+judged after `insteadOf` and `pushInsteadOf`, with the rules of the user who runs the collector, and the push address counts too, because a push also
+moves the branch. Local paths, `file://`, bundles, `http://`, `git://`, remote helpers, a remote without an address, `localhost`, loopback addresses and
+the names and addresses of this node are not servers. A branch left behind by a removed remote counts for nothing.
+
+**Consequences.** A finished clone that came from a bundle or a local mirror stays until its commits are on a branch from a server, or a person releases
+it. Everything else is judged as before.
+
+**Limits.** The address is what the repository says now. A clone of a bundle whose address was changed to a server afterwards, without a fetch, passes. An ssh
+alias or a domain name that leads back to this node is not recognised. A server that later lost the branch is not noticed.
+
+**Alternatives.** Asking the server needs a login for private repositories, which these nodes do not hold; without one, every private clone would stay
+for ever.
+
+**Verification.** `tests/test_git_custody_real_server.py`.

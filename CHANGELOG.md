@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `tools/node-retention` 0.24.2: unpushed commits are kept unless a real Git server has them. See
+  [the ADR](docs/adr/node_disk_retention_adr.md).
+
 - `host-config/cloudflared` moves the token of a connector installed on a node from its command line to a file only root can
   read. See [the ADR](docs/adr/cloudflared_tunnel_token_secret_adr.md).
 

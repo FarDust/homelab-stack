@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.2
+
+- Fix: a commit counts as stored elsewhere only on a remote-tracking branch whose remote is a real server (https or ssh on another
+  host). Two clones of each other, a clone of a bundle, and a clone whose local origin was gone used to count, so their unpushed
+  commits could go with the folder.
+
 ## 0.24.1
 
 - Fix: on a pytest scratch volume, directories that can never be removed (another name, a link, a live run) are no longer
