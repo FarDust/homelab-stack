@@ -100,6 +100,7 @@
 - [Build-node CPU pressure alert](adr/build_node_cpu_pressure_alert_adr.md): `BuildNodeCpuPressureHigh` and the `node:cpu_psi_some_pct` recording rules for frost-fang (PSI some above 25 % for 5 min, p95 acceptance 15 %), loading by config bump and rollback (tests in `tests/prometheus/build-node-cpu-pressure-alerts.test.yml`).
 - [Node block-I/O pressure alert](adr/node_block_io_pressure_alert_adr.md): `NodeBlockIoPressureHigh` (I/O PSI some above 40 % for 3 min) whose annotation names the top container writers from the already-deployed cAdvisor, the `node:io_psi_some_pct:rate1m` and `container:fs_writes_bytes:rate2m` recording rules, and the 2026-12-22 build-node saturation evidence (tests in `tests/prometheus/node-block-io-pressure-alerts.test.yml`).
 - [HDD-backed node I/O and memory budget](adr/hdd_node_io_budget_adr.md): what saturated a worker's hard disk, ClickHouse self-telemetry tables off with the image pinned, sustained I/O pressure and disk saturation alerts, operator decisions left open (tests in `tests/test_clickhouse_system_logs.py` and `tests/prometheus/io-pressure-alerts.test.yml`).
+- [Compressed swap in memory (zram)](adr/zram_swap_adr.md): **proposed, not applied**; 6 GB of zram swap before the disk swap on the build worker, its cost, the gate threshold that must rise first and the way back.
 
 ## Configuration and secrets
 

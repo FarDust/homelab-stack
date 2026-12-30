@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Proposal, not applied: `host-config/zram-swap` describes 6 GB of compressed swap in memory for the build worker. See
+  [the ADR](docs/adr/zram_swap_adr.md).
+
 - Fix: a volume backup source that was renamed or removed leaves the metrics file, so `NodeVolumeBackupStale` no longer fires for
   it. A configured source that fails keeps its alert. See [the ADR](docs/adr/node_volume_restic_backup_adr.md).
 
