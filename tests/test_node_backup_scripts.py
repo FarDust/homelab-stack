@@ -101,6 +101,34 @@ def test_unreadable_quiesced_volume_is_not_a_success(dirs: Path) -> None:
     assert 'kind="backup",source="vol"} 0' in (dirs / "vb.prom").read_text()
 
 
+def test_an_open_io_gate_clears_its_earlier_failure(dirs: Path) -> None:
+    (dirs / "source/vol/data").write_text("x")
+    fake(dirs / "bin", "ionice", 'shift; exec "$@"')
+    fake(dirs / "bin", "restic", "echo 'snapshot abc123 saved'")
+
+    def backup(avg60: str) -> tuple[int, str]:
+        (dirs / "psi").write_text(f"some avg10=0.00 avg60={avg60} avg300=0.00 total=1\n")
+        result = run(dirs, "volume-backup.sh", {
+            "VB_HOST": "node",
+            "VB_SOURCE_ROOT": (dirs / "source").as_posix(),
+            "VB_STABLE_ROOT": (dirs / "stable").as_posix(),
+            "VB_STATE_DIR": (dirs / "state").as_posix(),
+            "VB_SPOOL_DIR": (dirs / "absent").as_posix(),
+            "VB_METRICS_FILE": (dirs / "vb.prom").as_posix(),
+            "VB_PSI_FILE": (dirs / "psi").as_posix(),
+            "VB_PSI_DEADLINE_SECONDS": "0",
+            "RESTIC_REPOSITORY": "synthetic",
+            "RESTIC_PASSWORD_FILE": (dirs / "password").as_posix(),
+        })
+        return result.returncode, (dirs / "vb.prom").read_text()
+
+    code, metrics = backup("99.00")
+    assert code != 0 and 'kind="backup",source="io-gate"} 0' in metrics
+    code, metrics = backup("1.00")
+    assert code == 0 and "io-gate" not in metrics
+    assert 'kind="backup",source="vol"} 1' in metrics
+
+
 @pytest.mark.parametrize("script", ["clickhouse-dump.sh", "mongodb-dump.sh"])
 def test_dump_metrics_are_readable_by_node_exporter(script: str) -> None:
     source = (SCRIPTS / script).read_text()

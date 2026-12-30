@@ -13,6 +13,9 @@
 - `tools/node-retention` 0.24.2: unpushed commits are kept unless a real Git server has them. See
   [the ADR](docs/adr/node_disk_retention_adr.md).
 
+- Fix: a volume backup that disk pressure refused no longer alerts after a later run passed. See
+  [the ADR](docs/adr/node_volume_restic_backup_adr.md).
+
 - `host-config/cloudflared` moves the token of a connector installed on a node from its command line to a file only root can
   read. See [the ADR](docs/adr/cloudflared_tunnel_token_secret_adr.md).
 
