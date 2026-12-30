@@ -15,11 +15,14 @@ def owners_and_jobs(path: str, rows: list[dict[str, object]], fs: FileSystem) ->
     """Every lane that named the tree, and its latest jobs. An empty owner list means that nothing names one."""
     jobs: dict[str, TreeJob] = {}
     lanes: set[str] = set()
-    for row in rows:
+    # An end row may leave the paths out, so a job that named the tree once keeps its later rows.
+    here = [any(_names(row.get(field), path) for field in JOB_PATH_FIELDS) for row in rows]
+    ids = {str(row["id"]) for row, named in zip(rows, here, strict=True) if named and row.get("id") and row.get("event") != "note"}
+    for row, named in zip(rows, here, strict=True):
         lane = row.get("who")
         if isinstance(lane, str) and lane:
             lanes.add(lane)
-        if row.get("event") == "note" or not any(_names(row.get(field), path) for field in JOB_PATH_FIELDS):
+        if row.get("event") == "note" or not (named or str(row.get("id")) in ids):
             continue
         job_id = str(row.get("id") or "unknown")
         result = row.get("result")

@@ -41,7 +41,7 @@ class GzipTreeContents:
                         files, size = files + 1, size + st.st_size
                 raw.flush()
                 os.fsync(raw.fileno())
-            heads = self._git.heads(tree) if os.path.isdir(tree) else []
+            heads = self._git.heads(tree) if os.path.isdir(tree) and not os.path.islink(tree) else []
         except (OSError, SourceCustodyUnknownError) as exc:
             if target is not None:
                 target.unlink(missing_ok=True)

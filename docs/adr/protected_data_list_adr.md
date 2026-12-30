@@ -36,6 +36,7 @@ data can use them: such a file only stays and is shown to the owner. General nam
 
 - A model under a general name is not recognised.
 - A folder or cache that can only go as a whole stays when it holds one listed file. Where single files go, the others still go.
+- node-retention removes untagged images and build cache by age, without looking inside for a model, as before.
 - Docker's own cleaners do not read the list, `image_names` included. node-retention looks at the file names that a stopped Swarm copy wrote before it removes the copy.
 
 ## Alternatives

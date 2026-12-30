@@ -103,8 +103,8 @@ def _without_secrets(url: str) -> str:
         return address if at and ":" in user else url
     host, slash, tail = rest.partition("/")
     user, _, server = host.rpartition("@")
-    _, _, port = server.partition(":")
-    if re.search("[?#]", user) or (port and "@" in tail) or ("@" in server + tail and re.search("[?#]", server)) or (port and not re.match(r"\d+([?#]|$)", port)):
+    _, colon, port = server.partition(":")
+    if re.search("[?#]", user) or (colon and "@" in tail) or ("@" in server + tail and re.search("[?#]", server)) or (port and not re.match(r"\d+([?#]|$)", port)):
         return f"{scheme}://(address not shown)"
     cut = re.split("[?#]", server)[0]
     return f"{scheme}://{cut}" if cut != server else f"{scheme}://{server}{slash}{re.split('[?#]', tail)[0]}"

@@ -129,12 +129,13 @@ class LocalFileSystem:
         except (OSError, ValueError):
             return None
         real = PurePosixPath(os.path.realpath(path))
-        # The deepest mount point wins; of two on the same point, the later one covers the earlier.
-        best = None
-        for mount in mounts:
-            if real.is_relative_to(mount.point) and (best is None or len(mount.point.parts) >= len(best.point.parts)):
-                best = mount
-        return None if best is None else best.filesystem
+        holding = [mount for mount in mounts if real.is_relative_to(mount.point)]
+        if not holding:
+            return None
+        # The last mount is the visible one. When a deeper one came before it, that one is hidden, unless the table is not
+        # in the order of the mounts. The table alone cannot tell, so the type is unknown and the trees stay.
+        last = holding[-1]
+        return last.filesystem if all(len(m.point.parts) <= len(last.point.parts) for m in holding) else None
 
     def records_every_read(self, path: str, mountinfo: str = "/proc/self/mountinfo") -> bool:
         """The kernel prints `relatime` or `noatime` for every other mode; an unreadable table answers False."""
@@ -177,13 +178,16 @@ class LocalFileSystem:
         """Read up to 4 KiB with O_NOATIME, so the scan does not count as a use of the tree.
 
         O_NOATIME needs the file's owner; for a file of another user the record is not read (None): a plain
-        read would refresh the atime and keep the tree alive for another idle window.
+        read would refresh the atime and keep the tree alive for another idle window. Anything but a regular file is no
+        record: a FIFO would block the run.
         """
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOATIME | os.O_NOFOLLOW)
+            fd = os.open(path, os.O_RDONLY | os.O_NOATIME | os.O_NOFOLLOW | os.O_NONBLOCK)
         except (FileNotFoundError, PermissionError, IsADirectoryError, OSError):
             return None
         try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
             return os.read(fd, 4096).decode("utf-8", errors="replace")
         finally:
             os.close(fd)

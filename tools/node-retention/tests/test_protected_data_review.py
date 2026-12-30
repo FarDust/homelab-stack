@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -11,11 +12,14 @@ import pytest
 from node_retention import cli
 from node_retention.adapters.build_outputs import LocalBuildOutputs
 from node_retention.adapters.docker_tasks import DockerTasks
+from node_retention.adapters.git_custody import _without_secrets
 from node_retention.adapters.local import LocalFileSystem
+from node_retention.adapters.tree_contents import GzipTreeContents
 from node_retention.application.metrics import RUN_FILE, SHM_ATTEMPT_FILE
+from node_retention.application.tree_owner import owners_and_jobs
 from node_retention.domain.errors import ProtectedDataListError
 from node_retention.protected_data_file import read_protected_data
-from tests.fakes import LIST_FILE, PROTECTED, make_settings
+from tests.fakes import LIST_FILE, PROTECTED, FakeFs, make_settings
 
 RAW = json.loads(LIST_FILE.read_text(encoding="utf-8"))
 
@@ -120,3 +124,50 @@ def test_every_run_names_the_list_and_says_when_it_names_no_image(
     shown = capsys.readouterr().err
     assert "schema 1, approved 2026-12-29T21:01:00-03:00 (card 16ba97c4), sha256 " in shown
     assert ("names no image" in shown) is empty
+
+
+@pytest.mark.parametrize("url", ["https://u:/s3cret@host/r", "https://u:1/s3cret@host/r"])
+def test_an_address_with_a_slash_in_the_password_is_not_shown(url: str) -> None:
+    assert "s3cret" not in _without_secrets(url)
+
+
+@pytest.mark.parametrize(
+    ("rows", "kind"),
+    [
+        (("/ - ext4", "/data - ext4", "/data/jobs - tmpfs"), "tmpfs"),
+        (("/ - ext4", "/data/jobs - tmpfs", "/data - ext4"), None),
+        (("/ - ext4", "/data/jobs - tmpfs", "/data/jobs - ext4"), "ext4"),
+    ],
+)
+def test_a_mount_that_a_later_one_may_hide_gives_no_type(tmp_path: Path, rows: tuple[str, ...], kind: str | None) -> None:
+    table = tmp_path / "mountinfo"
+    lines = [f"{n} 0 0:{n} / {row.split()[0]} rw - {row.split()[2]} src rw" for n, row in enumerate(rows, 1)]
+    table.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert LocalFileSystem(PROTECTED).filesystem_type("/data/jobs/x", str(table)) == kind
+
+
+def test_a_fifo_as_job_record_does_not_block(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / ".agent-job")
+    assert LocalFileSystem(PROTECTED).read_record(str(tmp_path / ".agent-job")) is None
+
+
+def test_a_link_is_recorded_without_reading_the_repositories_behind_it(tmp_path: Path) -> None:
+    class Git:
+        def heads(self, tree: str) -> list[object]:
+            raise AssertionError("read through a link")
+
+    (tmp_path / "target").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "target")
+    record = GzipTreeContents(tmp_path / "out", Git()).record(str(tmp_path / "link"), "run")  # type: ignore[arg-type]
+    assert (record.files, record.repositories) == (1, [])
+
+
+def test_the_end_of_a_job_counts_although_its_row_has_no_path() -> None:
+    rows: list[dict[str, object]] = [
+        {"id": "a", "who": "lane", "event": "start", "workdir": "/ci/tree"},
+        {"id": "b", "who": "other", "event": "end", "result": "ok"},
+        {"id": "a", "who": "lane", "event": "end", "result": "ok"},
+    ]
+    owners, jobs = owners_and_jobs("/ci/tree", rows, FakeFs(root_free=0))
+    assert owners == ["lane"]
+    assert [(job.id, job.last_event, job.result) for job in jobs] == [("a", "end", "ok")]
