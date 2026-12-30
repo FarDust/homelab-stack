@@ -1,12 +1,16 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["typer", "rich"]
+# dependencies = ["typer", "rich", "opengym-testkit"]
+#
+# [tool.uv.sources]
+# opengym-testkit = { path = "../../opengym-testkit", editable = true }
 # ///
 """End-to-end proof of the openGym images: sign-in, a workout, restart, copies, damage, restore on a second volume.
 
-Runs on a node with Docker, with invented people and random secrets, and removes everything it created. Run it for every
-upgrade of openGym, restic, RustFS or the keeper. Exit code 1 means that at least one check failed.
+Runs on a node with Docker, with invented people and random secrets, and removes everything it created, found by
+the label of this run. Run it for every upgrade of openGym, restic, RustFS or the keeper. Exit code 1 means that at least
+one check failed.
 """
 
 import json
@@ -15,7 +19,8 @@ import time
 
 import typer
 from browser import Person
-from cluster import Rig, docker, wait_for
+from cluster import Rig, wait_for
+from opengym_testkit.ownership import docker
 from rich.console import Console
 
 console = Console(soft_wrap=True)
@@ -266,8 +271,11 @@ def main(api_image: str, web_image: str, prefix: str = "ogt-e2e", keep: bool = F
         for name in ("api", "refused", "keycloak", "web", "rustfs"):
             console.print(f"--- {name}\n{rig.logs(name)[-2500:]}", markup=False, highlight=False)
     finally:
-        if not keep:
-            rig.down()
+        if keep:
+            console.print(f"kept, with the label {rig.owned.label}", markup=False, highlight=False)
+        else:
+            left = rig.down()
+            checks.that("everything this run created is removed", not left, left or "")
     console.print_json(json.dumps(checks.facts))
     console.print(f"{len(checks.failed)} failed", markup=False)
     raise typer.Exit(1 if checks.failed else 0)

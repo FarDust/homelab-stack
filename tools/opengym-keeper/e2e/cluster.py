@@ -1,4 +1,7 @@
-"""Throwaway containers for the end-to-end test. Every name starts with the run's prefix, and only those are removed."""
+"""Throwaway containers for the end-to-end test.
+
+`opengym_testkit.ownership` labels what a run creates, and removes only that.
+"""
 
 import json
 import secrets
@@ -8,21 +11,16 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from opengym_testkit.ownership import Owned, docker, limit
+
 RUSTFS = "rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2"
 RC = "rustfs/rc:v0.1.40@sha256:2efea3a709947d58b6d501aa62272dad09970de8225664875e7b3f733d558f43"
 KEYCLOAK = "quay.io/keycloak/keycloak:26.4.7"
 ASSETS = Path(__file__).parents[2] / "opengym-ops/src/opengym_ops/assets"
 BUCKET = "opengym-backup"
+CONTAINERS = ("rustfs", "keycloak", "web", "api", "job", "report", "refused")
+VOLUMES = ("secrets", "rustfs", "node-a", "node-b")
 HARDENED = ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"]
-
-
-def docker(*args: str, check: bool = True, stdin: str | None = None) -> str:
-    done = subprocess.run(["docker", *args], capture_output=True, text=True, check=False, input=stdin)
-    if check and done.returncode != 0:
-        raise RuntimeError(
-            f"docker {' '.join(args[:3])} failed ({done.returncode}): {(done.stderr + done.stdout)[-1500:]}"
-        )
-    return done.stdout.strip()
 
 
 def wait_for(what: str, probe: Callable[[], object], limit: float = 90, pause: float = 1) -> object:
@@ -38,17 +36,13 @@ def wait_for(what: str, probe: Callable[[], object], limit: float = 90, pause: f
         time.sleep(pause)
 
 
-def limit(memory: str) -> list[str]:
-    """A memory limit without swap."""
-    return ["--memory", memory, "--memory-swap", memory]
-
-
 class Rig:
     """One network with RustFS, Keycloak, openGym's web image and any number of API containers and volumes."""
 
     def __init__(self, prefix: str, api_image: str, web_image: str) -> None:
         self.prefix, self.api_image, self.web_image = prefix, api_image, web_image
-        self.mine = False
+        self.owned = Owned(prefix)
+        self.started: dict[str, str] = {}  # part name to the id of the container this run started
         self.values = {
             "rustfs_access_key": "root" + secrets.token_hex(6),
             "rustfs_secret_key": secrets.token_hex(20),
@@ -65,13 +59,15 @@ class Rig:
         return f"{self.prefix}-{part}"
 
     def up(self) -> None:
-        docker("network", "create", self.prefix)
-        self.mine = True  # the network is the claim on the prefix; Docker refuses a second one
-        docker("volume", "create", self.name("secrets"))
+        self.owned.require_free_names(map(self.name, CONTAINERS), map(self.name, VOLUMES))
+        self.owned.create_network()
+        for part in VOLUMES:  # `docker run -v` would create a missing volume without a label
+            self.owned.create_volume(self.name(part))
         script = 'cat > /s/all; cd /s; while read -r n v; do printf %s "$v" > $n; done < all; rm all; chmod 444 *'
         lines = "".join(f"{n} {v}\n" for n, v in self.values.items())
         docker(
             "run",
+            *self.owned.flags,
             "--rm",
             "-i",
             *limit("64m"),
@@ -88,8 +84,9 @@ class Rig:
         )
         self.start_store()
         realm = json.dumps(self._realm())
-        docker(
+        self.started["keycloak"] = docker(
             "create",
+            *self.owned.flags,
             "--name",
             self.name("keycloak"),
             "--network",
@@ -108,8 +105,9 @@ class Rig:
             'cd /opt/keycloak && mkdir -p data/import && printf %s "$REALM" >data/import/r.json; exec bin/kc.sh start-dev --import-realm',
         )
         docker("start", self.name("keycloak"))
-        docker(
+        self.started["web"] = docker(
             "run",
+            *self.owned.flags,
             "-d",
             "--name",
             self.name("web"),
@@ -133,8 +131,9 @@ class Rig:
         )
 
     def start_store(self) -> None:
-        docker(
+        self.started["rustfs"] = docker(
             "run",
+            *self.owned.flags,
             "-d",
             "--name",
             self.name("rustfs"),
@@ -166,6 +165,7 @@ class Rig:
         policy = (ASSETS / "policy.json").read_text().replace("@BUCKET@", BUCKET)
         return docker(
             "run",
+            *self.owned.flags,
             "--rm",
             "--network",
             self.prefix,
@@ -189,6 +189,8 @@ class Rig:
         self, name: str, volume: str, epoch: int, *command: str, env: dict[str, str] | None = None, detach: bool = False
     ) -> str:
         """The API image with the settings of stacks/apps/opengym.yml, except the addresses of this rig."""
+        if name not in CONTAINERS or volume not in VOLUMES:
+            raise ValueError(f"add {name} to CONTAINERS and {volume} to VOLUMES, so that `up` checks and labels them")
         settings = {
             "PORT": "3000",
             "RP_ID": self.name("web"),
@@ -220,8 +222,9 @@ class Rig:
         }
         flags = [flag for key, value in settings.items() for flag in ("-e", f"{key}={value}")]
         mode = ["-d", "--stop-timeout", "150"] if detach else ["--rm"]
-        return docker(
+        output = docker(
             "run",
+            *self.owned.flags,
             *mode,
             "--name",
             self.name(name),
@@ -241,6 +244,9 @@ class Rig:
             self.api_image,
             *command,
         )
+        if detach:
+            self.started[name] = output
+        return output
 
     def stop(self, name: str) -> tuple[int, float]:
         """Exit code and seconds of a normal stop."""
@@ -252,10 +258,12 @@ class Rig:
         return int(docker("wait", self.name(name)))
 
     def remove(self, name: str) -> None:
-        docker("rm", "-f", self.name(name))
+        docker("rm", "-f", "-v", self.started.pop(name))
 
     def logs(self, name: str) -> str:
-        done = subprocess.run(["docker", "logs", self.name(name)], capture_output=True, text=True, check=False)
+        if name not in self.started:
+            return ""
+        done = subprocess.run(["docker", "logs", self.started[name]], capture_output=True, text=True, check=False)
         return done.stdout + done.stderr
 
     def address(self, container: str) -> str:
@@ -275,18 +283,9 @@ class Rig:
 
         socket.getaddrinfo = lookup
 
-    def down(self) -> None:
-        if not self.mine:
-            return
-        mine = docker("ps", "-aq", "--filter", f"name=^{self.prefix}-", check=False).split()
-        if mine:
-            docker("rm", "-f", *mine, check=False)
-        volumes = [v for v in docker("volume", "ls", "-q", check=False).split() if v.startswith(f"{self.prefix}-")]
-        if volumes:
-            docker("volume", "rm", *volumes, check=False)
-        if Path("/.dockerenv").exists():
-            docker("network", "disconnect", self.prefix, socket.gethostname(), check=False)
-        docker("network", "rm", self.prefix, check=False)
+    def down(self) -> list[str]:
+        """Removes what this run created and returns what is still there."""
+        return self.owned.remove_all()
 
     def _realm(self) -> dict:
         def user(name: str, groups: list[str]) -> dict:

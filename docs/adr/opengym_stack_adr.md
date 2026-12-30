@@ -113,6 +113,8 @@ which the owner must accept himself.
 - `tools/opengym-keeper/e2e/run.py` runs the real images with RustFS, a throwaway Keycloak and invented people: sign-in, a
   refused outsider, a workout, restart, kill, a store outage, a damaged file, recovery, a second volume.
 - `tools/opengym-ops/drill/run.py` runs the real stack file and the real commands on a throwaway Swarm of two nodes.
+- The cleanup of both goes by a label with the prefix and a random run id, not by name, because a name does not say who created
+  a resource. They share `tools/opengym-testkit`; `test_cluster.py` and `test_drill.py` beside them check it with a fake Docker.
 
 Measured on 2026-12-29 with about 1 MB of data, both drill nodes on one machine. An earlier run took 48 s and 50 s for the two moves:
 

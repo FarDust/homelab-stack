@@ -11,4 +11,5 @@ Test: `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`.
 
 Drill: `uv run drill/run.py <keeper image> <cluster-utils checkout>` on a node with Docker, about 4 GB of memory. It starts two privileged
 Docker-in-Docker containers as Swarm nodes and deploys with the real `cluster-utils`. It restores damaged data, moves invented data there and
-back, loses a node, and removes what it created. It sets `OPENGYM_OPS_REQUIRE_IMAGE_DIGEST=false`, because its image has no registry.
+back, loses a node, and removes only what has the label of its run. When a name it needs is taken, it stops before
+it creates anything. It sets `OPENGYM_OPS_REQUIRE_IMAGE_DIGEST=false`, because its image has no registry.

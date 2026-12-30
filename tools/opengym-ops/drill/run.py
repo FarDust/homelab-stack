@@ -1,14 +1,18 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["typer"]
+# dependencies = ["typer", "opengym-testkit"]
+#
+# [tool.uv.sources]
+# opengym-testkit = { path = "../../opengym-testkit", editable = true }
 # ///
 """Proof of the real `opengym-ops` commands on a throwaway Swarm of two nodes, each a Docker daemon in a container.
 
 Deploys the real stacks/apps/opengym.yml with the real `cluster-utils deploy stack` and invented data, restores damaged
 data in place, moves it to the other node and back, loses a node, and prints the times. Only two things differ from the
 manager: the keeper image has no digest, and `origin` is a local copy of the repository. Both nodes share one
-machine, so the times are not those of two real machines. Removes all it created.
+machine, so the times are not those of two real machines. Removes all it created, found by the label
+of this run.
 """
 
 import json
@@ -19,6 +23,7 @@ import time
 from pathlib import Path
 
 import typer
+from opengym_testkit.ownership import OUTPUT_LIMIT, Owned, docker, limit
 
 REPO = Path(__file__).parents[3]
 DIND = "docker:29-dind"
@@ -29,27 +34,14 @@ KEEPER = "opengym-keeper:drill"
 API = "apps-opengym_opengym-api"
 WEB = "apps-opengym_web"
 STACK_FILE = "stacks/apps/opengym.yml"
-OUTPUT_LIMIT = 3000
-
-
-def docker(*args: str, stdin: str | None = None, check: bool = True) -> str:
-    done = subprocess.run(["docker", *args], capture_output=True, text=True, input=stdin, check=False)
-    if check and done.returncode != 0:
-        text = (done.stdout + done.stderr)[-OUTPUT_LIMIT:]
-        raise RuntimeError(f"docker {' '.join(args[:4])} failed ({done.returncode}): {text}")
-    return done.stdout.strip()
-
-
-def limit(memory: str) -> list[str]:
-    """A memory limit without swap."""
-    return ["--memory", memory, "--memory-swap", memory]
 
 
 class Drill:
     def __init__(self, prefix: str, image: str, cluster_utils: Path) -> None:
         self.prefix, self.image, self.cluster_utils = prefix, image, cluster_utils
         self.failed: list[str] = []
-        self.mine = False
+        self.owned = Owned(prefix)
+        self.manager_runs = False
         self.manager, self.worker, self.ops = (f"{prefix}-{name}" for name in ("m", "w", "ops"))
 
     def check(self, what: str, ok: object, detail: object = "") -> None:
@@ -73,11 +65,12 @@ class Drill:
             time.sleep(2)
 
     def up(self) -> None:
-        docker("network", "create", self.prefix)
-        self.mine = True  # the network is the claim on the prefix; Docker refuses a second one
+        self.owned.require_free_names((self.manager, self.worker, self.ops))
+        self.owned.create_network()
         for node in (self.manager, self.worker):
             docker(
                 "run",
+                *self.owned.flags,
                 "-d",
                 "--privileged",
                 "--name",
@@ -95,6 +88,7 @@ class Drill:
                 "--host=tcp://0.0.0.0:2375",
                 "--host=unix:///var/run/docker.sock",
             )
+            self.manager_runs = True  # the first node
         for node in (self.manager, self.worker):
             self.wait(f"daemon {node}", lambda node=node: self.on(node, "info"), 120)
             save = subprocess.Popen(["docker", "save", self.image], stdout=subprocess.PIPE)
@@ -151,6 +145,7 @@ class Drill:
         """The place where a person would stand on the manager: docker, uv, the repository and cluster-utils."""
         docker(
             "run",
+            *self.owned.flags,
             "-d",
             "--name",
             self.ops,
@@ -364,6 +359,8 @@ class Drill:
         self.check("no openGym runs on the returned node", not left and self.running(API) == [self.manager], left)
 
     def evidence(self) -> None:
+        if not self.manager_runs:
+            return
         for command in (
             ["service", "ls"],
             ["service", "ps", "--no-trunc", API],
@@ -372,12 +369,9 @@ class Drill:
         ):
             print("---", *command, "\n", self.on(self.manager, *command, check=False)[-OUTPUT_LIMIT:], flush=True)
 
-    def down(self) -> None:
-        if not self.mine:
-            return
-        for name in (self.ops, self.worker, self.manager):
-            docker("rm", "-f", "-v", name, check=False)
-        docker("network", "rm", self.prefix, check=False)
+    def down(self) -> list[str]:
+        """Removes what this run created and returns what is still there."""
+        return self.owned.remove_all()
 
 
 def main(image: str, cluster_utils: Path, prefix: str = "ogt-move") -> None:
@@ -389,7 +383,8 @@ def main(image: str, cluster_utils: Path, prefix: str = "ogt-move") -> None:
         drill.check("the drill ran to its end", False, f"{type(exc).__name__}: {exc}")
         drill.evidence()
     finally:
-        drill.down()
+        left = drill.down()
+        drill.check("everything this run created is removed", not left, left or "")
     print(f"{len(drill.failed)} failed", flush=True)
     raise typer.Exit(1 if drill.failed else 0)
 

@@ -21,4 +21,8 @@ Settings are the `KEEPER_*` and `RESTIC_*` variables in `stacks/apps/opengym.yml
 
 - `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
 - End to end, on a node with Docker, about 3 GB of memory for the containers: build the image, then
-  `uv run e2e/run.py <keeper image> <opengym-web image>`. It uses invented people and removes what it created.
+  `uv run e2e/run.py <keeper image> <opengym-web image>`. It uses invented people.
+  It labels every container, volume and network it creates with the prefix and a random run id, and at the end removes only
+  what has that label. When a name it needs is taken, it stops before it creates anything. Other resources whose names start
+  with the prefix, also those of an earlier run or an older version of the test, are listed and stay. Downloaded images stay.
+- The cleanup against a fake Docker, without a daemon: see [opengym-testkit](../opengym-testkit/README.md).

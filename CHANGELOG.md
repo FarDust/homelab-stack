@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- 0.9.0: openGym as stack `apps-opengym`, with Keycloak sign-in, copies to RustFS, alerts, and a tested move between nodes. The route is off until `OPENGYM_ROUTE_ENABLED=true`. See [the ADR](docs/adr/opengym_stack_adr.md).
+- 0.9.0: openGym as stack `apps-opengym`, with Keycloak sign-in, copies to RustFS, alerts, and a tested move between nodes. The route is off until `OPENGYM_ROUTE_ENABLED=true`. The end-to-end test and the move drill remove only what they created themselves, found by a label. See [the ADR](docs/adr/opengym_stack_adr.md).
 
 - Fix: Langfuse web and worker follow the application-stack rule and stay off ephemeral nodes.
 
