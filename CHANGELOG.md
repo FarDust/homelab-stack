@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add two critical login alerts from Keycloak's own metrics: `identity_cluster_split` (an instance sees fewer than two members for 3 minutes) and `identity_token_server_errors` (three or more server errors of the token endpoint in 10 minutes). On 2026-12-24 the two instances split, readiness kept the broken one, and signed-key logins failed for at least 15 minutes. Deploy `prometheus` before `grafana`. See `docs/adr/keycloak_split_detection_adr.md`.
+
 - `tools/node-retention` 0.25.0 reads one owner's list of data that stays, applies the memory rules for job trees only to memory, and records
   files, commits and owners before a tree goes. See [the list ADR](docs/adr/protected_data_list_adr.md).
 

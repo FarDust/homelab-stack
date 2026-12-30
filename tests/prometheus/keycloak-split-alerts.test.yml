@@ -1,0 +1,93 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 15s
+tests:
+  - name: one instance dropped the other while the other still counts two (2026-12-24)
+    interval: 30s
+    input_series:
+      - series: 'vendor_cluster_size{job="keycloak",cache_manager="keycloak",instance="a"}'
+        values: '2x60'
+      - series: 'vendor_cluster_size{job="keycloak",cache_manager="keycloak",instance="b"}'
+        values: '2x10 1x50'
+    promql_expr_test:
+      - expr: identity_login:cluster:state
+        eval_time: 4m
+        exp_samples:
+          - labels: 'identity_login:cluster:state'
+            value: 1
+      - expr: identity_login:cluster:state
+        eval_time: 10m
+        exp_samples:
+          - labels: 'identity_login:cluster:state'
+            value: 0
+  - name: one instance alone after the other stopped
+    interval: 30s
+    input_series:
+      - series: 'vendor_cluster_size{job="keycloak",cache_manager="keycloak",instance="a"}'
+        values: '2x10 1x50'
+      - series: 'vendor_cluster_size{job="keycloak",cache_manager="keycloak",instance="b"}'
+        values: '2x10 _x50'
+    promql_expr_test:
+      - expr: identity_login:cluster:state
+        eval_time: 4m
+        exp_samples:
+          - labels: 'identity_login:cluster:state'
+            value: 1
+      - expr: identity_login:cluster:state
+        eval_time: 12m
+        exp_samples:
+          - labels: 'identity_login:cluster:state'
+            value: 0
+  - name: no metrics is unknown, not healthy
+    interval: 30s
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: identity_login:cluster:state
+        eval_time: 10m
+        exp_samples:
+          - labels: 'identity_login:cluster:state'
+            value: -1
+      - expr: identity_login:token_errors:state
+        eval_time: 10m
+        exp_samples:
+          - labels: 'identity_login:token_errors:state'
+            value: 1
+  - name: server errors of the token endpoint raise the state, and one does not
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="keycloak",outcome="SERVER_ERROR",uri="/realms/{realm}/protocol/{protocol}/token",instance="a"}'
+        values: '1x20 2x10 3+1x20 23x40'
+    promql_expr_test:
+      - expr: identity_login:token_errors:state
+        eval_time: 9m
+        exp_samples:
+          - labels: 'identity_login:token_errors:state'
+            value: 1
+      - expr: identity_login:token_errors:state
+        eval_time: 12m
+        exp_samples:
+          - labels: 'identity_login:token_errors:state'
+            value: 1
+      - expr: identity_login:token_errors:state
+        eval_time: 18m
+        exp_samples:
+          - labels: 'identity_login:token_errors:state'
+            value: 0
+      - expr: identity_login:token_errors:state
+        eval_time: 44m
+        exp_samples:
+          - labels: 'identity_login:token_errors:state'
+            value: 1
+  - name: refused readiness probes are not token errors
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="keycloak",outcome="SERVER_ERROR",uri="/health/ready",instance="a"}'
+        values: '0+1x60'
+    promql_expr_test:
+      - expr: identity_login:token_errors:state
+        eval_time: 20m
+        exp_samples:
+          - labels: 'identity_login:token_errors:state'
+            value: 1
