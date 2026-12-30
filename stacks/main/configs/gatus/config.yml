@@ -29,6 +29,17 @@ endpoints:
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
   - '[STATUS] != 404'
+- name: ci-dispatch
+  group: apps/ci-dispatch
+  url: https://ci-dispatch.${LOCAL_DOMAIN}/healthz
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] == any(200)'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
 - name: decision-inbox
   group: apps/decision-inbox
   url: https://decision-inbox.${LOCAL_DOMAIN}/
