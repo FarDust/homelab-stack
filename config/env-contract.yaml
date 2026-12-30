@@ -25,6 +25,7 @@ variables:
   owner: apps/approvals
   used_by:
   - apps/approvals
+  - apps/approvals-test
   required: false
   default: '1'
   description: Version suffix of the Swarm secret alc_approvals_flags_token_v<N> (Unleash frontend token).
@@ -34,6 +35,7 @@ variables:
   owner: apps/approvals
   used_by:
   - apps/approvals
+  - apps/approvals-test
   required: false
   default: sigilcore
   description: Realm of the owner's login.
@@ -51,6 +53,7 @@ variables:
   owner: apps/approvals
   used_by:
   - apps/approvals
+  - apps/approvals-test
   required: false
   default: cluster-services
   description: Realm of the node workers and the proposing agents.
@@ -60,6 +63,7 @@ variables:
   owner: apps/approvals
   used_by:
   - apps/approvals
+  - apps/approvals-test
   required: true
   description: Hostname of the permanent node that runs the service; it must not hold PostgreSQL.
   example: your-node
@@ -98,6 +102,22 @@ variables:
   default: '1'
   description: Version suffix of the Swarm secret alc_approvals_sealing_keys_v<N> (keys that seal names and receipts).
   example: '1'
+- name: ALC_APPROVALS_TEST_IMAGE
+  kind: literal
+  owner: apps/approvals-test
+  used_by:
+  - apps/approvals-test
+  required: true
+  description: Approvals API image (tag and digest) of the short-lived test copy.
+  example: your_alc_approvals_image_reference
+- name: ALC_APPROVALS_TEST_OWNER_SUBJECT
+  kind: literal
+  owner: apps/approvals-test
+  used_by:
+  - apps/approvals-test
+  required: true
+  description: Subject of the test person who owns the test copy, in the human realm.
+  example: your-test-subject
 - name: ANYTHINGLLM_JWT_SECRET
   kind: literal
   owner: llms/governance
@@ -2166,6 +2186,7 @@ variables:
   used_by:
   - admin/dashboards
   - apps/approvals
+  - apps/approvals-test
   - apps/decision-inbox
   - apps/finance-compass
   - apps/health-tracker
