@@ -101,7 +101,7 @@ def test_unreadable_quiesced_volume_is_not_a_success(dirs: Path) -> None:
     assert 'kind="backup",source="vol"} 0' in (dirs / "vb.prom").read_text()
 
 
-def test_an_open_io_gate_clears_its_earlier_failure(dirs: Path) -> None:
+def test_the_io_gate_record_follows_the_last_run(dirs: Path) -> None:
     (dirs / "source/vol/data").write_text("x")
     fake(dirs / "bin", "ionice", 'shift; exec "$@"')
     fake(dirs / "bin", "restic", "echo 'snapshot abc123 saved'")
@@ -122,11 +122,14 @@ def test_an_open_io_gate_clears_its_earlier_failure(dirs: Path) -> None:
         })
         return result.returncode, (dirs / "vb.prom").read_text()
 
+    gate = 'node_volume_backup_last_run_success{host="node",kind="backup",source="io-gate"}'
+    success = 'node_volume_backup_last_success_timestamp_seconds{host="node",kind="backup",source="io-gate"}'
     code, metrics = backup("99.00")
-    assert code != 0 and 'kind="backup",source="io-gate"} 0' in metrics
+    assert code != 0 and f"{gate} 0" in metrics and f"{success} 0\n" in metrics
     code, metrics = backup("1.00")
-    assert code == 0 and "io-gate" not in metrics
-    assert 'kind="backup",source="vol"} 1' in metrics
+    assert code == 0 and f"{gate} 1" in metrics and f"{success} 0\n" not in metrics
+    code, metrics = backup("99.00")
+    assert code != 0 and f"{gate} 0" in metrics and f"{success} 0\n" not in metrics
 
 
 @pytest.mark.parametrize("script", ["clickhouse-dump.sh", "mongodb-dump.sh"])

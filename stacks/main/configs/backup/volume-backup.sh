@@ -131,8 +131,7 @@ record_size() {
 run_backup() {
   failed=0
   wait_for_io_headroom || { log "ERROR: io pressure stayed above $PSI_MAX for ${PSI_DEADLINE}s"; record backup io-gate 0; emit_metrics; exit 1; }
-  # The gate is no source with a success of its own: once it opens, its earlier failure is over.
-  rm -f "$STATE_DIR/backup.io-gate.last"
+  record backup io-gate 1
   found=0
   for dir in "$SOURCE_ROOT"/*; do
     [ -d "$dir" ] || continue
