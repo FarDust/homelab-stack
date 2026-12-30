@@ -337,6 +337,16 @@ def test_a_configured_source_that_fails_keeps_its_series(dirs: Path) -> None:
         assert f"node_volume_backup_last_success_timestamp_seconds{labels} 1000" in metrics
 
 
+@pytest.mark.parametrize("separator", ["\t", "\n", "  "])
+def test_tags_match_with_any_separator_the_checks_accept(dirs: Path, separator: str) -> None:
+    (dirs / "source/vol/data").write_text("x")
+    for source in ("alpha", "beta", "gamma"):
+        _state(dirs, "verify", source, ok=0)
+    _, metrics = _run_sources(dirs, VB_VERIFY_TAGS=f"alpha{separator}beta")
+    assert 'kind="verify",source="alpha"} 0' in metrics and 'kind="verify",source="beta"} 0' in metrics
+    assert "gamma" not in metrics
+
+
 def test_a_closed_io_gate_stays_visible(dirs: Path) -> None:
     (dirs / "psi").write_text("some avg10=99.00 avg60=99.00 avg300=99.00 total=1\n")
     result, metrics = _run_sources(dirs, VB_PSI_FILE=(dirs / "psi").as_posix(), VB_PSI_DEADLINE_SECONDS="0")
