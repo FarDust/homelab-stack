@@ -8,7 +8,7 @@
       "label": "AI models",
       "file_names": [
         "*.safetensors", "*.sft", "*.gguf", "*.ggml", "*.ckpt", "*.pt", "*.pt2", "*.pth", "*.onnx", "*.onnx_data",
-        "*.tflite", "*.keras", "*.nemo", "*.llamafile", "pytorch_model*.bin", "adapter_model*.bin",
+        "*.tflite", "*.keras", "*.mlmodel", "*.nemo", "*.llamafile", "pytorch_model*.bin", "adapter_model*.bin",
         "diffusion_pytorch_model*.bin", "pytorch_lora_weights*.bin", "learned_embeds*.bin", "ggml-*.bin"
       ],
       "folders": ["models--*", ".ollama/models"],
@@ -16,9 +16,19 @@
         {
           "why": "small files that a package installs again",
           "below_bytes": 10485760,
-          "inside": ["uv", "uv-cache", ".npm", "npm-cache", "_cacache", "go", "go-build", "site-packages", "node_modules", ".venv", "pip"]
+          "inside": ["uv", "uv-cache", ".npm", "npm-cache", "_cacache", "go-build", "site-packages", "node_modules", ".venv", "pip"]
         },
-        {"why": "Python path files and empty test files", "below_bytes": 1024, "file_names": ["*.pt", "*.pth"]}
+        {"why": "Python path files and empty test files", "below_bytes": 1024, "file_names": ["*.pt", "*.pth"]},
+        {
+          "why": "copies from the public library com.google.mlkit:barcode-scanning:17.3.0, which every Android build unpacks again",
+          "below_bytes": 1048576,
+          "file_names": ["*.tflite"],
+          "sha256": [
+            "6c7b209f4256ca4521d86f83d00904ada1a6a443010698463b750d757fae15a4",
+            "8e07cd3b38da1ded3c07d6c81d06990cbdfa284c214557b94e106372e0497442",
+            "981c89dcca6aac10c7ff7304933747f6936292b6395d02ee944e6fbc73b3c92b"
+          ]
+        }
       ]
     },
     {"id": "jellyfin", "label": "Jellyfin library", "roots": ["/srv/media"]},

@@ -23,7 +23,9 @@ what may not go, in Python and in Rust, with entries that nobody had asked for. 
 ## What a pattern may be
 
 Lower case, at most one `*`, no other wildcard. Python, Rust and shell then match the same names. `not_when` names files that carry such a name and
-are not such data, for example small `.onnx` files that a package installs again. `tools/shared/protected_data_cases.json` holds the cases that each
+are not such data, for example small `.onnx` files that a package installs again, or, by the hash of their
+content, copies from a public library that each build unpacks again. A cleaner reads only small files that such an entry names.
+`tools/shared/protected_data_cases.json` holds the cases that each
 reader must pass.
 
 Models are recognised by names that always mean a model, plus two folders whose files have no telling name (`models--*` of the Hugging Face cache and

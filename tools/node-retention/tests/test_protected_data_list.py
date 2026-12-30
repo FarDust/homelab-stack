@@ -50,6 +50,19 @@ def test_shared_file_cases(path: str, size: int | None, group: str | None) -> No
     assert (found.group if found else None) == group
 
 
+@pytest.mark.parametrize(("path", "size", "sha256", "group"), CASES["content"])
+def test_shared_content_cases(path: str, size: int, sha256: str | None, group: str | None) -> None:
+    found = PROTECTED.file(path, size, lambda _: sha256)
+    assert (found.group if found else None) == group
+
+
+def test_only_a_small_file_that_an_exact_exception_names_is_read() -> None:
+    read: list[str] = []
+    for path, size in (("/x/m.gguf", 10), ("/x/big.tflite", GIB), ("/x/plain.txt", 10), ("/x/small.tflite", 10)):
+        PROTECTED.file(path, size, lambda p: read.append(p))
+    assert read == ["/x/small.tflite"]
+
+
 @pytest.mark.parametrize(("path", "group", "decides"), CASES["folders"])
 def test_shared_folder_cases(path: str, group: str | None, decides: str | None) -> None:
     found = PROTECTED.root(path) or PROTECTED.folder(path)

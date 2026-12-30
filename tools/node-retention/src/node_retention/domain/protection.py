@@ -6,6 +6,7 @@ Decision record: docs/adr/protected_data_list_adr.md.
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Callable
 from fnmatch import fnmatchcase
 from typing import Annotated, Literal
 
@@ -36,6 +37,9 @@ def _root(text: str) -> str:
 Name = Annotated[str, AfterValidator(_name)]
 Folder = Annotated[str, AfterValidator(_plain_pattern)]
 Root = Annotated[str, AfterValidator(_root)]
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+# The content hash of a file, or None when it cannot be read. Called only for a small file that an exact exception may cover.
+Digest = Callable[[str], str | None]
 
 
 class _Strict(BaseModel):
@@ -60,6 +64,7 @@ class NotWhen(_Strict):
     below_bytes: int = Field(gt=0)
     inside: tuple[Name, ...] = ()
     file_names: tuple[Name, ...] = ()
+    sha256: tuple[Sha256, ...] = ()
 
     @model_validator(mode="after")
     def _has_a_place_or_name(self) -> NotWhen:
@@ -67,11 +72,14 @@ class NotWhen(_Strict):
             raise ValueError("an exception needs `inside` or `file_names`")
         return self
 
-    def covers(self, folders: list[str], name: str, size_bytes: int) -> bool:
+    def covers(self, path: str, size_bytes: int, digest: Digest | None) -> bool:
+        """Every condition that is given must hold; the content is read last."""
+        *folders, name = path.lower().split("/")
         return (
             size_bytes < self.below_bytes
             and (not self.inside or any(folder in self.inside for folder in folders))
             and (not self.file_names or any(fnmatchcase(name, glob) for glob in self.file_names))
+            and (not self.sha256 or (digest is not None and digest(path) in self.sha256))
         )
 
 
@@ -145,19 +153,19 @@ class ProtectedData(_Strict):
                         return ProtectedItem(group=group.id, label=group.label, path="/".join(parts[:end]))
         return None
 
-    def file(self, path: str, size_bytes: int | None) -> ProtectedItem | None:
+    def file(self, path: str, size_bytes: int | None, digest: Digest | None = None) -> ProtectedItem | None:
         """Whether this regular file is such data by its name. An unknown size (None) counts as large."""
-        *folders, name = path.lower().split("/")
+        name = path.lower().rpartition("/")[2]
         for group in self.groups:
             if any(fnmatchcase(name, glob) for glob in group.file_names) and not (
-                size_bytes is not None and any(e.covers(folders, name, size_bytes) for e in group.not_when)
+                size_bytes is not None and any(e.covers(path, size_bytes, digest) for e in group.not_when)
             ):
                 return ProtectedItem(group=group.id, label=group.label, path=path)
         return None
 
-    def entry(self, path: str, *, is_dir: bool, size_bytes: int) -> ProtectedItem | None:
+    def entry(self, path: str, *, is_dir: bool, size_bytes: int, digest: Digest | None = None) -> ProtectedItem | None:
         """For a walk that visits every entry: a folder counts where it starts, a file by its name."""
         if is_dir:
             found = self.folder(path)
             return found if found is not None and found.path == path else None
-        return self.file(path, size_bytes)
+        return self.file(path, size_bytes, digest)

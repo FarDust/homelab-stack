@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
+from node_retention.adapters.content_digest import content_sha256
 from node_retention.domain.errors import (
     IncompleteProcessScanError,
     IncompleteTreeError,
@@ -237,7 +238,7 @@ class LocalFileSystem:
             has_socket = has_socket or stat.S_ISSOCK(st.st_mode)
             # Before the hard link shortcut below: a second link to a weight file is still a weight file.
             if protected is None and (is_dir or stat.S_ISREG(st.st_mode)):
-                protected = self._protected.entry(current, is_dir=is_dir, size_bytes=st.st_size)
+                protected = self._protected.entry(current, is_dir=is_dir, size_bytes=st.st_size, digest=content_sha256)
             if stat.S_ISREG(st.st_mode):
                 if not in_git_dir and os.path.basename(current) not in GIT_METADATA_FILES:
                     newest_a = max(newest_a, _plausible(st.st_atime, st.st_ctime, now))
@@ -283,7 +284,7 @@ class LocalFileSystem:
                 except (FileNotFoundError, PermissionError) as exc:
                     raise IncompleteTreeError(f"cannot stat stale candidate entry: {entry.path}") from exc
                 is_dir = stat.S_ISDIR(st.st_mode)
-                if self._protected.entry(entry.path, is_dir=is_dir, size_bytes=st.st_size) is not None:
+                if self._protected.entry(entry.path, is_dir=is_dir, size_bytes=st.st_size, digest=content_sha256) is not None:
                     continue
                 if is_dir:
                     stack.append(entry.path)

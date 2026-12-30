@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from node_retention.adapters.build_outputs import LocalBuildOutputs
 from node_retention.adapters.local import LocalFileSystem
 from node_retention.application.planning import Planner, Ports
 from node_retention.domain.errors import IncompleteTreeError
+from node_retention.domain.protection import NotWhen
 from tests.fakes import (
     NOW,
     PROTECTED,
@@ -92,6 +94,18 @@ def test_a_second_link_to_a_weight_file_is_found(tmp_path: Path) -> None:
     (tmp_path / "t" / "b").mkdir()
     os.link(first, tmp_path / "t" / "b" / "m.gguf")
     assert LocalFileSystem(PROTECTED).stats(str(tmp_path / "t")).protected is not None
+
+
+def test_a_known_library_copy_does_not_keep_its_tree_and_reading_it_is_no_use(tmp_path: Path) -> None:
+    copy = _file(tmp_path / "t" / "m.tflite")
+    digest = hashlib.sha256(copy.read_bytes()).hexdigest()
+    _age(tmp_path / "t")
+    exact = NotWhen(why="a library copy", below_bytes=8192, file_names=("*.tflite",), sha256=(digest,))
+    group = PROTECTED.groups[0].model_copy(update={"not_when": (exact,)})
+    known = PROTECTED.model_copy(update={"groups": (group,)})
+    assert LocalFileSystem(PROTECTED).stats(str(tmp_path / "t")).protected is not None
+    assert LocalFileSystem(known).stats(str(tmp_path / "t")).protected is None
+    assert copy.stat().st_atime == OLD
 
 
 def test_an_unreadable_folder_keeps_its_cache_and_the_rest_goes_on(tmp_path: Path) -> None:

@@ -1,5 +1,5 @@
 {
-  "about": "Test cases for every reader of protected_data.json. files: [path, size in bytes or null when unknown, group or null]. folders: [path, group or null, the folder or root that decides or null]. images: [tag, rule or null].",
+  "about": "Test cases for every reader of protected_data.json. files: [path, size in bytes or null when unknown, group or null]. content: [path, size, SHA-256 or null when it cannot be read, group or null]. folders: [path, group or null, the folder or root that decides or null]. images: [tag, rule or null].",
   "images": [
     ["ghcr.io/x/open-webui:0.6", "*open-webui*"],
     ["docker:cli", "docker:cli"],
@@ -28,6 +28,8 @@
     ["/c/Site-Packages/pkg/m.onnx", 10485759, null],
     ["/c/site-packages/pkg/m.onnx", 10485760, "models"],
     ["/c/node_modules/pkg/m.onnx", null, "models"],
+    ["/src/go/m.onnx", 5000, "models"],
+    ["/x/a.mlmodel", 5000, "models"],
     ["/x/safetensors", 5000, null],
     ["/x/app.bin", 1073741824, null],
     ["/x/video.mp4", 1073741824, null],
@@ -39,6 +41,12 @@
     ["/x/world/level.dat", 10, "minecraft_worlds"],
     ["/c/uv/level.dat", 10, "minecraft_worlds"],
     ["/x/world/region/r.0.0.mca", 10, "minecraft_worlds"]
+  ],
+  "content": [
+    ["/x/barcode.tflite", 390456, "6c7b209f4256ca4521d86f83d00904ada1a6a443010698463b750d757fae15a4", null],
+    ["/x/barcode.tflite", 390456, "0000000000000000000000000000000000000000000000000000000000000000", "models"],
+    ["/x/barcode.tflite", 390456, null, "models"],
+    ["/x/barcode.onnx", 390456, "6c7b209f4256ca4521d86f83d00904ada1a6a443010698463b750d757fae15a4", "models"]
   ],
   "folders": [
     ["/d/models--org--name", "models", "/d/models--org--name"],
