@@ -20,8 +20,8 @@ tests:
         exp_alerts:
           - exp_labels: {host: full, severity: warning, tier: maintenance}
             exp_annotations:
-              summary: "Docker's disk on full is still 93% full after cleaning"
-              description: "The last retention run on full finished and Docker's filesystem is still above the pressure level. The cleaning may be incomplete: read the skip and failure reasons in the last manifest first (I/O pressure, stale feed, short watch). What is then left is protected or in use: retained tags, local builds and volumes need a decision or an owner."
+              summary: "The disk that holds Docker on full is still 93% full after cleaning"
+              description: "The last full run on full finished and the disk that holds Docker is still above the pressure level. The figure counts everything on that disk, not only Docker. Compare it with `docker system df` first. If Docker is the larger part, read the skip and failure reasons in the last manifest: tagged images also stay where the node's settings switch that rule off. If other files are the larger part, no Docker cleaning can bring the disk down and their owner has to decide."
   - interval: 1m
     input_series:
       - series: 'node_retention_apply_last_run_timestamp_seconds{host="stopped"}'
@@ -37,8 +37,8 @@ tests:
         exp_alerts:
           - exp_labels: {host: stopped, severity: warning, tier: maintenance}
             exp_annotations:
-              summary: "Retention prune on stopped has not run"
-              description: "The prune runs every 6 hours and has completed no run for more than 8 hours on stopped. Check node-retention-apply timer and service; a healthy guard does not prove it."
+              summary: "Retention prune on stopped has not completed"
+              description: "The prune runs every 6 hours and has completed no run for more than 8 hours on stopped. It may have run and failed: read the log of node-retention-apply, then its timer. A healthy guard does not prove it."
 
   - interval: 5m
     input_series:

@@ -1144,7 +1144,8 @@ the instant between its check and its removal is removed with it; both cost a pu
 build creates the same name in the instant before it is given back, the name ends on the old image until the next build. Two
 guard runs at the same moment can lose one sighting; systemd starts only one, and the cost is one more pull. A removed image costs one pull at its next use. A container that lives between two guard runs is not
 noted. Local builds without a digest are never removed here; their owners remove them. `NodeRetentionDockerStillFull`
-fires when a run ends and the disk is still above the level, which means the rest is protected or in use.
+fires when a run ends and the disk is still above the level. The rest is then protected or in use, or it is not Docker's: the figure is the use of the whole disk.
+On a node where Docker holds a small part of the disk, or where the settings switch the image rule off, the condition is still true and only the owner of the other files can end it.
 
 **Verification.** `tests/test_unused_images.py` covers each keep rule, both ages, changes after planning, I/O stops, refused
 removals and the adapters. The alert is covered by `tests/prometheus`.

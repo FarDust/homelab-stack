@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Alerts of `tools/node-retention`: the text now says that the disk figure counts all files, not only Docker, and that a stale prune may have run and failed. See
+  [the node retention ADR](docs/adr/node_disk_retention_adr.md).
+
 - `tools/node-retention` 0.25.1: two runs that publish metrics at the same moment both finish.
 
 - `tools/node-retention` 0.25.0 reads one owner's list of data that stays, applies the memory rules for job trees only to memory, and records
