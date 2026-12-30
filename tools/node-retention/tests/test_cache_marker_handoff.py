@@ -16,7 +16,9 @@ from node_retention.domain.models import Outcome
 from tests.fakes import (
     GIB,
     HOUR,
+    PROTECTED,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -52,7 +54,7 @@ def setup_cache(tmp_path, *, age=60, release=True, owner_active=False, path=PATH
     procs = FakeProcs(alive={77})
     if owner_active:
         ledger.job_rows.append({"event": "start", "id": "job", "who": "lane-a", "pid": 77, "where": "/unrelated"})
-    ports = Ports(fs=fs, procs=procs, docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody())
+    ports = Ports(fs=fs, procs=procs, docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody())
     return settings, ports, ledger
 
 
@@ -138,7 +140,7 @@ def test_local_marker_reader_fails_closed(tmp_path, shape):
     else:
         os.mkfifo(marker)
     with pytest.raises(IncompleteTreeError):
-        read_cache_marker(LocalFileSystem(), str(tmp_path))
+        read_cache_marker(LocalFileSystem(PROTECTED), str(tmp_path))
 
 
 @pytest.mark.parametrize("release", [False, True])

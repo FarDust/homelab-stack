@@ -16,6 +16,7 @@ from node_retention.domain.models import (
 )
 from node_retention.domain.rules import OpenPrs
 from node_retention.domain.tasks import TaskContainer
+from node_retention.domain.tree_record import TreeContents
 
 
 class FileSystem(Protocol):
@@ -49,6 +50,10 @@ class FileSystem(Protocol):
 
     def used_percent(self, path: str) -> float:
         """Share of the filesystem holding `path` that is used, as `df` shows it."""
+        ...
+
+    def filesystem_type(self, path: str) -> str | None:
+        """Type of the filesystem that holds `path` (`tmpfs`, `ext4`), or None when it cannot be read."""
         ...
 
     def records_every_read(self, path: str) -> bool:
@@ -90,6 +95,19 @@ class EvidenceStore(Protocol):
 
         Raises `EvidenceNotSavedError` when the copy cannot be proven; the caller then keeps the tree.
         """
+        ...
+
+
+class TreeContentsStore(Protocol):
+    def record(self, tree: str, run_id: str) -> TreeContents:
+        """Write the list of every file of `tree` to disk and return it with the commits of its repositories.
+
+        Raises `EvidenceNotSavedError` when it cannot be complete; the caller then keeps the tree.
+        """
+        ...
+
+    def discard(self, contents: TreeContents) -> None:
+        """Drop the list of a tree that was not removed."""
         ...
 
 
@@ -148,6 +166,10 @@ class TaskContainers(Protocol):
 
     def writable_bytes(self, container_id: str) -> int:
         """Size of the container's own layer, 0 when it cannot be read."""
+        ...
+
+    def protected_file(self, container_id: str) -> str | None:
+        """Why the container's own files keep it (weights, a world, a save, or an unreadable list), or None."""
         ...
 
     def logs_kept(self, container_id: str) -> bool:

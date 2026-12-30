@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `tools/node-retention` 0.25.0 reads one owner's list of data that stays, applies the memory rules for job trees only to memory, and records
+  files, commits and owners before a tree goes. See [the list ADR](docs/adr/protected_data_list_adr.md).
+
 - `tools/node-retention` 0.24.2: unpushed commits are kept unless a real Git server has them. See
   [the ADR](docs/adr/node_disk_retention_adr.md).
 

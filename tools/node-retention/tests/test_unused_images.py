@@ -109,9 +109,9 @@ def test_age_gate_is_shorter_only_under_disk_pressure(tmp_path: Path) -> None:
     assert World(tmp_path, *images, used=85.0).chosen() == ["a:1"]
 
 
-def test_retained_tags_always_stay_even_when_the_settings_name_other_globs(tmp_path: Path) -> None:
+def test_images_named_in_the_owners_list_stay_with_the_reason(tmp_path: Path) -> None:
     images = (image(1, "a:1", "a:retained-1234"), image(2, "ghcr.io/x/open-webui:0.6"), image(3, "c:1"))
-    w = World(tmp_path, *images, image_keep_globs=["*open-webui*"])
+    w = World(tmp_path, *images)
     assert w.chosen() == ["c:1"]
     assert "retained" in w.reason("a:1") and "open-webui" in w.reason("ghcr.io/x/open-webui:0.6")
 

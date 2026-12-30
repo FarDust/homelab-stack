@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.25.0
+
+- Protected data: AI models, the Jellyfin library, game saves and Minecraft worlds stay, in the plan and again just before a
+  removal. The list is one file for every cleaner, `/etc/homelab/protected-data.json` (source: `tools/shared/protected_data.json`);
+  without a valid list nothing is removed. Install it before this release.
+- A world stays whole: a folder with a `level.dat` is left alone with everything in it. A stopped container stays when it wrote into a listed folder.
+- The list must hold its four groups, and a pattern that could match nothing is refused. Every log names the list in use, and a list error is published as a failed run.
+- The image names that never go are in the same file with a reason each; `NODE_RETENTION_IMAGE_KEEP_GLOBS` has no effect any more.
+- `node-retention kept` lists the old copies that only this list keeps, as JSON, for the owner to decide.
+- Job trees on a disk: the size cap and the hourly windows apply only when the jobs root is proven to be memory (`tmpfs`). On a
+  disk, a tree goes only under `NODE_RETENTION_JOB_DISK_FREE_FLOOR_GIB` (50), after its job is over and
+  `NODE_RETENTION_JOB_DISK_IDLE_DAYS` (7) without use.
+- Before a tree goes, the manifest names its owners, its jobs, the commit of every repository in it and a list of all its files,
+  kept for `evidence_days` in `<ci_root>/tmpfs-evidence`. A tree that cannot be recorded stays.
+- One cache or cache marker that cannot be read no longer stops the plan.
+- When the filesystem type of a jobs root is unknown, or the mount table can be read in two ways, `shm-gc` removes nothing and fails.
+- A repository that Git cannot read is named in the record. The file list of a tree that stays is dropped.
+
 ## 0.24.2
 
 - Fix: a commit counts as stored elsewhere only on a remote-tracking branch whose remote is a real server (https or ssh on another

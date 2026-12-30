@@ -14,7 +14,9 @@ from node_retention.domain.models import Outcome
 from tests.fakes import (
     GIB,
     HOUR,
+    PROTECTED,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -43,10 +45,11 @@ def test_root_absence_revalidated_with_real_lstat(tmp_path: Path, stage: int, in
     replacement_inode = replacement.stat().st_ino
     settings = make_settings(tmp_path, shm_jobs_root=root, shm_stray_root=None)
     fs = FakeFs(root_free=20 * GIB)
+    fs.filesystems[str(root)] = "tmpfs"
     fs.add(str(candidate), 100, 26 * HOUR)
     ledger = FakeLedger()
     ports = Ports(fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(),
-                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody())
+                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody())
     plan = Planner(settings, ports).build_shm()
     assert [c.path for c in plan.candidates] == [str(candidate)]
     calls = 0
@@ -76,7 +79,7 @@ def test_root_absence_revalidated_with_real_lstat(tmp_path: Path, stage: int, in
             return original_device(path)
         if interleaving == "probe-permission":
             raise PermissionError(errno.EACCES, "cannot prove absence", path)
-        return LocalFileSystem().device(path)
+        return LocalFileSystem(PROTECTED).device(path)
 
     fs.on_stats = concurrent_change
     fs.device = strict_device
@@ -98,7 +101,7 @@ def test_partial_prune_failure_is_not_reclassified_as_missing(tmp_path: Path):
     fs.add(path, 100, 26 * HOUR)
     ledger = FakeLedger()
     ports = Ports(fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(),
-                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody())
+                  jobs=FakeJobs(ledger), evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody())
     plan = Planner(settings, ports).build_shm()
 
     def partial_remove(path: str):

@@ -1110,7 +1110,7 @@ that nothing uses. A pressure-based replacement of the host script had been inst
 
 **Decision.** This package owns them. `apply` proposes an exact image ID with its exact tags when all of this holds:
 
-1. no tag matches `image_keep_globs`. `*:retained-*` is always part of it: those tags are written by the maintenance job
+1. no tag matches `image_names` of the owner's list ([decision](protected_data_list_adr.md)). `*:retained-*` is part of it: those tags are written by the maintenance job
    ([image retention](deploy_source_binding_and_image_retention_adr.md)) on the newest three images of each repository, and
    on managers on the service images. The two mechanisms stay apart: that job decides what is held, this one removes the rest;
 2. no container, running or stopped, uses it;
@@ -1303,3 +1303,45 @@ for ever, as before, because no branch reaches it. An ssh alias or a domain name
 for ever.
 
 **Verification.** `tests/test_git_custody_real_server.py`.
+
+## Job trees on a disk (0.25.0)
+
+**Context.** The size cap and the hourly windows of the job trees give memory back. A node without a large `/dev/shm` pointed the jobs root at a
+folder on its disk. The cap of 8 GiB then removed trees that had been idle for ten minutes, while the disk had hundreds of GiB free.
+
+**Decision.** The memory rules apply only when the mount table says the jobs root is `tmpfs` or `ramfs`. Any other type means a disk. When the
+type is unknown, no tree is judged and `shm-gc` fails, so its metric shows it. There, no tree is read or judged while the disk has `job_disk_free_floor_gib` free. Below that, a tree goes when a ledger
+job named it or its name gives a lane or a pid, no such job or lane is running, and nothing used it for `job_disk_idle_days`. Source custody, open files, mounts and
+running jobs are checked as before. A cache whose owner asked for its release still goes at once. Strays follow the same test of their root.
+
+**Alternatives.** A separate setting for the cap on each node was the first repair; it depends on somebody remembering it. Refusing a jobs root on a
+disk would leave those nodes without any cleaning.
+
+**Verification.** `tests/test_job_trees_on_disk.py`.
+
+## Protected data and removal records (0.25.0)
+
+**Context.** Some data is never a leftover, wherever it lies: model weights, a media library, game worlds and saves, container volumes. Until now only
+`protected_globs` kept such paths, and a node's own list replaces the default one. And after a removal, the manifest gave a path, a size and a
+reason, which does not answer whose tree it was or whether its content exists elsewhere.
+
+**Decision.** What stays is the owner's list, one configuration file for every cleaner ([decision](protected_data_list_adr.md)). The tree walk that
+measures a path also looks for listed entries, before it skips a second hard link, so every rule that removes a path sees them: the plan lists the path
+with the reason, and the removal step looks again, because data may arrive in between. Pruning of old cache files and of build output leaves such
+entries and removes the rest. A stopped Swarm copy is kept when it wrote such a file outside a volume.
+
+Before a tree is removed, a list of every file (path, size, write time) goes to disk, and the manifest entry names that list, the commit and remotes of every
+repository in the tree, the lanes that named it and their last jobs. A tree whose record cannot be written stays. User names, passwords
+and query strings are cut from remote addresses.
+
+A list describes something that went: when the tree stays, its list is dropped, and once a removal has begun it is kept whatever the result. Old lists
+are removed without a list of their own. A repository that Git cannot read is named with the reason. An address that can be read in two ways is not
+recorded, because either reading could show a password.
+
+**Limits.** Untagged images and build cache are removed without a look inside; no rule removes a volume. A small weight file committed as a test
+fixture keeps the job tree that holds it.
+
+**Alternatives.** Longer default globs were rejected: a node that sets its own list would lose them. Protecting whole cache roots would stop all
+cache cleaning.
+
+**Verification.** `tests/test_protected_data_and_records.py`, `tests/test_models_in_caches.py`, `tests/test_removal_record_defects.py`.
