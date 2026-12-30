@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Compose 0.9.0: isolate the temporary upload reader's issuer and mount separate versions of the
+  [owner binding and expiring grant](docs/adr/inpainter_data_stack_adr.md).
+
 - Fix: a volume backup source that was renamed or removed leaves the metrics file, so `NodeVolumeBackupStale` no longer fires for
   it. A configured source that fails keeps its alert. See [the ADR](docs/adr/node_volume_restic_backup_adr.md).
 

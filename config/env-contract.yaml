@@ -1502,6 +1502,30 @@ variables:
   required: true
   description: The 64 hexadecimal digits of the signed release image's SHA-256 manifest digest.
   example: '0000000000000000000000000000000000000000000000000000000000000000'
+- name: INPAINTER_DATA_OWNER_VERSION
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: Version of the independently verified owner binding.
+  example: '1'
+- name: INPAINTER_DATA_READER_ISSUER
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: Machine issuer restricted to delegated read routes.
+  example: https://issuer.example.invalid/realms/service
+- name: INPAINTER_DATA_READER_VERSION
+  kind: literal
+  owner: apps/inpainter-data
+  used_by:
+  - apps/inpainter-data
+  required: true
+  description: Immutable version of the expiring read grant.
+  example: '1'
 - name: INPAINTER_DATA_ROUTE_ENABLED
   kind: literal
   owner: apps/inpainter-data

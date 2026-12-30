@@ -16,6 +16,14 @@ services:
         tmpfs:
           size: 16777216
     secrets:
+      - source: inpainter_data_reader
+        target: inpainter_data_reader
+        uid: '10001'
+        mode: 0400
+      - source: inpainter_data_owner
+        target: inpainter_data_owner
+        uid: '10001'
+        mode: 0400
       - source: inpainter_data_s3_access
         target: inpainter_data_s3_access
         uid: '10001'
@@ -34,6 +42,11 @@ services:
         "access_key_file":"/run/secrets/inpainter_data_s3_access",
         "secret_key_file":"/run/secrets/inpainter_data_s3_secret"}
       INPAINTER_DATA_DATABASE_DSN_FILE: /run/secrets/inpainter_data_db_dsn
+      # The service issuer is scoped to delegated reads. Keep ordinary sync on the human realm.
+      INPAINTER_DATA_DELEGATION_ISSUER: >-
+        {"issuer":"${INPAINTER_DATA_READER_ISSUER:?required}","audience":"inpainter-data"}
+      INPAINTER_DATA_DELEGATION_FILE: /run/secrets/inpainter_data_reader
+      INPAINTER_DATA_DELEGATION_OWNER_FILE: /run/secrets/inpainter_data_owner
       # asyncpg needs an explicit CA bundle for verify-full. See docs/adr/inpainter_data_stack_adr.md.
       PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
       INPAINTER_DATA_ISSUERS: >-
@@ -85,6 +98,12 @@ networks:
   traefik-public:
     external: true
 secrets:
+  inpainter_data_reader:
+    external: true
+    name: inpainter_data_reader_v${INPAINTER_DATA_READER_VERSION:?required}
+  inpainter_data_owner:
+    external: true
+    name: inpainter_data_owner_v${INPAINTER_DATA_OWNER_VERSION:?required}
   inpainter_data_s3_access:
     external: true
     name: inpainter_data_s3_access_v${INPAINTER_DATA_S3_SECRET_VERSION:-1}
