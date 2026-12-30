@@ -17,6 +17,10 @@ routers:
     path: /ready
   dashboard:
     path: /dashboard/
+  alc-approvals:
+    path: /health
+    status: [200]
+    body: ["[BODY].status == ok"]
   vllm-gemma4-models:
     path: /v1/models
     status: [200]
