@@ -118,6 +118,16 @@ variables:
   required: true
   description: Subject of the test person who owns the test copy, in the human realm.
   example: your-test-subject
+- name: ALC_APPROVALS_TIME_ZONE
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  - apps/approvals-test
+  required: false
+  default: UTC
+  description: IANA time zone of the person who reads the notifications.
+  example: UTC
 - name: ANYTHINGLLM_JWT_SECRET
   kind: literal
   owner: llms/governance
