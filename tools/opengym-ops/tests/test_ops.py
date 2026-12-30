@@ -226,6 +226,20 @@ def test_lost_source_still_assigned_blocks_restore(cluster: FakeCluster) -> None
     assert not cluster.restored_on
 
 
+def test_new_task_during_stop_prevents_restore(cluster: FakeCluster, monkeypatch: pytest.MonkeyPatch) -> None:
+    scale = cluster.scale
+
+    def delayed_exit(service: str, replicas: int) -> None:
+        scale(service, replicas)
+        if replicas == 0:
+            cluster.ghost = Task("replacement", "a", "running", None, wanted=False)
+
+    monkeypatch.setattr(cluster, "scale", delayed_exit)
+    with pytest.raises(OpsError, match="did not stop"):
+        ops(cluster).restore()
+    assert not cluster.restored_on
+
+
 def test_a_lost_node_uses_the_newest_copy_and_says_how_old_it_is(cluster: FakeCluster) -> None:
     with pytest.raises(OpsError, match="still ready"):
         ops(cluster).move("heavy", source_off="a")
@@ -269,11 +283,11 @@ def test_a_restore_that_cannot_work_stops_nothing(cluster: FakeCluster) -> None:
     assert cluster.replicas == 1 and not cluster.restored_on
 
 
-def test_a_failed_restore_starts_the_old_data_again(cluster: FakeCluster) -> None:
+def test_a_failed_restore_keeps_the_writer_stopped(cluster: FakeCluster) -> None:
     cluster.restore_fails = True
     with pytest.raises(OpsError, match="restored files differ"):
         ops(cluster).restore()
-    assert cluster.replicas == 1 and cluster.variables["OPENGYM_EPOCH"] == "1"
+    assert cluster.replicas == 0 and cluster.variables["OPENGYM_EPOCH"] == "1"
 
 
 def test_only_an_image_with_a_digest_is_deployed() -> None:

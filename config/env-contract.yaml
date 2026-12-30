@@ -3274,8 +3274,7 @@ variables:
   owner: apps/opengym
   used_by:
   - apps/opengym
-  required: false
-  default: light
+  required: true
   description: load.tier label of the node that holds openGym's volume; changed only by tools/opengym-ops move.
   example: light
 - name: OPENGYM_PROXY_CIDR

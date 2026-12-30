@@ -187,10 +187,11 @@ class Ops:
                 if newest is None:
                     raise OpsError("the store holds no verified copy")
                 wanted = newest.id
-            chosen = self._restore_job(steps, after, wanted).restored
         except OpsError:
             self._start_again(node)
             raise
+        # Once a restore is submitted the volume may still be changing, even after a timeout.
+        chosen = self._restore_job(steps, after, wanted).restored
         downtime = self._take_over(steps, after, node, chosen.users, began)
         age = max(0, stopped_at - chosen.unix)
         return MoveResult(node.name, node.name, after.epoch, chosen.id, chosen.users, age, downtime, steps)
@@ -231,12 +232,18 @@ class Ops:
         return downtime
 
     def _stop(self) -> None:
-        stopping = writers(self._cluster.tasks(self._api))
+        initial = self._cluster.tasks(self._api)
+        stopping = writers(initial)
+        old_history = {task.id for task in initial if not task.wanted}
+
+        def stopped() -> bool:
+            tasks = self._cluster.tasks(self._api)
+            stopping.update(task.id for task in tasks if task.id not in old_history)
+            return not writers(tasks) and has_ended(tasks, stopping)
+
         try:
             self._cluster.scale(self._api, 0)
-            self._wait(
-                lambda: has_ended(self._cluster.tasks(self._api), stopping), STOP_LIMIT_SECONDS, "openGym did not stop"
-            )
+            self._wait(stopped, STOP_LIMIT_SECONDS, "openGym did not stop")
         except OpsError:
             self._cluster.scale(self._api, 1)
             raise
@@ -257,6 +264,9 @@ class Ops:
         return _parse(Report, self._keeper_job(spec, "report", ("report",), volume=False))
 
     def _keeper_job(self, spec: ApiSpec, name: str, args: tuple[str, ...], *, volume: bool) -> str:
+        constraints = ("node.labels.node.ephemeral != true",)
+        if volume:
+            constraints = (f"node.labels.load.tier == {spec.tier}", *constraints)
         for secret in spec.secrets:
             self._cluster.ensure_secret(secret.name, secret.file)
         return self._cluster.run_job(
@@ -264,7 +274,7 @@ class Ops:
                 name=f"{self._settings.stack}-{name}",
                 image=spec.image,
                 args=args,
-                constraints=(f"node.labels.load.tier == {spec.tier}", "node.labels.node.ephemeral != true"),
+                constraints=constraints,
                 networks=(self._settings.shared_network,),
                 environment={
                     k: v for k, v in spec.environment.items() if k.startswith(("KEEPER_", "RESTIC_", "GOMAXPROCS"))

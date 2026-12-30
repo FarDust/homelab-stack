@@ -128,4 +128,5 @@ read the store. Keep that volume until someone has checked it for newer workouts
 
 - **Upgrade:** match the private API build to the pinned `web` version, run the private integration tests, build and deploy.
 - **Roll back the API:** only together with a restore of a copy made before the upgrade.
-- **Take it offline:** `OPENGYM_ROUTE_ENABLED=false`, or scale both services to 0. The volume and the copies stay.
+- **Take it offline:** set and export `OPENGYM_ROUTE_ENABLED=false`, run `uv run cluster-utils deploy stack apps-opengym --timeout 420` and verify the web service label `traefik.enable=false`. Alternatively scale both services to 0. The volume and the copies stay.
+- **Failed in-place restore:** keep the API stopped until the restore task has ended and the volume and epoch have been verified.

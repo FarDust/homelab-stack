@@ -61,6 +61,9 @@ class FakeDocker:
                 return self._list("container", rest)
             case [("network" | "volume") as kind, "ls", *rest]:
                 return self._list(kind, rest)
+            case ["network", "disconnect", network, _container]:
+                self._find("network", network)
+                return ""
             case ["network", "create", *rest]:
                 if rest[-1] in self.items["network"]:
                     raise LookupError("network already exists")

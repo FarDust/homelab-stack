@@ -6,7 +6,7 @@ version: '3.9'
 # after openGym has exited. Create the instance, move it and recover it with tools/opengym-ops; see docs/runbooks/opengym.md
 x-placement: &placement
   constraints:
-    - node.labels.load.tier == ${OPENGYM_LOAD_TIER:-light}
+    - node.labels.load.tier == ${OPENGYM_LOAD_TIER?err}
     - node.labels.node.ephemeral != true
 services:
   # Not called "api": other stacks use that alias on the shared networks and nginx could reach the wrong application.
