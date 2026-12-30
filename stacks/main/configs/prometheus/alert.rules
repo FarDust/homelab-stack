@@ -420,8 +420,8 @@ groups:
       severity: warning
       tier: maintenance
     annotations:
-      summary: "Docker's disk on {{ $labels.host }} is still {{ $value | printf \"%.0f\" }}% full after cleaning"
-      description: "The last retention run on {{ $labels.host }} finished and Docker's filesystem is still above the pressure level. The cleaning may be incomplete: read the skip and failure reasons in the last manifest first (I/O pressure, stale feed, short watch). What is then left is protected or in use: retained tags, local builds and volumes need a decision or an owner."
+      summary: "The disk that holds Docker on {{ $labels.host }} is still {{ $value | printf \"%.0f\" }}% full after cleaning"
+      description: "The last full run on {{ $labels.host }} finished and the disk that holds Docker is still above the pressure level. The figure counts everything on that disk, not only Docker. Compare it with `docker system df` first. If Docker is the larger part, read the skip and failure reasons in the last manifest: tagged images also stay where the node's settings switch that rule off. If other files are the larger part, no Docker cleaning can bring the disk down and their owner has to decide."
 
   - alert: NodeRetentionApplyStale
     expr: time() - node_retention_apply_last_run_timestamp_seconds > 8 * 3600
@@ -430,8 +430,8 @@ groups:
       severity: warning
       tier: maintenance
     annotations:
-      summary: "Retention prune on {{ $labels.host }} has not run"
-      description: "The prune runs every 6 hours and has completed no run for more than 8 hours on {{ $labels.host }}. Check node-retention-apply timer and service; a healthy guard does not prove it."
+      summary: "Retention prune on {{ $labels.host }} has not completed"
+      description: "The prune runs every 6 hours and has completed no run for more than 8 hours on {{ $labels.host }}. It may have run and failed: read the log of node-retention-apply, then its timer. A healthy guard does not prove it."
 
   # A node whose guard reports but whose prune never completed has no timestamp to grow old.
   - alert: NodeRetentionApplyNeverRan
