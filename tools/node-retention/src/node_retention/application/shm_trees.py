@@ -15,6 +15,7 @@ Rules, evaluated per tree and then for the whole directory:
 3d. reads extend a tree's life once, by at most its own window and `shm_read_protect_hours`, counted from the last
     write; and a tree whose every ledger job is over takes the window of 3b under any name
     (section "Finished jobs, bounded reads and evidence (0.22.0)");
+(A jobs root on a disk follows `disk_job_trees.py` instead.)
 4. while the directory exceeds `shm_cap_gib`, the oldest trees idle for at least `shm_cap_min_idle_minutes` go first.
 
 Under every rule a tree that holds Git work kept nowhere else (uncommitted or untracked changes, commits, tags or
@@ -35,6 +36,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from node_retention.application.cache_marker import read_cache_marker
+from node_retention.application.disk_job_trees import disk_candidates, in_memory, type_unknown
 from node_retention.application.releases import why_kept
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
@@ -81,12 +83,24 @@ class ShmTreePolicy:
         self._policy_gate = gate
         self._skipped = skipped
         self._now = now
+        self.unknown_roots: list[str] = []
+        self._kept_for_lane: set[str] = set()
         self._reclaimed: dict[str, Candidate] = {}  # regenerable subtrees of custody-kept trees, by path
 
     def candidates(self) -> list[Candidate]:
         s, p = self._s, self._p
         # Fails closed: an unreadable ledger raises, so no tree is judged without knowing the active lanes.
         rows = self._rows = p.jobs.rows()
+        self.unknown_roots = [
+            r.as_posix() for r in (s.shm_jobs_root, s.shm_stray_root) if r is not None and type_unknown(p, r.as_posix())
+        ]
+        for root in self.unknown_roots:
+            reason = "filesystem type unknown: the mount table does not say if this is memory or a disk"
+            self._skipped.append(Skipped(path=root, size_bytes=0, reason=reason))
+        if s.shm_jobs_root.as_posix() in self.unknown_roots:
+            return self._memory_strays(rows)
+        if not in_memory(p, s.shm_jobs_root.as_posix()):
+            return self._on_disk(rows) + self._memory_strays(rows)
         known, active = job_lanes(rows, p.procs.is_alive)
         self._roots = tuple(r.as_posix() for r in (s.shm_jobs_root, s.shm_stray_root) if r is not None)
         self._active = active
@@ -105,7 +119,7 @@ class ShmTreePolicy:
                     self._keep_unobserved(path, exc)
         total = sum(st.size_bytes for _, st in trees)
         chosen: list[Candidate] = []
-        self._kept_for_lane = kept_for_lane = set()
+        kept_for_lane = self._kept_for_lane
         waiting: list[tuple[str, TreeStats]] = []  # not collectable by rules 1-3, still eligible for rule 4
         for path, st in trees:
             try:
@@ -132,10 +146,45 @@ class ShmTreePolicy:
                 if cand is not None:
                     chosen.append(cand)
                     remaining -= cand.size_bytes
-        chosen += self._strays(known, active)
+        chosen += self._memory_strays(rows)
         # Checked after every rule has run: a subtree is proposed once, and never beside its own whole tree.
         whole = [c.path for c in chosen]
         return chosen + [c for path, c in self._reclaimed.items() if not any(overlaps(path, w) for w in whole)]
+
+    def _on_disk(self, rows: list[dict[str, object]]) -> list[Candidate]:
+        """The jobs root is not memory: neither the cap nor the hourly windows apply to it."""
+        s, p = self._s, self._p
+        self._roots = (s.shm_jobs_root.as_posix(),)
+        self._active = job_lanes(rows, p.procs.is_alive)[1]
+        self._named = named_trees(rows, self._roots)
+
+        def gate(path: str, reason: str, idle_s: float) -> Candidate | None:
+            try:
+                return self._gate(path, Category.SHM, 0.0, reason, idle_s, reclaim=False, bound_reads=False)
+            except IncompleteTreeError as exc:
+                self._keep_unobserved(path, exc)
+                return None
+
+        def released_cache(path: str) -> Candidate | None:
+            try:
+                cand = self._judge(path, p.fs.stats(path), set(), self._active)[0]
+                # The marker is read again there. Without its release only the hourly rules would be left, and those
+                # are for memory.
+                return cand if cand is not None and cand.cache_marker is not None and cand.cache_marker.release_requested else None
+            except IncompleteTreeError as exc:
+                self._keep_unobserved(path, exc)
+                return None
+
+        return disk_candidates(s, p, rows, gate, released_cache, self._skipped)
+
+    def _memory_strays(self, rows: list[dict[str, object]]) -> list[Candidate]:
+        root = self._s.shm_stray_root
+        if root is None or not in_memory(self._p, root.as_posix()):
+            return []
+        known, active = job_lanes(rows, self._p.procs.is_alive)
+        self._roots = tuple(r.as_posix() for r in (self._s.shm_jobs_root, root))
+        self._active, self._named = active, named_trees(rows, self._roots)
+        return self._strays(known, active)
 
     def _strays(self, known: set[str], active: set[str]) -> list[Candidate]:
         """This user's tmpfs entries outside the job trees: untouched, unused, unnamed by a running job.

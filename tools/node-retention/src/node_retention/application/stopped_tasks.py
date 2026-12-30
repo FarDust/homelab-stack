@@ -41,6 +41,7 @@ def stopped_task_candidates(settings: Settings, ports: Ports, now: float) -> tup
         why = still_replaced(copy, containers, settings, now)
         if why is None and not ports.tasks.logs_kept(copy.container_id):
             why = "its last log line was not found in the log store"
+        why = why or ports.tasks.protected_file(copy.container_id)
         size = ports.tasks.writable_bytes(copy.container_id)
         if why is not None:
             kept.append(Skipped(path=path, size_bytes=size, reason=f"{copy.name}: {why}"))

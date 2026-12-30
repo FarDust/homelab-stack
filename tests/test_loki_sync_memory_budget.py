@@ -18,6 +18,13 @@ def test_budget_allows_concurrent_metadata_without_changing_cpu() -> None:
     assert resources["reservations"] == {"cpus": "0.05", "memory": "512M"}
 
 
+def test_the_replica_server_has_room_for_the_whole_file_list() -> None:
+    """Measured peak at 112,000 files: 391 MB. The Go target stays under the limit, or the kernel stops the server first."""
+    replica = yaml.safe_load(STACK.read_text(encoding="utf-8"))["services"]["loki-replica"]
+    assert replica["deploy"]["resources"]["limits"] == {"cpus": "0.25", "memory": "512M"}
+    assert replica["environment"]["GOMEMLIMIT"] == "320MiB"
+
+
 def test_backup_and_replica_contract_remains_intact() -> None:
     service = _sync()
     environment = service["environment"]

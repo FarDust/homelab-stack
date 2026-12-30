@@ -16,19 +16,24 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import time
+from collections.abc import Set as AbstractSet
 from typing import NamedTuple
 
+from node_retention.adapters.git_servers import is_real_server, own_host_names
 from node_retention.domain.errors import SourceCustodyUnknownError
+from node_retention.domain.tree_record import RepositoryHead
 
 _GITLINK = "160000"
 _SYMLINK = "120000"
 _EXECUTABLE = "100755"
 _CHUNK = 1 << 20
+_PULL_REQUEST_REF = re.compile(r"refs/remotes/pull/[0-9]+/(?:merge|head)")
 # Work parked in the git directory that no ref reaches (an autostash) lives under these while an operation is open.
 _OPEN_OPERATIONS = ("rebase-merge", "rebase-apply", "MERGE_AUTOSTASH")
 _SAFE_CONFIG = (
@@ -89,10 +94,32 @@ def _records(output: bytes) -> list[tuple[list[str], str]]:
     return parsed
 
 
+def _without_secrets(url: str) -> str:
+    """The address without password, query or fragment: a job may put a token in it. An address that can be read in two
+    ways is not shown at all."""
+    scheme, mark, rest = url.partition("://")
+    if not mark:
+        user, at, address = url.rpartition("@")
+        return address if at and ":" in user else url
+    host, slash, tail = rest.partition("/")
+    user, _, server = host.rpartition("@")
+    _, colon, port = server.partition(":")
+    if re.search("[?#]", user) or (colon and "@" in tail) or ("@" in server + tail and re.search("[?#]", server)) or (port and not re.match(r"\d+([?#]|$)", port)):
+        return f"{scheme}://(address not shown)"
+    cut = re.split("[?#]", server)[0]
+    return f"{scheme}://{cut}" if cut != server else f"{scheme}://{server}{slash}{re.split('[?#]', tail)[0]}"
+
+
 class GitCustody:
-    def __init__(self, timeout_s: float = 60.0, drop_prefix: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        timeout_s: float = 60.0,
+        drop_prefix: list[str] | None = None,
+        own_hosts: AbstractSet[str] | None = None,
+    ) -> None:
         self._timeout_s = timeout_s
         self._drop_prefix = drop_prefix
+        self._own_hosts = own_host_names() if own_hosts is None else own_hosts
 
     def unpreserved_work(self, path: str) -> str | None:
         for kind, repo in self._repositories(path):
@@ -102,6 +129,24 @@ class GitCustody:
             if reason is not None:
                 return reason
         return None
+
+    def heads(self, path: str) -> list[RepositoryHead]:
+        """The checked-out commit and remotes of every repository below `path`; raises when the tree cannot be walked.
+
+        One that Git cannot read (a worktree whose repository is gone) is named with the reason: it is a record only. The
+        rules that ask for source custody have already kept a tree with such a repository."""
+        found = []
+        for kind, repo in self._repositories(path):
+            where = ("--git-dir=.",) if kind == "bare" else ()
+            try:
+                head = self._git(repo, *where, "rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1)).stdout.decode().strip()
+                urls = self._git(repo, *where, "config", "--local", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1)).stdout
+            except SourceCustodyUnknownError as exc:
+                found.append(RepositoryHead(path=repo, commit=None, unreadable=str(exc)))
+                continue
+            remotes = [_without_secrets(line.partition(" ")[2]) for line in os.fsdecode(urls).splitlines()]
+            found.append(RepositoryHead(path=repo, commit=head or None, remotes=remotes))
+        return found
 
     def _repositories(self, path: str) -> list[tuple[str, str]]:
         def fail(exc: OSError) -> None:
@@ -120,7 +165,9 @@ class GitCustody:
             dirnames[:] = [d for d in dirnames if d != ".git"]
         return found
 
-    def _git(self, repo: str, *args: str, ok: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess[bytes]:
+    def _git(
+        self, repo: str, *args: str, ok: tuple[int, ...] = (0,), user_config: bool = False
+    ) -> subprocess.CompletedProcess[bytes]:
         # Inherited GIT_* variables could point git at another repository; the ceiling stops discovery above `repo`.
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(
@@ -134,6 +181,8 @@ class GitCustody:
             GIT_TERMINAL_PROMPT="0",
             LC_ALL="C",
         )
+        if user_config:
+            del env["GIT_CONFIG_GLOBAL"], env["GIT_CONFIG_NOSYSTEM"]
         prefix = _default_drop_prefix() if self._drop_prefix is None else self._drop_prefix
         try:
             proc = subprocess.run(
@@ -171,14 +220,46 @@ class GitCustody:
         if untracked.stdout:
             return f"{changed}: untracked files"
         if self._has_unpushed(repo):
-            return f"Git work tree {repo!a} has commits, tags or stashes on no remote-tracking branch"
+            return f"Git work tree {repo!a} has commits, tags or stashes on no remote-tracking branch of a real Git server"
         return self._git_dir_reason(repo)
 
     def _has_unpushed(self, repo: str, *git_dir: str) -> bool:
         """Every commit any ref or HEAD reaches (branches, tags, stash, detached HEAD) must also be reachable from a
-        remote-tracking ref; an empty repository has none and passes."""
-        listing = self._git(repo, *git_dir, "rev-list", "--max-count=1", "--all", "--not", "--remotes")
+        branch of a real server; an empty repository has none and passes."""
+        names = os.fsdecode(self._git(repo, *git_dir, "remote").stdout).splitlines()
+        servers = self._server_remotes(repo, names, *git_dir)
+        # Without a name, `--remotes` would mean every remote.
+        saved = [f"--remotes={name}" for name in servers]
+        if names and servers == names and not any(name.partition("/")[0] == "pull" for name in names):
+            saved += self._pull_request_refs(repo, *git_dir)
+        listing = self._git(repo, *git_dir, "rev-list", "--max-count=1", "--all", *(["--not", *saved] if saved else []))
         return bool(listing.stdout.strip())
+
+    def _pull_request_refs(self, repo: str, *git_dir: str) -> list[str]:
+        """`actions/checkout` stores the pull request it fetched here, below no remote's name. Such a ref does not say which
+        remote it came from, so it counts only where every remote is a server."""
+        listed = self._git(repo, *git_dir, "for-each-ref", "--format=%(refname)", "refs/remotes/pull/").stdout
+        return [ref for ref in os.fsdecode(listed).splitlines() if _PULL_REQUEST_REF.fullmatch(ref)]
+
+    def _server_remotes(self, repo: str, names: list[str], *git_dir: str) -> list[str]:
+        """The remotes whose every address, after `insteadOf`, is a real server. Git moves their branches only after a
+        fetch or a push, and a push may go to its own address (`pushurl`). As decided in
+        docs/adr/node_disk_retention_adr.md, "Real Git servers"."""
+        found = []
+        for name in names:
+            # The name becomes a pattern below: it must not reach the branches of another remote.
+            if re.search(r"[*?\[\\]", name) or any(other.startswith(f"{name}/") for other in names):
+                continue
+            urls: list[str] = []
+            for way in ((), ("--push",)):
+                # The rewriting rules of the user count too. This command reads settings and starts nothing.
+                shown = self._git(
+                    repo, *git_dir, "remote", "get-url", *way, "--all", "--", name, ok=(0, 2, 128), user_config=True
+                )
+                urls += os.fsdecode(shown.stdout).splitlines() if shown.returncode == 0 else [""]
+            if urls and all(is_real_server(url, self._own_hosts) for url in urls):
+                found.append(name)
+        return found
 
     def _git_dir_reason(self, repo: str) -> str | None:
         git_dir = os.fsdecode(self._git(repo, "rev-parse", "--absolute-git-dir").stdout.rstrip(b"\r\n"))
@@ -196,7 +277,7 @@ class GitCustody:
         # `submodule deinit` leaves the submodule repository, with its local commits, only under `modules`.
         for module in self._module_dirs(os.path.join(git_dir, "modules")):
             if self._has_unpushed(module, "--git-dir=."):
-                return f"submodule repository {module!a} has commits, tags or stashes on no remote-tracking branch"
+                return f"submodule repository {module!a} has commits, tags or stashes on no remote-tracking branch of a real Git server"
         return None
 
     def _module_dirs(self, modules: str) -> list[str]:

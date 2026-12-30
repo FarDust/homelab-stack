@@ -20,6 +20,7 @@ from tests.fakes import (
     GIB,
     HOUR,
     NOW,
+    PROTECTED,
     FakeClock,
     FakeCustody,
     FakeDocker,
@@ -139,13 +140,13 @@ def test_logs_count_as_kept_only_with_the_exact_last_line(
 ) -> None:
     monkeypatch.setattr(subprocess, "run", Cli({"logs": logs, "ps": (0, "store\n", ""), "run": answer}))
     monkeypatch.setattr(DockerTasks, "_first_line", lambda self, cid: f"{STAMP} hello")
-    assert DockerTasks("busybox", "logs").logs_kept(OLD) is kept
+    assert DockerTasks("busybox", "logs", PROTECTED).logs_kept(OLD) is kept
 
 
 def test_a_missing_first_line_means_the_logs_are_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", Cli({"logs": (0, f"{STAMP} bye", ""), "ps": (0, "store", ""), "run": (0, loki(), "")}))
     monkeypatch.setattr(DockerTasks, "_first_line", lambda self, cid: "2026-12-29T18:00:00.5Z hello")
-    assert DockerTasks("busybox", "logs").logs_kept(OLD) is False
+    assert DockerTasks("busybox", "logs", PROTECTED).logs_kept(OLD) is False
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs a POSIX shell")
@@ -153,7 +154,7 @@ def test_output_that_is_not_utf8_is_read(tmp_path: Path) -> None:
     fake = tmp_path / "docker"
     fake.write_text(f"#!/bin/sh\nprintf '{STAMP} \\377\\376\\n'\n")
     fake.chmod(0o755)
-    tasks = DockerTasks("busybox", "logs", binary=str(fake))
+    tasks = DockerTasks("busybox", "logs", PROTECTED, binary=str(fake))
     assert tasks.logs_kept(OLD) is False
     assert tasks._first_line(OLD).startswith(STAMP)
 
@@ -164,7 +165,7 @@ def test_a_stalled_log_read_ends(tmp_path: Path) -> None:
     fake.write_text("#!/bin/sh\nexec sleep 30\n")
     fake.chmod(0o755)
     with pytest.raises(TaskLookupError, match="in time"):
-        DockerTasks("busybox", "logs", binary=str(fake), timeout_s=0.3)._first_line(OLD)
+        DockerTasks("busybox", "logs", PROTECTED, binary=str(fake), timeout_s=0.3)._first_line(OLD)
 
 
 def test_an_unknown_state_keeps_every_copy_and_the_rest_of_the_plan(tmp_path: Path) -> None:
@@ -193,19 +194,19 @@ def test_a_container_record_is_read_and_a_strange_one_refused(monkeypatch: pytes
     labels = {"com.docker.swarm.service.id": "svc", "com.docker.swarm.task.id": "t1"}
     row = {"id": OLD, "name": "/web.1.t1", "created": STAMP, "state": state, "labels": labels}
     monkeypatch.setattr(subprocess, "run", Cli({"ps": (0, OLD, ""), "inspect": (0, json.dumps(row), "")}))
-    (task,) = DockerTasks("busybox", "logs").containers()
+    (task,) = DockerTasks("busybox", "logs", PROTECTED).containers()
     assert (task.slot, task.stopped, task.exit_code, task.health) == ("web.1", True, 137, None)
     monkeypatch.setattr(subprocess, "run", Cli({"ps": (0, OLD, ""), "inspect": (0, "{}", "")}))
     with pytest.raises(TaskLookupError):
-        DockerTasks("busybox", "logs").containers()
+        DockerTasks("busybox", "logs", PROTECTED).containers()
     monkeypatch.setattr(subprocess, "run", Cli({"ps": (0, OLD, ""), "inspect": (1, "", "Error: No such object: a")}))
-    assert DockerTasks("busybox", "logs").containers() == []
+    assert DockerTasks("busybox", "logs", PROTECTED).containers() == []
 
 
 def test_removal_uses_no_force_and_no_volume_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     cli = Cli({"rm": (0, OLD, ""), "inspect": (1, "", "no such container")})
     monkeypatch.setattr(subprocess, "run", cli)
-    assert DockerTasks("busybox", "logs").remove(OLD) is True
+    assert DockerTasks("busybox", "logs", PROTECTED).remove(OLD) is True
     assert cli.calls[0] == ["rm", OLD]
     with pytest.raises(TaskLookupError):
-        DockerTasks("busybox", "logs").remove("abc")
+        DockerTasks("busybox", "logs", PROTECTED).remove("abc")

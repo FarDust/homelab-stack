@@ -527,7 +527,7 @@ services:
         - traefik.swarm.network=traefik
         - traefik.swarm.lbswarm=true
   anythingllm:
-    image: mintplexlabs/anythingllm
+    image: mintplexlabs/anythingllm:latest@sha256:5e165230c666587d5a4f3c6dd1353974521b721493dbdc3ca6558a94bf7e5212
     networks:
       - traefik
     cap_add:
@@ -552,7 +552,9 @@ services:
       - EMBEDDING_MODEL_PREF=nomic-embed-text:latest
       - EMBEDDING_MODEL_MAX_CHUNK_LENGTH=8192
       - VECTOR_DB=qdrant
-      - QDRANT_ENDPOINT=${QDRANT_ENDPOINT?err}
+      # Its Qdrant client drops the default port of an https address and calls 6333, so it needs an explicit one;
+      # as decided in docs/adr/qdrant_api_key_from_secret_adr.md
+      - QDRANT_ENDPOINT=http://qdrant:6333
       - QDRANT_API_KEY=${QDRANT_API_KEY?err}
       - WHISPER_PROVIDER=local
       - TTS_PROVIDER=native

@@ -19,6 +19,7 @@ from tests.fakes import (
     GIB,
     HOUR,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -48,7 +49,7 @@ def _plan(tmp_path: Path, fs: FakeFs, rows=None, procs=None, docker=None, **kw: 
         docker=docker or FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(ledger),
-        evidence=FakeEvidence(), custody=FakeCustody(),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody(),
     )
     return settings, ports, ledger, Planner(settings, ports).build_shm()
 
@@ -190,7 +191,7 @@ def test_unreadable_ledger_fails_closed_for_trees_too(tmp_path: Path) -> None:
     ledger.unreadable = True
     settings = make_settings(tmp_path)
     ports = Ports(
-        fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody()
+        fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody()
     )
     with pytest.raises(LedgerUnreadableError):
         Planner(settings, ports).build_shm()
@@ -238,7 +239,7 @@ def _cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fs: FakeFs, rows, aliv
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(ledger),
-        evidence=FakeEvidence(), custody=FakeCustody(),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody(),
     )
     monkeypatch.setattr(cli, "_settings", lambda: settings)
     monkeypatch.setattr(cli, "_ports", lambda s: ports)
@@ -323,7 +324,7 @@ def test_guard_exits_1_when_shm_gc_fails_but_still_checks_the_root_floor(
     ledger.unreadable = True
     settings = make_settings(tmp_path)
     ports = Ports(
-        fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), evidence=FakeEvidence(), custody=FakeCustody()
+        fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(ledger), evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody()
     )
     monkeypatch.setattr(cli, "_settings", lambda: settings)
     monkeypatch.setattr(cli, "_ports", lambda s: ports)

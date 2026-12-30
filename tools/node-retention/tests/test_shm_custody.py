@@ -25,6 +25,7 @@ from tests.fakes import (
     HOUR,
     NOW,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -52,7 +53,7 @@ def _plan(tmp_path: Path, fs: FakeFs, custody: FakeCustody, rows=None, procs=Non
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(rows or [])),
-        evidence=FakeEvidence(), custody=custody,
+        evidence=FakeEvidence(), contents=FakeContents(), custody=custody,
     )
     return Planner(settings, ports).build_shm()
 
@@ -140,7 +141,7 @@ def test_the_custody_checks_own_reads_do_not_block_removal(tmp_path: Path) -> No
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(rows)),
-        evidence=FakeEvidence(), custody=AtimeBumpingCustody(fs),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=AtimeBumpingCustody(fs),
     )
     plan = Planner(settings, ports).build_shm()
     assert [c.path for c in plan.candidates] == [f"{ROOT}/orphan-old"]
@@ -160,7 +161,7 @@ def test_apply_rechecks_custody_and_keeps_work_that_appeared_after_the_plan(tmp_
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(rows)),
-        evidence=FakeEvidence(), custody=custody,
+        evidence=FakeEvidence(), contents=FakeContents(), custody=custody,
     )
     plan = Planner(settings, ports).build_shm()
     custody.work[f"{ROOT}/lane-g1"] = "Git work tree has uncommitted or untracked changes"
@@ -217,6 +218,7 @@ def pushed_clone(tmp_path: Path) -> Path:
     tree = tmp_path / "job"
     tree.mkdir()
     _git(tree, "clone", "-q", "--branch", "main", str(remote), "src")
+    _git(tree / "src", "remote", "set-url", "origin", "https://git.example.org/repo.git")  # as after a real fetch
     return tree
 
 
@@ -295,7 +297,7 @@ def test_repository_under_an_ignored_directory_is_still_checked(pushed_clone: Pa
     (src / ".gitignore").write_text("build/\n")
     _git(src, "add", ".gitignore")
     _git(src, "commit", "-q", "-m", "ignore")
-    _git(src, "push", "-q", "origin", "HEAD:main")
+    _git(src, "update-ref", "refs/remotes/origin/main", "HEAD")  # as after a push
     nested = src / "build" / "inner"
     nested.mkdir(parents=True)
     _git(nested, "init", "-q")
@@ -344,7 +346,7 @@ def test_a_write_during_the_apply_time_custody_check_keeps_the_tree(tmp_path: Pa
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger(rows)),
-        evidence=FakeEvidence(), custody=custody,
+        evidence=FakeEvidence(), contents=FakeContents(), custody=custody,
     )
     plan = Planner(settings, ports).build_shm()
 
@@ -425,7 +427,7 @@ def test_repository_inside_a_dependency_directory_is_checked(pushed_clone: Path)
     (src / ".gitignore").write_bytes(b"node_modules/\n")
     _git(src, "add", ".gitignore")
     _git(src, "commit", "-q", "-m", "ignore")
-    _git(src, "push", "-q", "origin", "HEAD:main")
+    _git(src, "update-ref", "refs/remotes/origin/main", "HEAD")  # as after a push
     nested = src / "node_modules" / "local-package"
     nested.mkdir(parents=True)
     _git(nested, "init", "-q")
@@ -457,7 +459,7 @@ def test_an_incomplete_untracked_listing_is_unknown(tmp_path: Path, monkeypatch:
 
 def _pushed(src: Path, message: str) -> None:
     _git(src, "commit", "-q", "-m", message)
-    _git(src, "push", "-q", "origin", "HEAD:main")
+    _git(src, "update-ref", "refs/remotes/origin/main", "HEAD")  # as after a push
 
 
 @needs_git
