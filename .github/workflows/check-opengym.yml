@@ -1,0 +1,47 @@
+name: Check openGym tools
+
+on:
+  pull_request:
+    paths: &paths
+      - 'tools/opengym-testkit/**'
+      - 'tools/opengym-ops/**'
+      - 'stacks/apps/opengym.yml'
+      - 'docs/runbooks/opengym.md'
+      - 'stacks/main/configs/prometheus/**'
+      - 'tests/test_opengym_stack.py'
+      - 'tests/prometheus/opengym-alerts.test.yml'
+      - '.github/workflows/check-opengym.yml'
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ops:
+    name: opengym-ops and stack contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          version: '0.12.5'
+          python-version: '3.13'
+      - run: uv run --frozen ruff check . && uv run --frozen ruff format --check . && uv run --frozen pytest -q
+        working-directory: tools/opengym-ops
+      - run: uv run --no-project --with ./tools/opengym-testkit --with typer==0.21.1 python -m unittest discover -s tools/opengym-ops/drill
+      - run: uv run --no-project --python 3.13 --with pytest==8.4.2 --with pyyaml==6.0.3 pytest -q tests/test_opengym_stack.py
+      - name: Alert rules
+        run: >-
+          docker run --rm -v "$PWD/stacks/main/configs/prometheus:/rules:ro"
+          -v "$PWD/tests/prometheus:/tests:ro" --entrypoint promtool prom/prometheus:v3.10.0
+          test rules /tests/opengym-alerts.test.yml

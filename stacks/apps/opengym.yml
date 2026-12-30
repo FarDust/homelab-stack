@@ -1,0 +1,172 @@
+version: '3.9'
+# openGym (upstream DuarteSantos8/openGym, AGPL-3.0): workout tracker, stack apps-opengym. As decided in docs/adr/opengym_stack_adr.md
+# Tailnet only on opengym.${LOCAL_DOMAIN}; openGym signs in with Keycloak itself, so no oauth2-proxy and no public route.
+# File storage is a temporary exception: v1.4.7 has no database support. The keeper is the first process of
+# the API container: it refuses a wrong or empty volume, is the only writer's parent, copies the data to RustFS and makes the last copy
+# after openGym has exited. Create the instance, move it and recover it with tools/opengym-ops; see docs/runbooks/opengym.md
+x-placement: &placement
+  constraints:
+    - node.labels.load.tier == ${OPENGYM_LOAD_TIER?err}
+    - node.labels.node.ephemeral != true
+services:
+  # Not called "api": other stacks use that alias on the shared networks and nginx could reach the wrong application.
+  opengym-api:
+    image: ${OPENGYM_API_IMAGE?err}
+    user: '1000:1000'
+    networks: [internal, traefik]  # traefik: RustFS, Keycloak through the ingress, and the Prometheus scrape
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 150s  # openGym 15 s, then the last copy up to 120 s
+    volumes:
+      - opengym_data:/state
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 134217728
+    secrets:
+      - source: oidc_client_secret
+        target: oidc_client_secret
+        uid: '1000'
+        mode: 0400
+      - source: s3_access_key
+        target: s3_access_key
+        uid: '1000'
+        mode: 0400
+      - source: s3_secret_key
+        target: s3_secret_key
+        uid: '1000'
+        mode: 0400
+      - source: restic_password
+        target: restic_password
+        uid: '1000'
+        mode: 0400
+    environment:
+      PORT: '3000'
+      # Passkeys are bound to this host for good: a different name makes every passkey useless.
+      RP_ID: opengym.${LOCAL_DOMAIN?err}
+      ORIGIN: https://opengym.${LOCAL_DOMAIN?err}
+      RP_NAME: openGym
+      TRUST_PROXY: '1'
+      INVITE_ONLY: '1'
+      ALLOW_GUEST: '0'
+      COACH_DISABLED: '1'
+      API_TOKENS: 'off'
+      OIDC_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore
+      OIDC_CLIENT_ID: opengym
+      OIDC_LABEL: Keycloak
+      OIDC_ONLY: '1'
+      OIDC_LOGOUT: '1'
+      OIDC_ROLE_MAP: access=opengym,admin=opengym-admin
+      KEEPER_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+      KEEPER_INSTANCE_ID: ${OPENGYM_INSTANCE_ID?err}
+      KEEPER_EPOCH: ${OPENGYM_EPOCH?err}
+      KEEPER_METRICS_ADDR: 0.0.0.0:9464
+      KEEPER_DEBOUNCE_SECONDS: '60'
+      KEEPER_MAX_INTERVAL_SECONDS: '600'
+      KEEPER_S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
+      KEEPER_S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+      # Plain HTTP inside the overlay; restic encrypts on the client.
+      RESTIC_REPOSITORY: s3:http://rustfs:9000/${OPENGYM_BACKUP_BUCKET:-opengym-backup}/live
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+      RESTIC_CACHE_DIR: /tmp/restic
+      GOMAXPROCS: '1'
+    # Only asks whether openGym answers. Upstream's check fails when the disk is full, and a restart cannot fix that;
+    # the alert OpenGymDataNotWritable covers it. Ten retries: docs/adr/health_check_tolerance_adr.md
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/opengym-keeper", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+    deploy:
+      replicas: 1
+      endpoint_mode: dnsrr  # one address on the crowded shared overlay instead of two
+      placement: *placement
+      resources:
+        reservations:
+          memory: 128M
+        limits:
+          memory: 512M  # swap: node default, Swarm has no per-task setting
+          cpus: '0.5'
+      restart_policy:
+        condition: any
+        delay: 30s
+      update_config:
+        order: stop-first  # never two writers
+        failure_action: pause  # an older version must not open data a newer one has written
+        monitor: 120s
+  web:
+    image: ghcr.io/duartesantos8/opengym-web:1.4.7@sha256:f513e0e257cfdc729a032bbb76e6c2edd2a634bb02f4ef657de0321c9d0d8ea9
+    networks: [internal, traefik-public]
+    # Not read_only: nginx renders its configuration as uid 101 at the start, and Swarm drops the owner and mode of a tmpfs.
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 134217728
+    environment:
+      BACKEND: opengym-api
+      PORT: '3000'
+      NGINX_PORT: '8080'
+      REAL_IP_FROM: ${OPENGYM_PROXY_CIDR?err}
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    deploy:
+      replicas: 1
+      placement: *placement
+      resources:
+        reservations:
+          memory: 32M
+        limits:
+          memory: 192M
+          cpus: '0.25'
+      restart_policy:
+        condition: any
+        delay: 15s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      labels:
+        - traefik.enable=${OPENGYM_ROUTE_ENABLED:-false}
+        - traefik.swarm.network=traefik-public
+        - traefik.swarm.lbswarm=true
+        - traefik.http.services.opengym.loadbalancer.server.port=8080
+        - traefik.http.routers.opengym.rule=Host(`opengym.${LOCAL_DOMAIN?err}`)
+        - traefik.http.routers.opengym.entrypoints=websecure
+        - traefik.http.routers.opengym.tls=true
+        - traefik.http.routers.opengym.tls.certresolver=le-dns
+        - traefik.http.routers.opengym.service=opengym
+networks:
+  internal:
+    driver: overlay
+  traefik:
+    external: true
+  traefik-public:
+    external: true
+volumes:
+  opengym_data:
+    driver: local
+secrets:
+  oidc_client_secret:
+    name: opengym_oidc_client_secret-${OPENGYM_SECRET_VERSION:-1}
+    file: ${OPENGYM_SECRETS_DIR:-../../secrets/opengym}/oidc_client_secret
+  # Bucket-scoped RustFS user that cannot delete a snapshot (tools/opengym-ops bootstrap-bucket), not the root key.
+  s3_access_key:
+    name: opengym_s3_access_key-${OPENGYM_SECRET_VERSION:-1}
+    file: ${OPENGYM_SECRETS_DIR:-../../secrets/opengym}/s3_access_key
+  s3_secret_key:
+    name: opengym_s3_secret_key-${OPENGYM_SECRET_VERSION:-1}
+    file: ${OPENGYM_SECRETS_DIR:-../../secrets/opengym}/s3_secret_key
+  # Also kept in the operator's password store: without it every copy is unreadable.
+  restic_password:
+    name: opengym_restic_password-${OPENGYM_SECRET_VERSION:-1}
+    file: ${OPENGYM_SECRETS_DIR:-../../secrets/opengym}/restic_password

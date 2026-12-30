@@ -1011,6 +1011,86 @@ groups:
       summary: "Image Review: undelivered verdicts are not being measured"
       description: "Prometheus has no fresh image_review_undelivered metrics, so ImageReviewVerdictUndelivered cannot fire. Check the apps-image-review_api service and its logs."
 
+# openGym keeps its data in files on one node until it supports PostgreSQL; its keeper copies them to RustFS.
+# As decided in docs/adr/opengym_stack_adr.md; what to do is in docs/runbooks/opengym.md.
+- name: opengym-data
+  rules:
+  - alert: OpenGymCopyLate
+    expr: time() - max(opengym_keeper_last_verified_copy_timestamp_seconds{job="opengym"}) > 1200
+    for: 5m
+    labels:
+      severity: critical
+      tier: apps
+    annotations:
+      summary: "openGym: no good copy of the data for more than 20 minutes"
+      description: "The last good copy is {{ $value | humanizeDuration }} old; it should be at most 10 minutes. Losing the node now loses the workouts since then. Read the log of apps-opengym_opengym-api: the store may be unreachable, or the data damaged."
+  - alert: OpenGymMetricsMissing
+    # Only while Swarm is meant to run it: silent before the first deploy and when it is scaled to 0 on purpose.
+    expr: >-
+      absent(opengym_keeper_start_timestamp_seconds{job="opengym"})
+      and on() (max(swarm_replica_tasks_desired{job="node-exporter", service_name="apps-opengym_opengym-api"}) > 0)
+    for: 10m
+    labels:
+      severity: critical
+      tier: apps
+    annotations:
+      summary: "openGym: its keeper does not report"
+      description: "openGym is down, or the keeper refused the volume. The log of apps-opengym_opengym-api says REFUSED and why. Do not create a new instance over it."
+  - alert: OpenGymDataDamaged
+    expr: max(opengym_keeper_data_damaged{job="opengym"}) == 1
+    for: 0m
+    labels:
+      severity: critical
+      tier: apps
+    annotations:
+      summary: "openGym: a data file is damaged"
+      description: "The keeper found a damaged file and stores the copies apart from the good ones. The log names the file. Restore the newest verified copy."
+  - alert: OpenGymDataSuspect
+    expr: max(opengym_keeper_data_suspect{job="opengym"}) == 1
+    for: 0m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "openGym: the data lost something it had"
+      description: "A profile or its workouts disappeared, db.json shrank by half or the session secret changed; the API log names it. Until someone runs `opengym-keeper accept` or restores a copy, no copy counts as good."
+  - alert: OpenGymDataNotWritable
+    expr: max(opengym_keeper_app_up{job="opengym"}) == 1 and max(opengym_keeper_data_writable{job="opengym"}) == 0
+    for: 5m
+    labels:
+      severity: critical
+      tier: apps
+    annotations:
+      summary: "openGym cannot write its data directory"
+      description: "New workouts stay on the phone. Check the free space and the mount of the volume on its node; a restart does not help."
+  - alert: OpenGymRestoreCheckFailed
+    expr: max(opengym_keeper_restore_check_ok{job="opengym"}) == 0
+    for: 5m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "openGym: the daily restore check failed"
+      description: "The newest good copy could not be restored with the same hashes, or restic found a problem in the store. Read the log of apps-opengym_opengym-api."
+  - alert: OpenGymRestoreCheckOld
+    expr: time() - max(opengym_keeper_last_restore_check_timestamp_seconds{job="opengym"}) > 172800 and time() - max(opengym_keeper_start_timestamp_seconds{job="opengym"}) > 7200
+    for: 10m
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "openGym: no restore check for more than 48 hours"
+      description: "The daily check that restores the newest copy and compares every hash did not succeed."
+  - alert: OpenGymSnapshotsMany
+    expr: max(opengym_keeper_snapshots{job="opengym"}) > 5000
+    for: 1h
+    labels:
+      severity: warning
+      tier: apps
+    annotations:
+      summary: "openGym: more than 5,000 copies in the store"
+      description: "The keeper cannot delete copies on purpose. Thin them out with the maintenance key, see docs/runbooks/opengym.md."
+
 # CI queue with time leases; decision in FarDust/ci-dispatch docs/adr/ci_dispatch_adr.md.
 - name: ci-dispatch
   rules:

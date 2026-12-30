@@ -166,6 +166,19 @@ endpoints:
   - '[STATUS] < 500'
   - '[RESPONSE_TIME] < 3000'
   - '[CERTIFICATE_EXPIRATION] > 72h'
+- name: opengym
+  group: apps/opengym
+  url: https://opengym.${LOCAL_DOMAIN}/
+  interval: 5m
+  client:
+    timeout: 5s
+  conditions:
+  - '[CONNECTED] == true'
+  - '[STATUS] < 500'
+  - '[RESPONSE_TIME] < 3000'
+  - '[CERTIFICATE_EXPIRATION] > 72h'
+  - '[STATUS] != 404'
+  enabled: false
 - name: supabase-analytics
   group: apps/supabase
   url: https://analytics.${LOCAL_DOMAIN}/

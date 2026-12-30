@@ -58,6 +58,7 @@ disabled:
   cubejs: not deployed
   dnscrypt-server: not deployed
   pihole: not deployed
+  opengym: not deployed
   ragflow: scaled to 0
   ragflow-mcp: scaled to 0
 # Secondary checks that use the internal service path; labelled as diagnostics, never the primary signal.
