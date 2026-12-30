@@ -121,6 +121,12 @@ services:
         - "traefik.http.routers.oauth2-proxy.tls.certresolver=le-dns"
         - "traefik.http.routers.oauth2-proxy.service=oauth2-proxy"
         - "traefik.http.services.oauth2-proxy.loadbalancer.server.port=4180"
+        # Shared by services of other stacks. Traefik drops the labels of a service without a running task, so the middleware
+        # lives with the service it calls; see docs/adr/keycloak_two_instances_adr.md
+        - "traefik.http.middlewares.oauth2-proxy-forward-auth.forwardAuth.address=http://main-identity-gateway_oauth2-proxy:4180/oauth2/auth"
+        - "traefik.http.middlewares.oauth2-proxy-forward-auth.forwardAuth.authRequestHeaders=Authorization,X-Forwarded-Host,X-Forwarded-Proto,X-Forwarded-Uri,X-Forwarded-Method"
+        - "traefik.http.middlewares.oauth2-proxy-forward-auth.forwardAuth.trustForwardHeader=true"
+        - "traefik.http.middlewares.oauth2-proxy-forward-auth.forwardAuth.authResponseHeaders=Authorization,X-Auth-Request-User,X-Auth-Request-Email,X-Auth-Request-Access-Token"
         - "traefik.swarm.network=traefik"
 
 configs:

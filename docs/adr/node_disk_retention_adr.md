@@ -247,7 +247,7 @@ checkout with uncommitted changes.
    directories included, so a repository nested under an ignored directory is still found) and keeps it on unmerged or
    staged changes, a tracked file whose bytes differ from the indexed blob or that is missing without
    `skip-worktree`, an untracked file, any ref, stash or detached HEAD that reaches a commit no remote-tracking ref
-   reaches (including a submodule repository left under `modules`), an operation in progress (rebase or merge
+   of a real server reaches (since 0.24.2, "Real Git servers"; including a submodule repository left under `modules`), an operation in progress (rebase or merge
    autostash), or a bare repository. A walk, read or git failure, an incomplete untracked listing, or hashing past the
    timeout is `SourceCustodyUnknownError`: the tree is kept and the reason reported. Without a wired adapter the
    planner's default answers unknown, so a composition that forgets it collects nothing. Apply checks custody again
@@ -1059,7 +1059,8 @@ The timed and explicit Docker maintenance obtains only the builder-cache value u
 [`GET /system/df?type=build-cache`](https://docs.docker.com/reference/api/engine/version/v1.56/), introduced in
 [API 1.42](https://docs.docker.com/reference/api/engine/version-history/). It uses the Unix socket selected by the
 same CLI context (including `DOCKER_CONTEXT` taking precedence over `DOCKER_HOST`), with version negotiation and an
-explicit error for unavailable, incompatible or malformed answers. API 1.52 introduced `BuildCacheUsage.Reclaimable`;
+explicit error for unavailable, incompatible or malformed answers. API 1.52 introduced `BuildCacheUsage.Reclaimable`
+(left out by the daemon when it is zero, which 0.24.2 reads as zero);
 older supported responses compute the same CLI total by summing unused, unshared records. No request falls back to
 an unfiltered inventory. The existing builder prune command and minimum cache age are unchanged. HTTPX (Encode,
 16,185 GitHub stars observed against the 1,000-star threshold, BSD-3-Clause) provides the maintained Unix-socket HTTP
@@ -1109,7 +1110,7 @@ that nothing uses. A pressure-based replacement of the host script had been inst
 
 **Decision.** This package owns them. `apply` proposes an exact image ID with its exact tags when all of this holds:
 
-1. no tag matches `image_keep_globs`. `*:retained-*` is always part of it: those tags are written by the maintenance job
+1. no tag matches `image_names` of the owner's list ([decision](protected_data_list_adr.md)). `*:retained-*` is part of it: those tags are written by the maintenance job
    ([image retention](deploy_source_binding_and_image_retention_adr.md)) on the newest three images of each repository, and
    on managers on the service images. The two mechanisms stay apart: that job decides what is held, this one removes the rest;
 2. no container, running or stopped, uses it;
@@ -1274,3 +1275,73 @@ globs, and a record lives at most 14 days. An invalid record stops every command
 host from the node would need a credential there.
 
 **Verification.** `tests/test_released_trees.py`.
+
+## Real Git servers (0.24.2)
+
+2026-12-29, owner lira, review 2027-01-29.
+
+**Context.** Source custody accepted any remote-tracking branch as the copy elsewhere, whatever the remote was. Two clones that fetched from
+each other, a clone of a bundle inside its own folder, and a clone whose local origin was already gone all passed, so a clean-up run
+could remove commits that no server had. Versions 0.17.1 and 0.24.1 answered so for test repositories of each kind.
+
+**Decision.** A commit counts as stored elsewhere when a remote-tracking branch reaches it and every address of that remote is a real server: `https`,
+`ssh` or `user@host:path` on another host. Git moves such a branch after a fetch or a push, so no login is needed. The address is
+judged after `insteadOf` and `pushInsteadOf`, with the rules of the user who runs the collector, and the push address counts too, because a push also
+moves the branch. Local paths, `file://`, bundles, `http://`, `git://`, remote helpers, a remote without an address, `localhost`, loopback addresses and
+the names and addresses of this node are not servers. A branch left behind by a removed remote counts for nothing.
+`actions/checkout` stores a pull request in `refs/remotes/pull/<number>/merge` or `/head`, below no remote's name. These two refs count as well when
+there is a remote, every remote is a real server and none is called `pull` or `pull/...`.
+
+**Consequences.** A finished clone that came from a bundle or a local mirror stays until its commits are on a branch from a server, or a person releases
+it. Everything else is judged as before.
+
+**Limits.** The address is what the repository says now. A clone of a bundle whose address was changed to a server afterwards, without a fetch, passes. So does
+a branch written by hand below a server's name, as `git fetch /folder main:refs/remotes/origin/x` does. A tag that `actions/checkout` checked out stays
+for ever, as before, because no branch reaches it. An ssh alias or a domain name that leads back to this node is not recognised. A server that later lost the branch is not noticed.
+
+**Alternatives.** Asking the server needs a login for private repositories, which these nodes do not hold; without one, every private clone would stay
+for ever.
+
+**Verification.** `tests/test_git_custody_real_server.py`.
+
+## Job trees on a disk (0.25.0)
+
+**Context.** The size cap and the hourly windows of the job trees give memory back. A node without a large `/dev/shm` pointed the jobs root at a
+folder on its disk. The cap of 8 GiB then removed trees that had been idle for ten minutes, while the disk had hundreds of GiB free.
+
+**Decision.** The memory rules apply only when the mount table says the jobs root is `tmpfs` or `ramfs`. Any other type means a disk. When the
+type is unknown, no tree is judged and `shm-gc` fails, so its metric shows it. There, no tree is read or judged while the disk has `job_disk_free_floor_gib` free. Below that, a tree goes when a ledger
+job named it or its name gives a lane or a pid, no such job or lane is running, and nothing used it for `job_disk_idle_days`. Source custody, open files, mounts and
+running jobs are checked as before. A cache whose owner asked for its release still goes at once. Strays follow the same test of their root.
+
+**Alternatives.** A separate setting for the cap on each node was the first repair; it depends on somebody remembering it. Refusing a jobs root on a
+disk would leave those nodes without any cleaning.
+
+**Verification.** `tests/test_job_trees_on_disk.py`.
+
+## Protected data and removal records (0.25.0)
+
+**Context.** Some data is never a leftover, wherever it lies: model weights, a media library, game worlds and saves, container volumes. Until now only
+`protected_globs` kept such paths, and a node's own list replaces the default one. And after a removal, the manifest gave a path, a size and a
+reason, which does not answer whose tree it was or whether its content exists elsewhere.
+
+**Decision.** What stays is the owner's list, one configuration file for every cleaner ([decision](protected_data_list_adr.md)). The tree walk that
+measures a path also looks for listed entries, before it skips a second hard link, so every rule that removes a path sees them: the plan lists the path
+with the reason, and the removal step looks again, because data may arrive in between. Pruning of old cache files and of build output leaves such
+entries and removes the rest. A stopped Swarm copy is kept when it wrote such a file outside a volume.
+
+Before a tree is removed, a list of every file (path, size, write time) goes to disk, and the manifest entry names that list, the commit and remotes of every
+repository in the tree, the lanes that named it and their last jobs. A tree whose record cannot be written stays. User names, passwords
+and query strings are cut from remote addresses.
+
+A list describes something that went: when the tree stays, its list is dropped, and once a removal has begun it is kept whatever the result. Old lists
+are removed without a list of their own. A repository that Git cannot read is named with the reason. An address that can be read in two ways is not
+recorded, because either reading could show a password.
+
+**Limits.** Untagged images and build cache are removed without a look inside; no rule removes a volume. A small weight file committed as a test
+fixture keeps the job tree that holds it.
+
+**Alternatives.** Longer default globs were rejected: a node that sets its own list would lose them. Protecting whole cache roots would stop all
+cache cleaning.
+
+**Verification.** `tests/test_protected_data_and_records.py`, `tests/test_models_in_caches.py`, `tests/test_removal_record_defects.py`.

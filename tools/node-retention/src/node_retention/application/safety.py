@@ -34,12 +34,16 @@ def unsafe_reason(
 ) -> tuple[Outcome, str] | None:
     """Why `path` must not be deleted, or None when it is safe as far as paths go.
 
+    - it neither lies in nor contains a root or folder of the owner's list of protected data;
     - the path lies strictly below a configured deletion root (or is a configured cache unit) and has no `..`;
     - no symlink in its ancestry leads elsewhere (`whole_path_resolves` also requires the path itself to be no
       symlink, for walks that descend into it);
     - no mount point lies at or below it, so a removal never crosses into another filesystem;
     - no job that may still run (job ledger) names a path inside it or above it.
     """
+    protected = settings.protected_data.root(path) or settings.protected_data.folder(path)
+    if protected is not None:
+        return Outcome.SKIPPED_PROTECTED, f"protected data: {protected}"
     if posixpath.normpath(path) != path or not settings.is_allowed_target(path):
         return Outcome.SKIPPED_UNSAFE, "outside the configured retention roots"
     parent = posixpath.dirname(path)

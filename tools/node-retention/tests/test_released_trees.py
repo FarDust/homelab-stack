@@ -19,7 +19,9 @@ from tests.fakes import (
     GIB,
     HOUR,
     NOW,
+    PROTECTED,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -47,7 +49,7 @@ def wire(tmp: Path, fs: FakeFs, record: dict[str, object], rows: list[dict[str, 
     custody = FakeCustody({TREE: "bare Git repository: its refs may be the only copy"})
     ports = Ports(
         fs=fs, procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(FakeLedger(rows or [])),
-        custody=custody, evidence=FakeEvidence(),
+        custody=custody, evidence=FakeEvidence(), contents=FakeContents(),
     )
     return make_settings(tmp).model_copy(update={"shm_release": TmpfsRelease.model_validate(record)}), ports
 
@@ -146,7 +148,7 @@ def test_the_change_time_covers_a_copy_with_an_old_write_time(tmp_path: Path) ->
     (tmp_path / "old").write_text("x")
     os.utime(tmp_path / "old", (1, 1))
     os.utime(tmp_path, (1, 1))
-    stats = LocalFileSystem().stats(str(tmp_path))
+    stats = LocalFileSystem(PROTECTED).stats(str(tmp_path))
     assert stats.newest_mtime == 1 and stats.newest_ctime > 1e9
 
 

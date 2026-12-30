@@ -262,14 +262,6 @@ variables:
   default: clickhouse
   description: ClickHouse default user
   example: default
-- name: CLOUDFLARE_N8N_TUNNEL_TOKEN
-  kind: secret-file
-  owner: security/vendor
-  used_by:
-  - security/vendor
-  required: true
-  description: Cloudflare Tunnel token for n8n ingress (from Cloudflare Zero Trust dashboard)
-  secret_file: cloudflare/n8n_tunnel_token
 - name: CLUSTER_UTILS__POSTGRES_DB
   kind: literal
   owner: external
@@ -419,6 +411,7 @@ variables:
   - productivity/tools
   - retrieval/documents
   - security/network
+  - security/vendor
   - vision/generation
   required: false
   default: '0'

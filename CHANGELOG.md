@@ -4,6 +4,26 @@
 
 - 0.9.0: openGym as stack `apps-opengym`, with Keycloak sign-in, copies to RustFS, alerts, and a tested move between nodes. The route is off until `OPENGYM_ROUTE_ENABLED=true`. See [the ADR](docs/adr/opengym_stack_adr.md).
 
+- `tools/node-retention` 0.25.0 reads one owner's list of data that stays, applies the memory rules for job trees only to memory, and records
+  files, commits and owners before a tree goes. See [the list ADR](docs/adr/protected_data_list_adr.md).
+
+- `tools/node-retention` 0.24.2: unpushed commits are kept unless a real Git server has them. See
+  [the ADR](docs/adr/node_disk_retention_adr.md).
+
+- `host-config/cloudflared` moves the token of a connector installed on a node from its command line to a file only root can
+  read. See [the ADR](docs/adr/cloudflared_tunnel_token_secret_adr.md).
+
+- Fix: the Loki replica server gets 512M instead of 192M, from a measured peak of 391 MB. It holds the whole file list, which
+  grew eightfold, and the kernel stopped it six times in a week. See [the ADR](docs/adr/loki_sync_memory_budget_adr.md).
+
+- Fix: the tunnel connector stays on the stable nodes. See [the ADR](docs/adr/cloudflared_tunnel_token_secret_adr.md).
+
+- Fix: `postgres-exporter` 0.18.1 replaces 0.18.0, which sent a broken query to PostgreSQL on every scrape. See
+  [the ADR](docs/adr/postgres_exporter_process_idle_adr.md).
+
+- Fix: the shared login middleware is defined on oauth2-proxy instead of Loki, so a Loki stop no longer takes down the routes of
+  other stacks. See [the ADR](docs/adr/keycloak_two_instances_adr.md).
+
 - Fix: Langfuse web and worker follow the application-stack rule and stay off ephemeral nodes.
 
 - Fix: Langfuse web listens on both of its networks, which ends the 502 answers, and both Langfuse images are pinned. The

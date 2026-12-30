@@ -9,6 +9,7 @@ from tests.fakes import (
     HOUR,
     NOW,
     FakeClock,
+    FakeContents,
     FakeCustody,
     FakeDocker,
     FakeEvidence,
@@ -63,7 +64,7 @@ def test_stray_tmpfs_entries_are_collected_only_when_idle_owned_and_unused(tmp_p
         docker=FakeDocker(),
         clock=FakeClock(),
         jobs=FakeJobs(FakeLedger([{**row, "where": "/dev/shm/of-a-job"}])),
-        evidence=FakeEvidence(), custody=FakeCustody(),
+        evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody(),
     )
     plan = Planner(make_settings(tmp_path), ports).build_shm()
     assert [c.path for c in plan.candidates] == ["/dev/shm/old-tests"]

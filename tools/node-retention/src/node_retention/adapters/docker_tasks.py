@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from pydantic import ValidationError
 
 from node_retention.domain.errors import TaskLookupError
+from node_retention.domain.protection import ProtectedData
 from node_retention.domain.tasks import CONTAINER_ID_PATTERN, TaskContainer
 
 _ID = re.compile(CONTAINER_ID_PATTERN)
@@ -42,7 +43,10 @@ def _stamp(line: str) -> int:
 
 
 class DockerTasks:
-    def __init__(self, helper_image: str, log_service: str | None, binary: str = "docker", timeout_s: float = 60.0) -> None:
+    def __init__(
+        self, helper_image: str, log_service: str | None, protected: ProtectedData, binary: str = "docker", timeout_s: float = 60.0
+    ) -> None:
+        self._protected = protected
         self._image = helper_image
         self._log_service = log_service
         self._bin = binary
@@ -99,6 +103,19 @@ class DockerTasks:
         done = self._call("inspect", "--size", "--type", "container", "--format", "{{.SizeRw}}", container_id)
         text = done.stdout.strip()
         return int(text) if done.returncode == 0 and text.isdigit() else 0
+
+    def protected_file(self, container_id: str) -> str | None:
+        """Listed data that the container wrote outside a volume: a file by its name, or anything in a listed folder. Sizes
+        are not known here."""
+        done = self._call("diff", container_id)
+        if done.returncode != 0:
+            return "its changed files could not be listed"
+        for line in done.stdout.splitlines():
+            kind, _, path = line.partition(" ")
+            found = self._protected.folder(path) or self._protected.file(path, None)
+            if kind in ("A", "C") and found is not None:
+                return f"it holds {found}"
+        return None
 
     def logs_kept(self, container_id: str) -> bool:
         """True when the container never logged, or the store holds both its first and its last line: same container, same

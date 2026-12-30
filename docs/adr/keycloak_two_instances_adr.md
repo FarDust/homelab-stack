@@ -15,6 +15,7 @@ On 2026-12-23 the only Keycloak task was killed several times while the build no
 5. **oauth2-proxy also runs twice.** Its session is in the browser cookie, so the copies share nothing. Other services reach it through the Swarm address, so it has a Docker health check that keeps a copy out until it answers.
 6. **Updates are `stop-first`, one at a time.** With one instance per node and two nodes there is no free slot for `start-first`. The first rollout has one short gap: the old instance had bound its cluster port to a Docker bridge address that other nodes cannot reach, so it cannot pair with a new one. Two instances only cluster safely with the same Keycloak version: a minor or major upgrade still needs both stopped.
 7. Grafana warns when either service has had fewer copies than desired, or Traefik fewer ready Keycloak instances, for 10 minutes (`identity_redundancy_lost`).
+8. **The shared middleware `oauth2-proxy-forward-auth` belongs to oauth2-proxy** (added 2026-12-29). Traefik drops the labels of a service that has no running task. The middleware was defined on Loki, so each Loki stop also took down the routes of other stacks that use it. Deploy `oauth2-proxy` before `loki`: two equal definitions can exist together, none cannot.
 
 ## What this does not cover
 

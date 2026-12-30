@@ -21,10 +21,12 @@ from node_retention.domain.ports import (
     ServiceImageFeed,
     SourceCustody,
     TaskContainers,
+    TreeContentsStore,
     TreeProvenanceProbe,
 )
 from node_retention.domain.rules import OpenPrs
 from node_retention.domain.tasks import TaskContainer
+from node_retention.domain.tree_record import TreeContents
 
 
 class UnknownPullRequests:
@@ -60,11 +62,24 @@ class NoTaskContainers:
     def writable_bytes(self, container_id: str) -> int:
         return 0
 
+    def protected_file(self, container_id: str) -> str | None:
+        return None
+
     def logs_kept(self, container_id: str) -> bool:
         return False
 
     def remove(self, container_id: str) -> bool:
         return False
+
+
+class UnrecordedContents:
+    """Default when no store is wired: a tree whose contents cannot be recorded is never removed."""
+
+    def record(self, tree: str, run_id: str) -> TreeContents:
+        raise EvidenceNotSavedError("no store for tree contents is configured")
+
+    def discard(self, contents: TreeContents) -> None:
+        return None
 
 
 class UnobservedProvenance:
@@ -106,3 +121,4 @@ class Ports:
     pressure: IoPressure = field(default_factory=UnobservedIoPressure)
     evidence: EvidenceStore = field(default_factory=UnsavedEvidence)
     tasks: TaskContainers = field(default_factory=NoTaskContainers)
+    contents: TreeContentsStore = field(default_factory=UnrecordedContents)
