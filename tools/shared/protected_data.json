@@ -8,7 +8,7 @@
       "label": "AI models",
       "file_names": [
         "*.safetensors", "*.sft", "*.gguf", "*.ggml", "*.ckpt", "*.pt", "*.pt2", "*.pth", "*.onnx", "*.onnx_data",
-        "*.tflite", "*.keras", "*.mlmodel", "*.nemo", "*.llamafile", "pytorch_model*.bin", "adapter_model*.bin",
+        "*.tflite", "*.keras", "*.mlmodel", "*.h5", "*.engine", "*.nemo", "*.llamafile", "pytorch_model*.bin", "adapter_model*.bin",
         "diffusion_pytorch_model*.bin", "pytorch_lora_weights*.bin", "learned_embeds*.bin", "ggml-*.bin"
       ],
       "folders": ["models--*", ".ollama/models"],

@@ -28,8 +28,9 @@ content, copies from a public library that each build unpacks again. A cleaner r
 `tools/shared/protected_data_cases.json` holds the cases that each
 reader must pass.
 
-Models are recognised by names that always mean a model, plus two folders whose files have no telling name (`models--*` of the Hugging Face cache and
-`.ollama/models`). General names such as `.bin`, `.pkl` or `.h5` are not in the list, whatever the size.
+Models are recognised by the names of model formats, plus two folders whose files have no telling name (`models--*` of the Hugging Face cache and
+`.ollama/models`). `*.h5` (Keras) and `*.engine` (TensorRT) are in the list although other
+data can use them: such a file only stays and is shown to the owner. General names such as `.bin` or `.pkl` are not in it, whatever the size.
 
 ## Limits
 
@@ -46,6 +47,18 @@ Models are recognised by names that always mean a model, plus two folders whose 
 ## Rollout
 
 Install the list on the node first, then the release that reads it, and compare a report-only run before and after.
+
+### Moving another cleaner to the list
+
+The job gate still has its own check. To switch it:
+
+1. Install the list on the node and confirm that it is valid.
+2. Read `/etc/homelab/protected-data.json` at the start of each cleaning run. When it is missing or not valid, remove nothing and fail.
+3. Match names in lower case. In one `not_when` entry every given condition must hold. Hash only files that pass its size and name conditions, without
+   changing their access time; a file that cannot be read counts as protected.
+4. Pass every case of `protected_data_cases.json` in the cleaner's own tests.
+5. Compare a report-only run of the old and the new check on each node, and explain every folder that only the old check keeps.
+6. In the same release, remove the old name list, the size rule for unknown files and the separate list of exempt hashes.
 
 ## Verification
 

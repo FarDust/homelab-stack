@@ -30,6 +30,8 @@
     ["/c/node_modules/pkg/m.onnx", null, "models"],
     ["/src/go/m.onnx", 5000, "models"],
     ["/x/a.mlmodel", 5000, "models"],
+    ["/x/keras.h5", 5000, "models"],
+    ["/x/tensorrt.engine", 5000, "models"],
     ["/x/safetensors", 5000, null],
     ["/x/app.bin", 1073741824, null],
     ["/x/video.mp4", 1073741824, null],
