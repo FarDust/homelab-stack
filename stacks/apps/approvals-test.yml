@@ -38,6 +38,7 @@ services:
       ALC_APPROVALS_NTFY_URL: http://apps-ntfy_ntfy:8080
       ALC_APPROVALS_NTFY_TOPIC: alc-approvals-test  # nobody reads it; a purge waits until its notice is accepted
       ALC_APPROVALS_NTFY_TOKEN_FILE: /run/secrets/ntfy_token
+      ALC_APPROVALS_TIME_ZONE: ${ALC_APPROVALS_TIME_ZONE:-UTC}
     deploy:
       replicas: 1  # one process owns the spool and the memory of used proofs
       placement:
