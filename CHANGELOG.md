@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `tools/node-retention` 0.25.0 reads one owner's list of data that stays, applies the memory rules for job trees only to memory, and records
+  files, commits and owners before a tree goes. See [the list ADR](docs/adr/protected_data_list_adr.md).
+
 - Fix: the Loki replica server gets 512M instead of 192M, from a measured peak of 391 MB. It holds the whole file list, which
   grew eightfold, and the kernel stopped it six times in a week. See [the ADR](docs/adr/loki_sync_memory_budget_adr.md).
 
