@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `tools/node-retention` 0.25.1: two runs that publish metrics at the same moment both finish.
+
 - `tools/node-retention` 0.25.0 reads one owner's list of data that stays, applies the memory rules for job trees only to memory, and records
   files, commits and owners before a tree goes. See [the list ADR](docs/adr/protected_data_list_adr.md).
 

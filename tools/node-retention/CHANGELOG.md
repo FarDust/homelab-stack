@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.25.1
+
+- Fix: the guard and `shm-gc` could write the same metric file at the same moment, and one of them then failed. Each write now has a temporary file of its own.
+
 ## 0.25.0
 
 - Protected data: AI models, the Jellyfin library, game saves and Minecraft worlds stay, in the plan and again just before a
