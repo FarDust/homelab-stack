@@ -46,10 +46,11 @@ kernel stopped it six times between 23 and 29 December, twice just after the dai
 Swarm started it again each time and no copy was lost.
 
 - **Decision:** a limit of 512M, a reservation of 192M and `GOMEMLIMIT` at 320MiB. CPU, image, command and schedules stay.
-- **Measurement:** the same image and command served 112,000 empty files in 28,000 folders in a container with a limit of 1G. Three
-  full listings peaked at 391 MB, with about 147 MB of it live in the process. 391 MB plus 25 % is 489 MB.
-- **Why the Go target rises too:** the live part had reached the old target of 150MiB. The server then collects garbage without
-  pause, which costs CPU on the smallest node, and passes the target anyway.
+- **Measurement:** the same image and command served 112,000 empty files in 28,000 folders to one client, three full listings per run.
+  With the old target of 150MiB and a container limit of 1G the peak was 391 MB, 140 MiB of it live in the process. With the new
+  values (320MiB, 512M) the server finished all three listings with a peak of 281 MB. The limit is the higher peak plus 25 %.
+- **Why the Go target rises too:** the live part was close to the old target, which leaves the garbage collector little room.
+- **Not measured:** other numbers of files, several clients at once, and the CPU cost of the old target.
 - **Growth:** retention is 90 days and the store began in October, so the number of files levels off in January. If the server is
   stopped again, measure at the new number of files before raising the limit.
 - **Alternative:** a recursive listing in the check would not help, because WebDAV has none; the server reads each folder either way.
