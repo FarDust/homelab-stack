@@ -39,6 +39,25 @@ Only the file form keeps the value out of those places.
 Rollback: deploy the previous revision of `vendor.yml` with the canonical tooling, with the export in place. The plan does not
 rely on `docker service rollback`, which only returns to the last definition that Swarm kept.
 
+## A connector installed on a node
+
+`cloudflared service install` writes the token into the systemd unit, a file every local user can read, and it stays visible in the
+arguments of the process. `host-config/cloudflared/token_to_file.py` moves it to `/etc/cloudflared/tunnel_token`, readable only by
+root, and changes the unit to `--token-file`. The token itself stays the same.
+
+1. `sudo python3 token_to_file.py` only checks that the unit has the expected form. The unit must be `Type=notify`, as
+   `cloudflared service install` writes it: with another type a restart succeeds before the tunnel is connected, and a failed
+   start would go unnoticed.
+2. `sudo python3 token_to_file.py --apply` makes the change and restarts the service. The tunnel is down for some seconds. If the
+   service does not start, or the tool is interrupted, it puts the old unit back and starts it again. Run this step over a
+   connection that does not pass through the same tunnel.
+3. After checking the services behind the tunnel, delete `/etc/cloudflared/cloudflared.service.before`. It still holds the token.
+
+The tool uses only the Python standard library, because it runs as root on a node where no other tooling is installed for root.
+It needs Python 3.12 or newer.
+
 ## Verification
+
+`tests/test_cloudflared_token_to_file.py` covers the move, the return to the old unit and the cases the tool refuses.
 
 `tests/test_cloudflared_tunnel_token.py` fails if a stack passes a tunnel token by argument or environment.
