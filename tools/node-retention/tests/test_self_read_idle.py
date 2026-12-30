@@ -243,9 +243,16 @@ def test_a_gitfile_read_by_the_custody_check_leaves_the_idle_clock_where_it_was(
 # -- the skip rule, end to end with the real filesystem and custody adapters ------------------------------------
 
 
+class InMemory(LocalFileSystem):
+    """The rules under test are those for memory, wherever the temporary folder of the host lies."""
+
+    def filesystem_type(self, path: str, mountinfo: str = "") -> str | None:
+        return "tmpfs"
+
+
 def _ports(procs: FakeProcs | None = None, docker: FakeDocker | None = None, rows=None) -> Ports:
     return Ports(
-        fs=LocalFileSystem(),
+        fs=InMemory(),
         procs=procs or FakeProcs(),
         docker=docker or FakeDocker(),
         clock=WallClock(),

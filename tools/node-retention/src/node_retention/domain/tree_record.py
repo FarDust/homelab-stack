@@ -11,6 +11,7 @@ class RepositoryHead(BaseModel):
     path: str
     commit: str | None = Field(description="None for a repository without a commit")
     remotes: list[str] = Field(default_factory=list, description="without user names, passwords or query strings")
+    unreadable: str | None = Field(default=None, description="why Git could not read it, for example a broken worktree link")
 
 
 class TreeContents(BaseModel):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
@@ -44,7 +45,7 @@ from node_retention.domain.models import (
     TreeStats,
 )
 from node_retention.domain.ports import Ledger, Publisher
-from node_retention.domain.rules import in_use, job_lanes, unfinished_job_texts
+from node_retention.domain.rules import in_use, is_within, job_lanes, unfinished_job_texts
 from node_retention.domain.tree_record import TreeRecord
 
 
@@ -175,7 +176,12 @@ class Applier:
     def _write(self, manifest: Manifest, run_id: str) -> None:
         path = self.manifest_path(run_id)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
+        # Readable by its owner only (it repeats ledger texts), and on the disk before anything is removed.
+        tmp.unlink(missing_ok=True)
+        with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as out:
+            out.write(manifest.model_dump_json(indent=2))
+            out.flush()
+            os.fsync(out.fileno())
         tmp.replace(path)
 
     def _run_entry(self, entry: ManifestEntry, *, root_only: bool = False) -> None:
@@ -360,6 +366,16 @@ class Applier:
         entry.detail = f"stopped copy {copy.name} removed; its volumes were left alone"
 
     def _remove_path(self, entry: ManifestEntry, c: Candidate) -> None:
+        self._touched = False
+        try:
+            self._check_and_remove(entry, c)
+        finally:
+            # A list describes something that went. Once the removal began it stays, whatever the result.
+            if entry.record is not None and not self._touched:
+                self._p.contents.discard(entry.record.contents)
+                entry.record = None
+
+    def _check_and_remove(self, entry: ManifestEntry, c: Candidate) -> None:
         p = self._p
         if not p.fs.exists(c.path):
             entry.outcome = Outcome.SKIPPED_MISSING
@@ -400,7 +416,9 @@ class Applier:
             entry.outcome = Outcome.SKIPPED_MOUNTED
             return
         saved: str | None = None
-        if c.category is not Category.PYTEST_SCRATCH:
+        # An old record needs no record of its own: each run would leave a new file with a longer name.
+        is_record = is_within(c.path, self._s.shm_evidence_dir.as_posix())
+        if c.category is not Category.PYTEST_SCRATCH and not is_record:
             try:
                 contents = p.contents.record(c.path, self._run_id)
                 owners, jobs = owners_and_jobs(c.path, p.jobs.rows(), p.fs)
@@ -422,6 +440,7 @@ class Applier:
                 return
             if c.save_evidence:
                 entry.detail = f"evidence saved to {saved}" if saved else "holds no evidence file"
+        self._touched = True
         try:
             p.fs.remove(c.path)
         except PermissionError:

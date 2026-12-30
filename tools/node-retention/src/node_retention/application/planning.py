@@ -19,7 +19,7 @@ from node_retention.application.shm_trees import ShmTreePolicy
 from node_retention.application.stopped_tasks import stopped_task_candidates
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
-from node_retention.domain.errors import IncompleteTreeError, TaskLookupError
+from node_retention.domain.errors import FilesystemTypeUnknownError, IncompleteTreeError, TaskLookupError
 from node_retention.domain.models import (
     DOCKER_ACTIONS,
     Candidate,
@@ -59,7 +59,10 @@ class Planner:
         """Plan only the tmpfs job trees (the `shm-gc` command: gate end hook and the 10-minute guard)."""
         self._root_only = False
         self._prepare()
-        self._shm()
+        unknown = self._shm()
+        if unknown:
+            # Nothing is collected and the run fails, so its metric and alert show it.
+            raise FilesystemTypeUnknownError(f"filesystem type unknown, nothing collected: {', '.join(unknown)}")
         self._pytest_scratch()
         return self._plan(free=self._p.fs.free_bytes(self._s.root_mount.as_posix()), budget_used=0)
 
@@ -297,11 +300,13 @@ class Planner:
             if self._p.fs.owned_by_current_user(path):
                 self._add(self._gate(path, Category.TMP, s.tmp_idle_days * DAY, reason))
 
-    def _shm(self) -> None:
-        """Job trees on tmpfs; the rules live in `shm_trees.py` (docs/adr/node_disk_retention_adr.md)."""
+    def _shm(self) -> list[str]:
+        """Job trees; the rules live in `shm_trees.py` (docs/adr/node_disk_retention_adr.md). Returns the roots whose
+        filesystem type could not be read."""
         policy = ShmTreePolicy(self._s, self._p, self._gate, self.skipped, self._now, self._open | self._mounts)
         for cand in policy.candidates():
             self._add(cand)
+        return policy.unknown_roots
 
     def _pytest_scratch(self) -> None:
         """Dead pytest runs on the scratch volumes; the rules live in `pytest_scratch.py`."""

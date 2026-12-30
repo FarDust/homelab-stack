@@ -78,6 +78,9 @@ class UnrecordedContents:
     def record(self, tree: str, run_id: str) -> TreeContents:
         raise EvidenceNotSavedError("no store for tree contents is configured")
 
+    def discard(self, contents: TreeContents) -> None:
+        return None
+
 
 class UnobservedProvenance:
     """Default when no provenance adapter is wired: unknown, so the step-down never takes a ci-job dir."""

@@ -106,6 +106,10 @@ class TreeContentsStore(Protocol):
         """
         ...
 
+    def discard(self, contents: TreeContents) -> None:
+        """Drop the list of a tree that was not removed."""
+        ...
+
 
 class Processes(Protocol):
     def open_paths(self) -> set[str]:

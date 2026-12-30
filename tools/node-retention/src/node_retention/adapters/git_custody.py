@@ -92,12 +92,19 @@ def _records(output: bytes) -> list[tuple[list[str], str]]:
 
 
 def _without_secrets(url: str) -> str:
-    """The address without user name, password, query or fragment: a job may put a token in it."""
+    """The address without password, query or fragment: a job may put a token in it. An address that can be read in two
+    ways is not shown at all."""
     scheme, mark, rest = url.partition("://")
     if not mark:
-        return url
+        user, at, address = url.rpartition("@")
+        return address if at and ":" in user else url
     host, slash, tail = rest.partition("/")
-    return f"{scheme}://{host.rpartition('@')[2]}{slash}{re.split('[?#]', tail)[0]}"
+    user, _, server = host.rpartition("@")
+    name, _, port = server.partition(":")
+    if re.search("[?#]", user) or (port and "@" in tail) or ("@" in server + tail and re.search("[?#]", server)) or (port and not re.match(r"\d+([?#]|$)", port)):
+        return f"{scheme}://(address not shown)"
+    cut = re.split("[?#]", server)[0]
+    return f"{scheme}://{cut}" if cut != server else f"{scheme}://{server}{slash}{re.split('[?#]', tail)[0]}"
 
 
 class GitCustody:
@@ -115,12 +122,19 @@ class GitCustody:
         return None
 
     def heads(self, path: str) -> list[RepositoryHead]:
-        """The checked-out commit and remotes of every repository below `path`; raises when one cannot be read."""
+        """The checked-out commit and remotes of every repository below `path`; raises when the tree cannot be walked.
+
+        One that Git cannot read (a worktree whose repository is gone) is named with the reason: it is a record only. The
+        rules that ask for source custody have already kept a tree with such a repository."""
         found = []
         for kind, repo in self._repositories(path):
             where = ("--git-dir=.",) if kind == "bare" else ()
-            head = self._git(repo, *where, "rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1)).stdout.decode().strip()
-            urls = self._git(repo, *where, "config", "--local", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1)).stdout
+            try:
+                head = self._git(repo, *where, "rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1)).stdout.decode().strip()
+                urls = self._git(repo, *where, "config", "--local", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1)).stdout
+            except SourceCustodyUnknownError as exc:
+                found.append(RepositoryHead(path=repo, commit=None, unreadable=str(exc)))
+                continue
             remotes = [_without_secrets(line.partition(" ")[2]) for line in os.fsdecode(urls).splitlines()]
             found.append(RepositoryHead(path=repo, commit=head or None, remotes=remotes))
         return found

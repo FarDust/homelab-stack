@@ -49,8 +49,8 @@ def test_the_cap_still_applies_in_memory_only(tmp_path: Path) -> None:
     assert f"{JOBS}/done-g1" in _paths(_run(tmp_path, fs))
 
 
-@pytest.mark.parametrize("kind", [None, "ext4", "overlay"])
-def test_an_unknown_filesystem_is_not_taken_for_memory(tmp_path: Path, kind: str | None) -> None:
+@pytest.mark.parametrize("kind", ["ext4", "overlay"])
+def test_a_disk_filesystem_is_not_taken_for_memory(tmp_path: Path, kind: str) -> None:
     fs = _disk(free=TIB)
     fs.filesystems[JOBS] = kind
     assert _paths(_run(tmp_path, fs)) == set()

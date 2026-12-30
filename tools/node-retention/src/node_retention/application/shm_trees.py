@@ -36,7 +36,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from node_retention.application.cache_marker import read_cache_marker
-from node_retention.application.disk_job_trees import disk_candidates, in_memory
+from node_retention.application.disk_job_trees import disk_candidates, in_memory, type_unknown
 from node_retention.application.releases import why_kept
 from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import Settings
@@ -83,12 +83,22 @@ class ShmTreePolicy:
         self._policy_gate = gate
         self._skipped = skipped
         self._now = now
+        self.unknown_roots: list[str] = []
+        self._kept_for_lane: set[str] = set()
         self._reclaimed: dict[str, Candidate] = {}  # regenerable subtrees of custody-kept trees, by path
 
     def candidates(self) -> list[Candidate]:
         s, p = self._s, self._p
         # Fails closed: an unreadable ledger raises, so no tree is judged without knowing the active lanes.
         rows = self._rows = p.jobs.rows()
+        self.unknown_roots = [
+            r.as_posix() for r in (s.shm_jobs_root, s.shm_stray_root) if r is not None and type_unknown(p, r.as_posix())
+        ]
+        for root in self.unknown_roots:
+            reason = "filesystem type unknown: the mount table does not say if this is memory or a disk"
+            self._skipped.append(Skipped(path=root, size_bytes=0, reason=reason))
+        if s.shm_jobs_root.as_posix() in self.unknown_roots:
+            return self._memory_strays(rows)
         if not in_memory(p, s.shm_jobs_root.as_posix()):
             return self._on_disk(rows) + self._memory_strays(rows)
         known, active = job_lanes(rows, p.procs.is_alive)
@@ -109,7 +119,7 @@ class ShmTreePolicy:
                     self._keep_unobserved(path, exc)
         total = sum(st.size_bytes for _, st in trees)
         chosen: list[Candidate] = []
-        self._kept_for_lane = kept_for_lane = set()
+        kept_for_lane = self._kept_for_lane
         waiting: list[tuple[str, TreeStats]] = []  # not collectable by rules 1-3, still eligible for rule 4
         for path, st in trees:
             try:
@@ -157,7 +167,10 @@ class ShmTreePolicy:
 
         def released_cache(path: str) -> Candidate | None:
             try:
-                return self._judge(path, p.fs.stats(path), set(), self._active)[0]
+                cand = self._judge(path, p.fs.stats(path), set(), self._active)[0]
+                # The marker is read again there. Without its release only the hourly rules would be left, and those
+                # are for memory.
+                return cand if cand is not None and cand.cache_marker is not None and cand.cache_marker.release_requested else None
             except IncompleteTreeError as exc:
                 self._keep_unobserved(path, exc)
                 return None

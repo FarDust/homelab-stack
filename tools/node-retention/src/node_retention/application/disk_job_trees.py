@@ -11,7 +11,9 @@ from pathlib import PurePosixPath
 
 from node_retention.application.cache_marker import read_cache_marker
 from node_retention.application.planning_types import Ports
+from node_retention.application.unobserved import unobserved_skip
 from node_retention.config import GIB, Settings
+from node_retention.domain.errors import IncompleteTreeError
 from node_retention.domain.job_trees import NamedTree, named_trees
 from node_retention.domain.models import Candidate, Skipped
 from node_retention.domain.rules import job_lanes, job_pid, lane_of
@@ -21,8 +23,12 @@ MEMORY_FILESYSTEMS = frozenset({"tmpfs", "ramfs"})
 
 
 def in_memory(ports: Ports, root: str) -> bool:
-    """False as well when the filesystem type is unknown: only proven memory gets the memory rules."""
+    """Only proven memory gets the memory rules; `type_unknown` tells an unknown type apart from a disk."""
     return ports.fs.filesystem_type(root) in MEMORY_FILESYSTEMS
+
+
+def type_unknown(ports: Ports, root: str) -> bool:
+    return ports.fs.filesystem_type(root) is None
 
 
 def disk_candidates(
@@ -36,7 +42,11 @@ def disk_candidates(
     for path in p.fs.children(root):
         if p.fs.resolve(path) != f"{real}/{PurePosixPath(path).name}" or not p.fs.is_dir(path):
             continue
-        marker = read_cache_marker(p.fs, path)
+        try:
+            marker = read_cache_marker(p.fs, path)
+        except IncompleteTreeError as exc:
+            skipped.append(unobserved_skip(path, exc))
+            continue
         if marker is None:
             trees.append(path)
         elif marker.release_requested and (cand := released_cache(path)) is not None:

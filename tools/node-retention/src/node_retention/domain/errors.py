@@ -48,6 +48,10 @@ class EvidenceNotSavedError(RetentionError):
     """The evidence of a tmpfs tree could not be copied to disk, so the tree stays."""
 
 
+class FilesystemTypeUnknownError(RetentionError):
+    """The mount table does not say whether a jobs root is memory or a disk, so no rule for job trees can be chosen."""
+
+
 class TaskLookupError(RetentionError):
     """The state of a Swarm task container is unknown, so it stays."""
 

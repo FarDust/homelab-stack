@@ -315,10 +315,18 @@ class FakeContents:
 
     def __init__(self, fails: set[str] | None = None) -> None:
         self.fails = fails or set()
+        self.recorded: list[str] = []
+        self.discarded: list[str] = []
+        self.on_record = lambda tree: None  # hook: runs while a tree is listed
+
+    def discard(self, contents: TreeContents) -> None:
+        self.discarded.append(contents.files_list)
 
     def record(self, tree: str, run_id: str) -> TreeContents:
         if tree in self.fails:
             raise EvidenceNotSavedError("cannot be listed")
+        self.recorded.append(tree)
+        self.on_record(tree)
         return TreeContents(files_list=f"/lists/{run_id}", files=1, bytes=1)
 
 
