@@ -32,6 +32,7 @@ _GITLINK = "160000"
 _SYMLINK = "120000"
 _EXECUTABLE = "100755"
 _CHUNK = 1 << 20
+_PULL_REQUEST_REF = re.compile(r"refs/remotes/pull/[0-9]+/(?:merge|head)")
 # Work parked in the git directory that no ref reaches (an autostash) lives under these while an operation is open.
 _OPEN_OPERATIONS = ("rebase-merge", "rebase-apply", "MERGE_AUTOSTASH")
 _SAFE_CONFIG = (
@@ -190,16 +191,25 @@ class GitCustody:
     def _has_unpushed(self, repo: str, *git_dir: str) -> bool:
         """Every commit any ref or HEAD reaches (branches, tags, stash, detached HEAD) must also be reachable from a
         branch of a real server; an empty repository has none and passes."""
-        servers = [f"--remotes={name}" for name in self._server_remotes(repo, *git_dir)]
+        names = os.fsdecode(self._git(repo, *git_dir, "remote").stdout).splitlines()
+        servers = self._server_remotes(repo, names, *git_dir)
         # Without a name, `--remotes` would mean every remote.
-        saved = ["--not", *servers] if servers else []
-        return bool(self._git(repo, *git_dir, "rev-list", "--max-count=1", "--all", *saved).stdout.strip())
+        saved = [f"--remotes={name}" for name in servers]
+        if names and servers == names and not any(name.partition("/")[0] == "pull" for name in names):
+            saved += self._pull_request_refs(repo, *git_dir)
+        listing = self._git(repo, *git_dir, "rev-list", "--max-count=1", "--all", *(["--not", *saved] if saved else []))
+        return bool(listing.stdout.strip())
 
-    def _server_remotes(self, repo: str, *git_dir: str) -> list[str]:
+    def _pull_request_refs(self, repo: str, *git_dir: str) -> list[str]:
+        """`actions/checkout` stores the pull request it fetched here, below no remote's name. Such a ref does not say which
+        remote it came from, so it counts only where every remote is a server."""
+        listed = self._git(repo, *git_dir, "for-each-ref", "--format=%(refname)", "refs/remotes/pull/").stdout
+        return [ref for ref in os.fsdecode(listed).splitlines() if _PULL_REQUEST_REF.fullmatch(ref)]
+
+    def _server_remotes(self, repo: str, names: list[str], *git_dir: str) -> list[str]:
         """The remotes whose every address, after `insteadOf`, is a real server. Git moves their branches only after a
         fetch or a push, and a push may go to its own address (`pushurl`). As decided in
         docs/adr/node_disk_retention_adr.md, "Real Git servers"."""
-        names = os.fsdecode(self._git(repo, *git_dir, "remote").stdout).splitlines()
         found = []
         for name in names:
             # The name becomes a pattern below: it must not reach the branches of another remote.

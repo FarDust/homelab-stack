@@ -157,6 +157,53 @@ def test_a_submodule_repository_left_with_a_local_origin_is_kept(tmp_path: Path)
     assert _reason(tree) is None
 
 
+def _pull_request_checkout(tmp_path: Path, ref: str = "pull/7/merge") -> Path:
+    """What `actions/checkout` leaves for a pull request: a detached HEAD and one ref below no remote's name."""
+    source, src = _source(tmp_path), tmp_path / "job" / "src"
+    src.mkdir(parents=True)
+    _git(src, "init", "-q")
+    _git(src, "remote", "add", "origin", SERVER)
+    _git(src, "fetch", "-q", "--depth=1", str(source), f"+HEAD:refs/remotes/{ref}")
+    _git(src, "checkout", "-q", "--force", f"refs/remotes/{ref}")
+    return tmp_path / "job"
+
+
+@pytest.mark.parametrize("ref", ["pull/7/merge", "pull/7/head"])
+def test_a_pull_request_checkout_of_a_server_is_saved(tmp_path: Path, ref: str) -> None:
+    assert _reason(_pull_request_checkout(tmp_path, ref)) is None
+
+
+def test_a_commit_on_top_of_a_pull_request_checkout_is_kept(tmp_path: Path) -> None:
+    tree = _pull_request_checkout(tmp_path)
+    (tree / "src" / "a.txt").write_text("b\n", newline="\n")
+    _git(tree / "src", "commit", "-q", "-am", "local")
+    assert "of a real Git server" in str(_reason(tree))
+
+
+@pytest.mark.parametrize(("name", "url"), [("other", "/srv/other"), ("pull", SERVER), ("pull/7", SERVER)])
+def test_a_pull_request_ref_that_another_remote_may_have_written_is_kept(tmp_path: Path, name: str, url: str) -> None:
+    tree = _pull_request_checkout(tmp_path)
+    config = tree / "src" / ".git" / "config"
+    config.write_text(config.read_text() + f'[remote "{name}"]\n\turl = {url}\n', newline="\n")
+    if name == "other":
+        assert "of a real Git server" in str(_reason(tree))
+    else:  # it counts as a branch of that server, not as a pull request of `origin`
+        assert _reason(tree) is None
+        _git(tree / "src", "remote", "set-url", name, "/srv/other")
+        assert "of a real Git server" in str(_reason(tree))
+
+
+@pytest.mark.parametrize("ref", ["pull/x/merge", "pull/7/other", "pull/7/merge/x"])
+def test_only_the_two_refs_of_a_numbered_pull_request_count(tmp_path: Path, ref: str) -> None:
+    assert "of a real Git server" in str(_reason(_pull_request_checkout(tmp_path, ref)))
+
+
+def test_a_pull_request_ref_without_any_remote_is_kept(tmp_path: Path) -> None:
+    tree = _pull_request_checkout(tmp_path)
+    _git(tree / "src", "config", "--remove-section", "remote.origin")
+    assert "of a real Git server" in str(_reason(tree))
+
+
 OWN = frozenset({"node-a", "100.64.0.7"})
 
 

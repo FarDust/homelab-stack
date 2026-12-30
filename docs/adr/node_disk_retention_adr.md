@@ -1288,12 +1288,15 @@ could remove commits that no server had. Versions 0.17.1 and 0.24.1 answered so 
 judged after `insteadOf` and `pushInsteadOf`, with the rules of the user who runs the collector, and the push address counts too, because a push also
 moves the branch. Local paths, `file://`, bundles, `http://`, `git://`, remote helpers, a remote without an address, `localhost`, loopback addresses and
 the names and addresses of this node are not servers. A branch left behind by a removed remote counts for nothing.
+`actions/checkout` stores a pull request in `refs/remotes/pull/<number>/merge` or `/head`, below no remote's name. These two refs count as well when
+there is a remote, every remote is a real server and none is called `pull` or `pull/...`.
 
 **Consequences.** A finished clone that came from a bundle or a local mirror stays until its commits are on a branch from a server, or a person releases
 it. Everything else is judged as before.
 
-**Limits.** The address is what the repository says now. A clone of a bundle whose address was changed to a server afterwards, without a fetch, passes. An ssh
-alias or a domain name that leads back to this node is not recognised. A server that later lost the branch is not noticed.
+**Limits.** The address is what the repository says now. A clone of a bundle whose address was changed to a server afterwards, without a fetch, passes. So does
+a branch written by hand below a server's name, as `git fetch /folder main:refs/remotes/origin/x` does. A tag that `actions/checkout` checked out stays
+for ever, as before, because no branch reaches it. An ssh alias or a domain name that leads back to this node is not recognised. A server that later lost the branch is not noticed.
 
 **Alternatives.** Asking the server needs a login for private repositories, which these nodes do not hold; without one, every private clone would stay
 for ever.
