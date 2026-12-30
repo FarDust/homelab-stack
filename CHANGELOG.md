@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 0.10.0: openGym as stack `apps-opengym`, with Keycloak sign-in, copies to RustFS, alerts and an externally supplied API image. The route is off until `OPENGYM_ROUTE_ENABLED=true`. See [the ADR](docs/adr/opengym_stack_adr.md).
+
 - Compose 0.9.0: isolate the temporary upload reader's issuer and mount separate versions of the
   [owner binding and expiring grant](docs/adr/inpainter_data_stack_adr.md).
 

@@ -17,6 +17,8 @@ def _seconds(value: str) -> int:
 @pytest.mark.parametrize(
     ("stack", "name"),
     [
+        ("stacks/apps/opengym.yml", "opengym-api"),
+        ("stacks/apps/opengym.yml", "web"),
         ("stacks/hobby/olympus.yml", "olympus-bridge"),
         ("stacks/hobby/gaming.yml", "panel"),
         ("stacks/llms/governance.yml", "ollama-text-fallback"),

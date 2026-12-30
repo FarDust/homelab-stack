@@ -1,0 +1,89 @@
+rule_files:
+  - /rules/alert.rules
+evaluation_interval: 1m
+tests:
+  # Copies stop at minute 10: silent while they are 20 minutes old, firing after 5 more, resolved by the next good copy.
+  - interval: 1m
+    input_series:
+      - series: 'opengym_keeper_last_verified_copy_timestamp_seconds{job="opengym",instance="10.0.1.10:9464"}'
+        values: '0+60x10 600x30 2460+60x10'
+      - series: 'opengym_keeper_start_timestamp_seconds{job="opengym",instance="10.0.1.10:9464"}'
+        values: '0x60'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="OpenGymCopyLate",alertstate="firing"}) or vector(0)
+        eval_time: 34m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count(ALERTS{alertname="OpenGymCopyLate",alertstate="firing",severity="critical"}) or vector(0)
+        eval_time: 37m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count(ALERTS{alertname="OpenGymCopyLate",alertstate="firing"}) or vector(0)
+        eval_time: 44m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count(ALERTS{alertname="OpenGymMetricsMissing"}) or vector(0)
+        eval_time: 44m
+        exp_samples: [{labels: '{}', value: 0}]
+
+  # An instance that never made a good copy (time 0) is late, not silent.
+  - interval: 1m
+    input_series:
+      - series: 'opengym_keeper_last_verified_copy_timestamp_seconds{job="opengym",instance="10.0.1.10:9464"}'
+        values: '0x60'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="OpenGymCopyLate",alertstate="firing"}) or vector(0)
+        eval_time: 30m
+        exp_samples: [{labels: '{}', value: 1}]
+
+  # No keeper at all: down, or it refused the volume.
+  - interval: 1m
+    input_series:
+      - series: 'swarm_replica_tasks_desired{job="node-exporter",service_name="apps-opengym_opengym-api"}'
+        values: '1x30'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="OpenGymMetricsMissing",alertstate="firing"}) or vector(0)
+        eval_time: 9m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count(ALERTS{alertname="OpenGymMetricsMissing",alertstate="firing"}) or vector(0)
+        eval_time: 12m
+        exp_samples: [{labels: '{}', value: 1}]
+
+  # Not deployed yet, or scaled to 0 on purpose: silent.
+  - interval: 1m
+    input_series:
+      - series: 'swarm_replica_tasks_desired{job="node-exporter",service_name="apps-opengym_opengym-api"}'
+        values: '_x30 0x30'
+      - series: 'up{job="other"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="OpenGymMetricsMissing"}) or vector(0)
+        eval_time: 25m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count(ALERTS{alertname="OpenGymMetricsMissing"}) or vector(0)
+        eval_time: 55m
+        exp_samples: [{labels: '{}', value: 0}]
+
+  # Each state of the data has its own alert.
+  - interval: 1m
+    input_series:
+      - series: 'opengym_keeper_data_damaged{job="opengym",instance="10.0.1.10:9464"}'
+        values: '0x5 1x20'
+      - series: 'opengym_keeper_data_suspect{job="opengym",instance="10.0.1.10:9464"}'
+        values: '0x15 1x10'
+      - series: 'opengym_keeper_app_up{job="opengym",instance="10.0.1.10:9464"}'
+        values: '1x30'
+      - series: 'opengym_keeper_data_writable{job="opengym",instance="10.0.1.10:9464"}'
+        values: '1x5 0x20'
+      - series: 'opengym_keeper_restore_check_ok{job="opengym",instance="10.0.1.10:9464"}'
+        values: '1x5 0x20'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname=~"OpenGymData.*|OpenGymRestoreCheckFailed",alertstate="firing"}) or vector(0)
+        eval_time: 5m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: count by (alertname) (ALERTS{alertname=~"OpenGymData.*|OpenGymRestoreCheckFailed",alertstate="firing"})
+        eval_time: 14m
+        exp_samples:
+          - {labels: '{alertname="OpenGymDataDamaged"}', value: 1}
+          - {labels: '{alertname="OpenGymDataNotWritable"}', value: 1}
+          - {labels: '{alertname="OpenGymRestoreCheckFailed"}', value: 1}
+      - expr: count(ALERTS{alertname="OpenGymDataSuspect",alertstate="firing",severity="warning"}) or vector(0)
+        eval_time: 20m
+        exp_samples: [{labels: '{}', value: 1}]
