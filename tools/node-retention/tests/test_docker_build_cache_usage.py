@@ -94,7 +94,6 @@ def test_unsupported_api_fails_before_any_df(version: str, requested: str | None
     ("version", "usage"),
     [
         ("1.56", {}),
-        ("1.56", {"BuildCacheUsage": {}}),
         ("1.56", {"BuildCacheUsage": {"Reclaimable": True}}),
         ("1.56", {"BuildCacheUsage": {"Reclaimable": -1}}),
         ("1.56", {"BuildCacheUsage": {"Reclaimable": "123"}}),
@@ -190,3 +189,10 @@ def test_cli_context_failure_never_queries_another_daemon(monkeypatch: pytest.Mo
 
     with pytest.raises(BuildCacheLookupError, match="context lookup failed"):
         DockerCli("helper", build_cache_reader=forbidden_reader).build_cache_reclaimable()
+
+
+@pytest.mark.parametrize("summary", [{}, {"TotalCount": 3, "TotalSize": 5}])
+def test_a_summary_without_the_figure_means_that_nothing_can_be_freed(summary: dict[str, int]) -> None:
+    # Docker leaves out every field of the summary that is zero, and sends an empty summary for an empty cache.
+    reader, _ = _reader("1.56", {"BuildCache": [], "BuildCacheUsage": summary})
+    assert reader.read("unix:///run/docker.sock", 10, None) == 0

@@ -39,7 +39,7 @@ class _LegacyUsage(_EngineResponse):
 
 
 class _CacheSummary(_EngineResponse):
-    Reclaimable: NonnegativeBytes
+    Reclaimable: NonnegativeBytes = 0  # the daemon leaves the field out when it is zero
 
 
 class _SummaryUsage(_EngineResponse):
