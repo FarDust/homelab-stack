@@ -30,6 +30,7 @@ Constraints:
 
 8. App repository (2026-12-23): `apps-dist_apps_dist_data` holds more data than the restore tmpfs. `VB_FDROID_TAGS` names volumes with a signed F-Droid repository; their weekly check streams files with `restic dump` and compares them with the SHA-256 values of the repository index, and the `drill` mode reads every APK. A dump that fails counts as unreadable even when its bytes match. Rules and restore steps: [app_distribution_internal_adr.md](app_distribution_internal_adr.md).
 9. Size (2026-12-23): after each successful source the job publishes `node_volume_backup_source_bytes{source}` from `du`, right after restic walked the same tree.
+10. Retired sources (2026-12-30): the metrics file names only configured sources: the mounted volumes, the dump spool, the I/O gate and the tags of the weekly check. On 2026-12-08 the spool tag changed from `main-storage_mongodb-dump` to `database-dumps`; the state of the old name stayed and `NodeVolumeBackupStale` fired for it although the MongoDB archive was in each daily snapshot. A configured source that fails keeps its series and its alert. The state files and the snapshots of an old name are not touched. When no volume is mounted at all, every backup series stays.
 
 ## Alternatives
 
@@ -41,8 +42,12 @@ Constraints:
 - Migrating OpenBao to Integrated Storage first, then using `raft snapshot` through trust-agent: the correct long-term path, but `bao operator migrate` needs OpenBao stopped. Planned for the disk replacement window; then a trust-agent operation can take atomic snapshots and this job can back up the snapshot file instead of the file tree.
 - A Python implementation: the cluster's backup jobs run inside official images that only ship a POSIX shell (`restic/restic` is Alpine, `mongo` has bash); a Python runner needs a custom image, which the repository policy reserves for explicit approval. The scripts stay small, single-purpose and match `loki-backup.sh` and `postgres-backup.sh`.
 
+- Delete the state files of a retired source: rejected; not publishing them has the same effect on the alert, and the last success of the old name stays readable on the node.
+- Silence the alert or exclude the old name in the rule: rejected; the next rename would need another exception.
+
 ## Consequences
 
+- Taking a volume out of the stack also takes away its alert, so the review of `backup.yml` is where a removal by mistake has to be noticed.
 - The app repository adds about 1.6 GB of APKs (already compressed) and, each week, about 400 MB of egress for its sample; a full drill reads all of it once.
 - Expected cost without it: the first snapshot set stores about 190 MiB; with retention the repository should stay below 2 GiB, about 0.06 USD a month at Standard prices, plus well under 0.10 USD of operations and weekly verification egress.
 - Losing the storage node no longer loses these volumes. Recovery needs either the operational key (trust-agent custody or the Swarm secret source) or the independent recovery password.
