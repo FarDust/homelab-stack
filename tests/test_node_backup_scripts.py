@@ -101,6 +101,37 @@ def test_unreadable_quiesced_volume_is_not_a_success(dirs: Path) -> None:
     assert 'kind="backup",source="vol"} 0' in (dirs / "vb.prom").read_text()
 
 
+def test_the_io_gate_record_follows_the_last_run(dirs: Path) -> None:
+    (dirs / "source/vol/data").write_text("x")
+    fake(dirs / "bin", "ionice", 'shift; exec "$@"')
+    fake(dirs / "bin", "restic", "echo 'snapshot abc123 saved'")
+
+    def backup(avg60: str) -> tuple[int, str]:
+        (dirs / "psi").write_text(f"some avg10=0.00 avg60={avg60} avg300=0.00 total=1\n")
+        result = run(dirs, "volume-backup.sh", {
+            "VB_HOST": "node",
+            "VB_SOURCE_ROOT": (dirs / "source").as_posix(),
+            "VB_STABLE_ROOT": (dirs / "stable").as_posix(),
+            "VB_STATE_DIR": (dirs / "state").as_posix(),
+            "VB_SPOOL_DIR": (dirs / "absent").as_posix(),
+            "VB_METRICS_FILE": (dirs / "vb.prom").as_posix(),
+            "VB_PSI_FILE": (dirs / "psi").as_posix(),
+            "VB_PSI_DEADLINE_SECONDS": "0",
+            "RESTIC_REPOSITORY": "synthetic",
+            "RESTIC_PASSWORD_FILE": (dirs / "password").as_posix(),
+        })
+        return result.returncode, (dirs / "vb.prom").read_text()
+
+    gate = 'node_volume_backup_last_run_success{host="node",kind="backup",source="io-gate"}'
+    success = 'node_volume_backup_last_success_timestamp_seconds{host="node",kind="backup",source="io-gate"}'
+    code, metrics = backup("99.00")
+    assert code != 0 and f"{gate} 0" in metrics and f"{success} 0\n" in metrics
+    code, metrics = backup("1.00")
+    assert code == 0 and f"{gate} 1" in metrics and f"{success} 0\n" not in metrics
+    code, metrics = backup("99.00")
+    assert code != 0 and f"{gate} 0" in metrics and f"{success} 0\n" not in metrics
+
+
 @pytest.mark.parametrize("script", ["clickhouse-dump.sh", "mongodb-dump.sh"])
 def test_dump_metrics_are_readable_by_node_exporter(script: str) -> None:
     source = (SCRIPTS / script).read_text()
@@ -304,6 +335,16 @@ def test_a_configured_source_that_fails_keeps_its_series(dirs: Path) -> None:
         labels = f'{{host="node",kind="{kind}",source="{source}"}}'
         assert f"node_volume_backup_last_run_success{labels} 0" in metrics
         assert f"node_volume_backup_last_success_timestamp_seconds{labels} 1000" in metrics
+
+
+@pytest.mark.parametrize("separator", ["\t", "\n", "  "])
+def test_tags_match_with_any_separator_the_checks_accept(dirs: Path, separator: str) -> None:
+    (dirs / "source/vol/data").write_text("x")
+    for source in ("alpha", "beta", "gamma"):
+        _state(dirs, "verify", source, ok=0)
+    _, metrics = _run_sources(dirs, VB_VERIFY_TAGS=f"alpha{separator}beta")
+    assert 'kind="verify",source="alpha"} 0' in metrics and 'kind="verify",source="beta"} 0' in metrics
+    assert "gamma" not in metrics
 
 
 def test_a_closed_io_gate_stays_visible(dirs: Path) -> None:

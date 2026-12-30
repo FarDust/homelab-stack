@@ -68,7 +68,9 @@ is_configured() {
     verify) names="repository retention $VERIFY_TAGS $FDROID_TAGS" ;;
     *) return 0 ;;
   esac
-  case " $names " in *" $2 "*) return 0 ;; *) return 1 ;; esac
+  # Split like the loops that read the same lists: at any blank, tab or newline.
+  for known in $names; do [ "$known" != "$2" ] || return 0; done
+  return 1
 }
 
 emit_metrics() {
@@ -152,6 +154,7 @@ record_size() {
 run_backup() {
   failed=0
   wait_for_io_headroom || { log "ERROR: io pressure stayed above $PSI_MAX for ${PSI_DEADLINE}s"; record backup io-gate 0; emit_metrics; exit 1; }
+  record backup io-gate 1
   found=0
   for dir in "$SOURCE_ROOT"/*; do
     [ -d "$dir" ] || continue
