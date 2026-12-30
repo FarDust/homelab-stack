@@ -111,20 +111,25 @@ which the owner must accept himself.
 
 - `tests/test_opengym_stack.py`, `tests/prometheus/opengym-alerts.test.yml`, `tools/opengym-ops/tests` and the keeper's unit tests.
 - `tools/opengym-keeper/e2e/run.py` runs the real images with RustFS, a throwaway Keycloak and invented people: sign-in, a
-  refused outsider, a workout, restart, kill, a store outage, a damaged file, recovery, a second volume.
-- `tools/opengym-ops/drill/run.py` runs the real stack file and the real commands on a throwaway Swarm of two nodes.
+  refused outsider, a workout, restart, kill, a store outage, a missing and an emptied workout file, a damaged file, recovery, a second volume.
+- `tools/opengym-ops/drill/run.py` runs the real stack file, the real `opengym-ops` commands and the real `cluster-utils deploy stack` on a
+  throwaway Swarm of two nodes. Two things differ from the manager: the keeper image has no digest, and `origin` is a local copy of the
+  repository. The single-service deploys of Prometheus and Gatus are not part of it.
 
-Measured on 2026-12-29 with about 1 MB of data, both drill nodes on one machine. An earlier run took 48 s and 50 s for the two moves:
+Measured on 2026-12-29 with about 1 MB of data, both drill nodes on one machine that was busy with other work. The first drill, on 2026-12-29
+with plain `docker stack deploy` in place of `cluster-utils`, had openGym unavailable for 56 s and 72 s:
 
 | Step | Time |
 | --- | --- |
-| Workout saved until its copy is in the store | 68 s |
-| Move to the other node: openGym not available | 56 s |
-| Move back: openGym not available | 72 s |
-| Node lost: from the command until openGym answers on the other node | 28 s, plus the time to notice the loss |
+| Workout saved until its copy is in the store | 67 s |
+| Move to the other node: openGym not available | 139 s |
+| Move back: openGym not available | 78 s |
+| Damaged data restored on the same node: openGym not available | 52 s |
+| Node lost: from the command until openGym answers on the other node | 75 s, plus the time to notice the loss |
 
-The drill found two defects that no unit test had shown. A lost node keeps its last task as "running" in Swarm, so the
-move never ended. Swarm also drops the mode of a tmpfs, so a read-only web container could not start; the web service therefore has a
-writable container filesystem, without data in it.
+The drills found three defects that no unit test had shown. A lost node keeps its last task as "running" in Swarm, so the
+move never ended. Swarm can delete a stopped task between two questions about it, which ended a move with an error. Swarm also drops the
+mode of a tmpfs, so a read-only web container could not start; the web service therefore has a writable container filesystem, without
+data in it.
 
 Before go-live: the same move between two real machines, and a sign-in with a browser. Both are steps of the runbook.

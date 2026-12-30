@@ -110,9 +110,7 @@ class DockerCli:
         if not ids:
             return []
         names = {n["ID"]: n["Description"]["Hostname"] for n in self._all_nodes()}
-        found = sorted(
-            self._json("docker", "inspect", "--type", "task", *ids), key=lambda t: t["CreatedAt"], reverse=True
-        )
+        found = sorted(self._inspect_tasks(ids), key=lambda t: t["CreatedAt"], reverse=True)
         return [
             Task(
                 id=t["ID"],
@@ -123,6 +121,15 @@ class DockerCli:
             )
             for t in found
         ]
+
+    def _inspect_tasks(self, ids: list[str]) -> list[dict[str, Any]]:
+        """Swarm can delete a task after it was listed. Docker then prints the others and names the missing one."""
+        done = self._run("docker", "inspect", "--type", "task", *ids, check=False)
+        errors = [line for line in done.stderr.splitlines() if line.strip()]
+        gone = [line for line in errors if re.search(r"task \w+ not found|No such task", line)]
+        if done.returncode != 0 and (not errors or len(gone) != len(errors)):
+            raise OpsError(f"docker inspect of tasks failed: {done.stderr.strip()[-600:]}")
+        return json.loads(done.stdout or "[]")
 
     def _all_nodes(self) -> list[dict[str, Any]]:
         return self._json("docker", "node", "inspect", *self._run("docker", "node", "ls", "--quiet").stdout.split())

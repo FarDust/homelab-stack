@@ -169,6 +169,8 @@ class Drill:
             "86400",
         )
         self.shell("apt-get update -qq && apt-get install -y -qq git openssl >/dev/null")
+        # cluster-utils looks for these programs when it starts, although no step here uses them.
+        self.shell("cd /usr/local/bin && for n in gcloud yq sudo; do ln -s /bin/false $n; done")
         self.shell("mkdir -p secrets/opengym stacks/apps tools /usr/local/libexec/docker")
         with tempfile.TemporaryDirectory() as folder:
             for path in ("/usr/local/bin/docker", "/usr/local/libexec/docker/cli-plugins"):
@@ -197,6 +199,7 @@ class Drill:
             "OPENGYM_ROUTE_ENABLED": "false",
         }
         self.shell("cat > .env", stdin="".join(f"{k}={v}\n" for k, v in values.items()))
+        self.shell("uv run --frozen cluster-utils deploy stack --help")  # fails early when it cannot start
 
     def shell(self, command: str, stdin: str | None = None) -> str:
         return docker("exec", "-i", self.ops, "sh", "-c", command, stdin=stdin)
@@ -377,7 +380,8 @@ class Drill:
             return
         for name in (self.ops, self.worker, self.manager):
             docker("rm", "-f", "-v", name, check=False)
-        docker("network", "rm", self.prefix, check=False)
+        # On a busy node the network can stay in use for a moment; left behind, it blocks the next run.
+        self.wait("removal of the network", lambda: docker("network", "rm", self.prefix) == self.prefix, 60)
 
 
 def main(image: str, cluster_utils: Path, prefix: str = "ogt-move") -> None:

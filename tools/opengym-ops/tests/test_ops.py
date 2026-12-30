@@ -1,6 +1,7 @@
 """The move and the bucket job against a cluster in memory."""
 
 import json
+import subprocess
 import sys
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
@@ -317,6 +318,30 @@ def test_the_variables_file_wins_over_a_shell_that_loaded_it_before_a_move() -> 
     assert (read_variable(text, "OPENGYM_LOAD_TIER"), read_variable(text, "OPENGYM_EPOCH")) == ("heavy", "2")
     with pytest.raises(OpsError, match="exactly once"):
         read_variable(text + "OPENGYM_EPOCH=3\n", "OPENGYM_EPOCH")
+
+
+def test_a_task_that_swarm_deletes_after_listing_it_has_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    task = {"ID": "b", "CreatedAt": "2", "NodeID": "n", "Status": {"State": "running"}, "DesiredState": "running"}
+    answers = {
+        ("docker", "service", "ps"): (0, "a\nb\n", ""),
+        ("docker", "inspect", "--type"): (
+            1,
+            json.dumps([task]),
+            "Error response from daemon: task a not found\n",
+        ),
+        ("docker", "node", "ls"): (0, "n\n", ""),
+        ("docker", "node", "inspect"): (0, json.dumps([{"ID": "n", "Description": {"Hostname": "host"}}]), ""),
+    }
+
+    def run(args: tuple[str, ...], **_: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, *answers[args[:3]])
+
+    monkeypatch.setattr("opengym_ops.adapters.docker_cli.subprocess.run", run)
+    docker = DockerCli(Settings(_env_file=None))
+    assert [(t.id, t.node) for t in docker.tasks("s")] == [("b", "host")]
+    answers["docker", "inspect", "--type"] = (1, "[]", "Cannot connect to the Docker daemon\n")
+    with pytest.raises(OpsError, match="Cannot connect"):
+        docker.tasks("s")
 
 
 def test_a_command_that_hangs_is_an_error(tmp_path: Path) -> None:
