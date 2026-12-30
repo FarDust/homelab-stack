@@ -40,8 +40,9 @@ def test_delegation_keeps_machine_issuer_out_of_sync_and_binds_separate_secrets(
         "issuer": "${INPAINTER_DATA_READER_ISSUER:?required}",
         "audience": "inpainter-data",
     }
-    assert "READER" not in env["INPAINTER_DATA_ISSUERS"]
-    assert len(json.loads(env["INPAINTER_DATA_ISSUERS"])) == 1
+    assert json.loads(env["INPAINTER_DATA_ISSUERS"]) == [
+        {"issuer": "https://idp.${LOCAL_DOMAIN?err}/realms/sigilcore", "audience": "inpainter-data"}
+    ]
     for role, suffix in (("reader", "FILE"), ("owner", "OWNER_FILE")):
         name = f"inpainter_data_{role}"
         assert env[f"INPAINTER_DATA_DELEGATION_{suffix}"] == f"/run/secrets/{name}"

@@ -75,8 +75,8 @@ jobs:
           git cat-file -e "$SCAN_BASE^{commit}"
           uv tool run --from pre-commit==4.5.1 pre-commit validate-config
 
-      - name: Test the rclone cache and Loki sync budgets
-        run: uv run --python 3.13 --no-project --with pytest==8.4.2 --with pydantic==2.12.5 --with pyyaml==6.0.3 --with typer==0.20.0 --with rich==14.2.0 --with httpx==0.28.1 pytest -q tests/test_rclone_cache_budget.py tests/test_loki_sync_memory_budget.py tests/test_traefik_oauth_log_redaction.py
+      - name: Test storage budgets, log redaction and upload reader isolation
+        run: uv run --python 3.13 --no-project --with pytest==8.4.2 --with pydantic==2.12.5 --with pyyaml==6.0.3 --with typer==0.20.0 --with rich==14.2.0 --with httpx==0.28.1 pytest -q tests/test_rclone_cache_budget.py tests/test_loki_sync_memory_budget.py tests/test_traefik_oauth_log_redaction.py tests/test_inpainter_data_stack.py
 
       - name: Verify native Collector query-redaction contract
         run: |
