@@ -11,6 +11,93 @@ variables:
   required: true
   description: agenta db url; read by unreferenced-in-tracked-files, not by a stack.
   example: your_agenta_db_url
+- name: ALC_APPROVALS_DB_SECRET_VERSION
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret alc_approvals_db_dsn_v<N> (DSN of the service role).
+  example: '1'
+- name: ALC_APPROVALS_FLAGS_SECRET_VERSION
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret alc_approvals_flags_token_v<N> (Unleash frontend token).
+  example: '1'
+- name: ALC_APPROVALS_HUMAN_REALM
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: sigilcore
+  description: Realm of the owner's login.
+  example: your-human-realm
+- name: ALC_APPROVALS_IMAGE
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: true
+  description: Approvals API image (tag and digest), built from the agent-lifecycle repository.
+  example: your_alc_approvals_image_reference
+- name: ALC_APPROVALS_MACHINE_REALM
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: cluster-services
+  description: Realm of the node workers and the proposing agents.
+  example: your-machine-realm
+- name: ALC_APPROVALS_NODE
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: true
+  description: Hostname of the permanent node that runs the service; it must not hold PostgreSQL.
+  example: your-node
+- name: ALC_APPROVALS_NTFY_SECRET_VERSION
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret alc_approvals_ntfy_token_v<N> (write-only publish token).
+  example: '1'
+- name: ALC_APPROVALS_NTFY_TOPIC
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: alc-approvals
+  description: Private notification topic that only this service can publish to.
+  example: your-topic
+- name: ALC_APPROVALS_OWNER_SUBJECT
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: true
+  description: Subject of the one person who owns the service, in the human realm.
+  example: your-subject
+- name: ALC_APPROVALS_SEALING_SECRET_VERSION
+  kind: literal
+  owner: apps/approvals
+  used_by:
+  - apps/approvals
+  required: false
+  default: '1'
+  description: Version suffix of the Swarm secret alc_approvals_sealing_keys_v<N> (keys that seal names and receipts).
+  example: '1'
 - name: ANYTHINGLLM_JWT_SECRET
   kind: literal
   owner: llms/governance

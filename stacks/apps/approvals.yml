@@ -1,0 +1,93 @@
+version: '3.9'
+# Approvals API of agent-lifecycle: passes signed documents between the owner's phone and the node workers (that repository's
+# docs/adr/approved_deletion_api_adr.md and docs/approvals_api.md). Stack apps-approvals. Migrations run by hand before a deploy.
+# Tailnet only: a private host behind the proxy, no public route. It holds no key that can approve a deletion.
+#
+# ALC_APPROVALS_NODE must not hold PostgreSQL: the relay spool is what still works when that disk is full. Avoid the node of the Keycloak
+# database too when another permanent node exists (the same decision record, "Where it runs").
+services:
+  api:
+    image: ${ALC_APPROVALS_IMAGE?err}
+    networks: [traefik, traefik-public]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # A long poll lasts up to 30 seconds and ends before the process does.
+    stop_grace_period: 45s
+    volumes:
+      - spool:/spool
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 16777216
+    secrets:
+      - {source: db_dsn, target: db_dsn, uid: '10001', mode: 0400}
+      - {source: sealing_keys, target: sealing_keys, uid: '10001', mode: 0400}
+      - {source: flags_token, target: flags_token, uid: '10001', mode: 0400}
+      - {source: ntfy_token, target: ntfy_token, uid: '10001', mode: 0400}
+    environment:
+      ALC_APPROVALS_PUBLIC_URL: https://approvals.${LOCAL_DOMAIN?err}
+      ALC_APPROVALS_HUMAN_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/${ALC_APPROVALS_HUMAN_REALM:-sigilcore}
+      ALC_APPROVALS_MACHINE_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/${ALC_APPROVALS_MACHINE_REALM:-cluster-services}
+      ALC_APPROVALS_OWNER_SUBJECT: ${ALC_APPROVALS_OWNER_SUBJECT?err}
+      ALC_APPROVALS_DATABASE_DSN_FILE: /run/secrets/db_dsn
+      ALC_APPROVALS_SEALING_KEYS_FILE: /run/secrets/sealing_keys
+      ALC_APPROVALS_SPOOL_MIB: '256'
+      ALC_APPROVALS_UNLEASH_URL: https://flags.${LOCAL_DOMAIN?err}/api/frontend
+      ALC_APPROVALS_UNLEASH_TOKEN_FILE: /run/secrets/flags_token
+      ALC_APPROVALS_NTFY_URL: http://apps-ntfy_ntfy:8080
+      ALC_APPROVALS_NTFY_TOPIC: ${ALC_APPROVALS_NTFY_TOPIC:-alc-approvals}
+      ALC_APPROVALS_NTFY_TOKEN_FILE: /run/secrets/ntfy_token
+    deploy:
+      replicas: 1  # one process owns the spool and the memory of used proofs
+      placement:
+        constraints:
+          - node.hostname == ${ALC_APPROVALS_NODE?err}
+          - node.labels.node.ephemeral != true
+      resources:
+        reservations:
+          memory: 160M
+        limits:
+          memory: 512M
+          cpus: '1.0'
+      restart_policy:
+        condition: any
+        delay: 5s
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.swarm.lbswarm=true
+        - traefik.http.services.alc-approvals.loadbalancer.server.port=8796
+        - traefik.http.routers.alc-approvals.rule=Host(`approvals.${LOCAL_DOMAIN?err}`)
+        - traefik.http.routers.alc-approvals.entrypoints=websecure
+        - traefik.http.routers.alc-approvals.tls=true
+        - traefik.http.routers.alc-approvals.tls.certresolver=le-dns
+        - traefik.http.routers.alc-approvals.service=alc-approvals
+        - traefik.http.routers.alc-approvals.middlewares=alc-approvals-rate@swarm
+        - traefik.http.middlewares.alc-approvals-rate.ratelimit.average=50
+        - traefik.http.middlewares.alc-approvals-rate.ratelimit.burst=200
+volumes:
+  spool:
+networks:
+  traefik:
+    external: true
+  traefik-public:
+    external: true
+secrets:
+  db_dsn:
+    external: true
+    name: alc_approvals_db_dsn_v${ALC_APPROVALS_DB_SECRET_VERSION:-1}
+  sealing_keys:
+    external: true
+    name: alc_approvals_sealing_keys_v${ALC_APPROVALS_SEALING_SECRET_VERSION:-1}
+  flags_token:
+    external: true
+    name: alc_approvals_flags_token_v${ALC_APPROVALS_FLAGS_SECRET_VERSION:-1}
+  ntfy_token:
+    external: true
+    name: alc_approvals_ntfy_token_v${ALC_APPROVALS_NTFY_SECRET_VERSION:-1}

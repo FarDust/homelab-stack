@@ -31,6 +31,8 @@
 
 - [Internal app-distribution origin](adr/app_distribution_internal_adr.md): circle 0 origin of the distribution circles, a signed F-Droid-style repository on a read-only host with Range/ETag and an add-only WebDAV publish host, rollback by republishing, no deletion by the publisher, index-key custody (tests in `tests/test_apps_dist_stack.py`).
 
+- Approvals API (`stacks/apps/approvals.yml`): passes signed deletion approvals between the owner's phone and the node workers. Its decisions and its runbook live in the agent-lifecycle repository. It runs on a permanent node that does not hold PostgreSQL.
+
 ## Placement and operations
 
 - [Decision Inbox migration-safe rollback](adr/decision_inbox_migration_rollback_adr.md): preserve an additive schema and the verified previous startup command across a schema-changing release.
