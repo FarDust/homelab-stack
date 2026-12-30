@@ -281,3 +281,73 @@ def test_backup_publishes_the_size_of_each_source(dirs: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     (line,) = [x for x in metrics.splitlines() if x.startswith("node_volume_backup_source_bytes{")]
     assert 'host="node",source="vol"' in line and int(line.split()[-1]) >= 300_000
+
+
+# -- sources that left the configuration ---------------------------------------------------------------------------------
+
+
+def _state(dirs: Path, kind: str, source: str, ok: int = 1) -> None:
+    """The files a run leaves behind: last attempt, and an old last success."""
+    (dirs / f"state/{kind}.{source}.last").write_text(f"{ok} 1000\n")
+    (dirs / f"state/{kind}.{source}.success").write_text("1000\n")
+
+
+def _run_sources(dirs: Path, mode: str = "run", **extra: str) -> tuple[subprocess.CompletedProcess[str], str]:
+    result, metrics, _ = _content_check(dirs, mode, **{
+        "VB_SOURCE_ROOT": (dirs / "source").as_posix(),
+        "VB_STABLE_ROOT": (dirs / "stable").as_posix(),
+        "VB_SPOOL_DIR": (dirs / "spool").as_posix(),
+        "VB_SPOOL_TAG": "new-dumps",
+        "VB_PSI_FILE": (dirs / "absent").as_posix(),
+        "VB_FDROID_TAGS": "",
+        **extra,
+    })
+    return result, metrics
+
+
+def test_a_source_that_left_the_configuration_leaves_the_metrics(dirs: Path) -> None:
+    (dirs / "source/vol/data").write_text("x")
+    for kind in ("backup", "verify"):
+        _state(dirs, kind, "old-dumps")
+    (dirs / "state/old-dumps.bytes").write_text("5\n")
+    result, metrics = _run_sources(dirs)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "old-dumps" not in metrics
+    assert 'kind="backup",source="vol"} 1' in metrics
+    assert 'kind="backup",source="new-dumps"} 1' in metrics
+    # Only the published file changes: the record of the old name stays on disk.
+    assert (dirs / "state/backup.old-dumps.success").exists()
+
+
+def test_a_configured_source_that_fails_keeps_its_series(dirs: Path) -> None:
+    """An empty volume, a stale dump and failed checks stay visible with their old success time."""
+    (dirs / "spool/dump").write_text("x")
+    os.utime(dirs / "spool/dump", (1000, 1000))
+    _state(dirs, "backup", "vol")
+    _state(dirs, "backup", "new-dumps")
+    for source in ("vol", "repository", "retention", TAG):
+        _state(dirs, "verify", source, ok=0)
+    result, metrics = _run_sources(dirs, VB_VERIFY_TAGS="vol", VB_FDROID_TAGS=TAG)
+    assert result.returncode != 0
+    expected = [("backup", s) for s in ("vol", "new-dumps")]
+    expected += [("verify", s) for s in ("vol", "repository", "retention", TAG)]
+    for kind, source in expected:
+        labels = f'{{host="node",kind="{kind}",source="{source}"}}'
+        assert f"node_volume_backup_last_run_success{labels} 0" in metrics
+        assert f"node_volume_backup_last_success_timestamp_seconds{labels} 1000" in metrics
+
+
+def test_a_closed_io_gate_stays_visible(dirs: Path) -> None:
+    (dirs / "psi").write_text("some avg10=99.00 avg60=99.00 avg300=99.00 total=1\n")
+    result, metrics = _run_sources(dirs, VB_PSI_FILE=(dirs / "psi").as_posix(), VB_PSI_DEADLINE_SECONDS="0")
+    assert result.returncode != 0
+    assert 'kind="backup",source="io-gate"} 0' in metrics
+
+
+def test_no_mounted_source_hides_no_backup_series(dirs: Path) -> None:
+    """Without any mount the script cannot tell a removed source from a broken service."""
+    (dirs / "source/vol").rmdir()
+    _state(dirs, "backup", "vol")
+    result, metrics = _run_sources(dirs)
+    assert result.returncode != 0
+    assert 'kind="backup",source="vol"} 1' in metrics

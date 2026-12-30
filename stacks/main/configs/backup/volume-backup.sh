@@ -54,8 +54,26 @@ record() {
   if [ "$3" = 1 ]; then date +%s > "$STATE_DIR/$1.$2.success"; fi
 }
 
+mounted_sources() {
+  for dir in "$SOURCE_ROOT"/*; do if [ -d "$dir" ]; then printf '%s ' "$(basename "$dir")"; fi; done
+}
+
+# A renamed or removed source keeps its state file, but only configured sources are published: its last success would
+# grow old and alert for ever. docs/adr/node_volume_restic_backup_adr.md
+is_configured() {
+  # is_configured <kind> <source>
+  case "$1" in
+    # Without any mount a removed source and a broken service look the same: publish everything.
+    backup) [ -n "$mounted" ] || return 0; names="$mounted $SPOOL_TAG io-gate" ;;
+    verify) names="repository retention $VERIFY_TAGS $FDROID_TAGS" ;;
+    *) return 0 ;;
+  esac
+  case " $names " in *" $2 "*) return 0 ;; *) return 1 ;; esac
+}
+
 emit_metrics() {
   mkdir -p "$(dirname "$METRICS_FILE")" 2>/dev/null || return 0
+  mounted=$(mounted_sources)
   tmp="$METRICS_FILE.partial"
   {
     echo '# HELP node_volume_backup_last_run_success 1 when the last attempt for this source and kind succeeded.'
@@ -65,6 +83,7 @@ emit_metrics() {
     for f in "$STATE_DIR"/*.last; do
       [ -e "$f" ] || continue
       base=$(basename "$f" .last); kind=${base%%.*}; src=${base#*.}
+      is_configured "$kind" "$src" || continue
       read -r ok _ < "$f"
       succ=0; [ -s "$STATE_DIR/$base.success" ] && read -r succ < "$STATE_DIR/$base.success"
       echo "node_volume_backup_last_run_success{host=\"$HOST_TAG\",kind=\"$kind\",source=\"$src\"} $ok"
@@ -74,8 +93,10 @@ emit_metrics() {
     echo '# TYPE node_volume_backup_source_bytes gauge'
     for f in "$STATE_DIR"/*.bytes; do
       [ -e "$f" ] || continue
+      src=$(basename "$f" .bytes)
+      is_configured backup "$src" || continue
       read -r bytes < "$f"
-      echo "node_volume_backup_source_bytes{host=\"$HOST_TAG\",source=\"$(basename "$f" .bytes)\"} $bytes"
+      echo "node_volume_backup_source_bytes{host=\"$HOST_TAG\",source=\"$src\"} $bytes"
     done
   } > "$tmp" && mv -f "$tmp" "$METRICS_FILE"
 }

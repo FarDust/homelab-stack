@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix: a volume backup source that was renamed or removed leaves the metrics file, so `NodeVolumeBackupStale` no longer fires for
+  it. A configured source that fails keeps its alert. See [the ADR](docs/adr/node_volume_restic_backup_adr.md).
+
 - Alerts of `tools/node-retention`: the text now says that the disk figure counts all files, not only Docker, and that a stale prune may have run and failed. See
   [the node retention ADR](docs/adr/node_disk_retention_adr.md).
 
