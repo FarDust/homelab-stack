@@ -30,3 +30,24 @@ def test_original_store_identity_stays_in_scoped_external_mounts():
         assert stack["secrets"][name]["external"] is True
         assert {"source": name, "target": name, "uid": "10001", "mode": 0o400} in service["secrets"]
     assert "traefik.enable=${INPAINTER_DATA_ROUTE_ENABLED:-false}" in service["deploy"]["labels"]
+
+
+def test_delegation_keeps_machine_issuer_out_of_sync_and_binds_separate_secrets():
+    stack = yaml.safe_load(STACK.read_text(encoding="utf-8"))
+    service = stack["services"]["api"]
+    env = service["environment"]
+    assert json.loads(env["INPAINTER_DATA_DELEGATION_ISSUER"]) == {
+        "issuer": "${INPAINTER_DATA_READER_ISSUER:?required}",
+        "audience": "inpainter-data",
+    }
+    assert "READER" not in env["INPAINTER_DATA_ISSUERS"]
+    assert len(json.loads(env["INPAINTER_DATA_ISSUERS"])) == 1
+    for role, suffix in (("reader", "FILE"), ("owner", "OWNER_FILE")):
+        name = f"inpainter_data_{role}"
+        assert env[f"INPAINTER_DATA_DELEGATION_{suffix}"] == f"/run/secrets/{name}"
+        assert stack["secrets"][name] == {
+            "external": True,
+            "name": name + "_v${INPAINTER_DATA_" + role.upper() + "_VERSION:?required}",
+        }
+        assert {"source": name, "target": name, "uid": "10001", "mode": 0o400} in service["secrets"]
+    assert "ports" not in service
