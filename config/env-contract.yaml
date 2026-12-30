@@ -2165,6 +2165,7 @@ variables:
   owner: main/bridges
   used_by:
   - admin/dashboards
+  - apps/approvals
   - apps/decision-inbox
   - apps/finance-compass
   - apps/health-tracker
