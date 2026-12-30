@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import signal
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -39,13 +41,25 @@ def test_the_token_moves_to_a_private_file(unit: Path, tmp_path: Path, capsys: p
         assert {token_file.stat().st_mode & 0o777, saved.stat().st_mode & 0o777} == {0o600}
 
 
-def test_a_service_that_does_not_start_gets_its_old_unit_back(unit: Path, tmp_path: Path) -> None:
+@pytest.fixture(autouse=True)
+def signals() -> Iterator[None]:
+    names = [n for n in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, n)]
+    before = {name: signal.getsignal(getattr(signal, name)) for name in names}
+    yield
+    for name, handler in before.items():
+        signal.signal(getattr(signal, name), handler)
+
+
+@pytest.mark.parametrize("failure", [subprocess.CalledProcessError(1, "systemctl"), KeyboardInterrupt("signal 1")])
+def test_a_restart_that_fails_or_is_interrupted_brings_the_old_unit_back(
+    unit: Path, tmp_path: Path, failure: BaseException
+) -> None:
     calls: list[tuple[str, ...]] = []
 
     def run(*args: str) -> None:
         calls.append(args)
         if calls.count(("restart", "cloudflared")) == 1 and args[0] == "restart":
-            raise subprocess.CalledProcessError(1, "systemctl")
+            raise failure
 
     with pytest.raises(tool.MoveError, match="old unit is active again") as caught:
         tool.move(unit, tmp_path / "etc" / "tunnel_token", run)
@@ -54,7 +68,26 @@ def test_a_service_that_does_not_start_gets_its_old_unit_back(unit: Path, tmp_pa
     assert VALUE not in str(caught.value)
 
 
-@pytest.mark.parametrize("text", [UNIT.format("-file /etc/cloudflared/tunnel_token"), UNIT.format(" a") + UNIT.format(" b")])
+def test_a_rollback_that_fails_says_what_to_run(unit: Path, tmp_path: Path) -> None:
+    def run(*args: str) -> None:
+        if args[0] == "restart":
+            raise subprocess.CalledProcessError(1, "systemctl")
+
+    with pytest.raises(tool.MoveError, match="systemctl restart cloudflared") as caught:
+        tool.move(unit, tmp_path / "etc" / "tunnel_token", run)
+    assert unit.read_text(encoding="utf-8") == UNIT.format(f" {VALUE}")
+    assert VALUE not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        UNIT.format("-file /etc/cloudflared/tunnel_token"),
+        UNIT.format(" a") + UNIT.format(" b"),
+        UNIT.format(" a").replace("notify", "simple"),
+        UNIT.format(" abc+def"),
+    ],
+)
 def test_an_unexpected_unit_is_left_alone(unit: Path, tmp_path: Path, text: str) -> None:
     unit.write_text(text, encoding="utf-8")
     with pytest.raises(tool.MoveError, match="nothing was changed"):
