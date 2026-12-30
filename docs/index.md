@@ -92,6 +92,7 @@
 - [Game server memory budget](adr/minecraft_memory_budget_adr.md): no hard cgroup limit, JVM-bounded heap and non-heap memory under 16 GiB, the 15 GiB alert, and the zero-player restart procedure (the ServerStarter wrapper keeps the JVM flags until the container restarts).
 - [Redis database IDs](redis-db-ids.md): per-service Redis database allocation.
 - [Netdata parent image and memory budget](adr/netdata_parent_memory_budget_adr.md): parent metadata growth from container churn fixed by v2.12.2+, 6G limit with 4G reservation, implicit swap allowance, rollback (tests in `tests/test_netdata_parent_budget.py`).
+- [The PostgreSQL exporter sends no broken query](adr/postgres_exporter_process_idle_adr.md): 0.18.1 instead of 0.18.0, and the test against a throwaway database
 - [PostgreSQL hot-statement alert](adr/postgres_hot_statement_alert_adr.md): `PostgreSQLStatementHot` and the `pg:statement_seconds:rate30m` recording rule (one statement above 0.1 backend-seconds per second for 30 min on the shared PostgreSQL), loading by config bump and rollback (tests in `tests/prometheus/postgres-statement-load-alerts.test.yml`).
 - [Build-node CPU pressure alert](adr/build_node_cpu_pressure_alert_adr.md): `BuildNodeCpuPressureHigh` and the `node:cpu_psi_some_pct` recording rules for frost-fang (PSI some above 25 % for 5 min, p95 acceptance 15 %), loading by config bump and rollback (tests in `tests/prometheus/build-node-cpu-pressure-alerts.test.yml`).
 - [Node block-I/O pressure alert](adr/node_block_io_pressure_alert_adr.md): `NodeBlockIoPressureHigh` (I/O PSI some above 40 % for 3 min) whose annotation names the top container writers from the already-deployed cAdvisor, the `node:io_psi_some_pct:rate1m` and `container:fs_writes_bytes:rate2m` recording rules, and the 2026-12-22 build-node saturation evidence (tests in `tests/prometheus/node-block-io-pressure-alerts.test.yml`).
@@ -105,6 +106,7 @@
 - [Private deployment directory](homelab-private.md): `HOMELAB_PRIVATE_DIR`, the files each stack expects there, and the templates in `examples/homelab-private/`.
 - [Required-variable messages in stack files](adr/swarm_interpolation_required_message_adr.md): `docker stack deploy` reads a hyphen in a `${VAR:?message}` as the default operator; messages stay hyphen-free, guarded by `tests/test_stack_interpolation_messages.py`.
 - [PR-Agent CI review](adr/pr_agent_ci_adr.md): A2A review server behind LiteLLM, the `scripts/pr-agent-review.py` client, tailnet-only reachability and key renewal.
+- [Cloudflare tunnel token as a file](adr/cloudflared_tunnel_token_secret_adr.md): the `cloudflared` service reads its token from a Swarm secret, never from the command line (tests in `tests/test_cloudflared_tunnel_token.py`).
 - [Environment-variable contract](adr/env_contract_adr.md): typed contract in `config/env-contract.yaml`, `scripts/env_contract.py` (tests in `tests/test_env_contract.py`), the layered shell-script `.env`, and the secret-source recommendation (OpenBao via the Trust Agent, SOPS and Infisical compared).
 
 ## Observability and identity
@@ -150,6 +152,7 @@
 - [Private indicator guard](adr/private_indicator_guard_adr.md)
 - [Private static journey hosting](adr/private_static_journey_adr.md)
 - [Scoped Rust recovery controller rollout](adr/rclone_fixer_rust_rollout_adr.md)
+- [Qdrant API key loaded from its secret at start](adr/qdrant_api_key_from_secret_adr.md)
 - [RustFS single-node storage](adr/rustfs_single_node_storage_adr.md)
 - [Independent secret gates in Linux CI](adr/secret_scan_ci_adr.md)
 - [Grafana-managed alerts for task churn, log storms and Loki archives](adr/workload_churn_log_storm_alerts_adr.md)

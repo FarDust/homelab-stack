@@ -1,16 +1,31 @@
 services:
   cloudflared-n8n:
     image: cloudflare/cloudflared:2026.10.4@sha256:c6c7ae1d5dfdcb094ad344ed68ccffc26635c9c6be80965664c33baf064b0515
-    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_N8N_TUNNEL_TOKEN:?err}
-    environment:
-      - CLOUDFLARE_N8N_TUNNEL_TOKEN=${CLOUDFLARE_N8N_TUNNEL_TOKEN:?err}
+    # The token is read from a file; as decided in docs/adr/cloudflared_tunnel_token_secret_adr.md
+    command: tunnel --no-autoupdate run --token-file /run/secrets/cloudflare_n8n_tunnel_token
+    secrets:
+      - source: cloudflare_n8n_tunnel_token
+        target: cloudflare_n8n_tunnel_token
+        uid: '65532'
+        gid: '65532'
+        mode: 0400
     deploy:
       replicas: 1
       restart_policy:
         condition: any
+      placement:
+        constraints:
+          # The only way in from outside stays on a node that is always on; docs/adr/cloudflared_tunnel_token_secret_adr.md
+          - node.labels.storage.manager == true
+          - node.labels.node.ephemeral != true
     networks:
       - traefik-public
 
 networks:
   traefik-public:
     external: true
+
+secrets:
+  cloudflare_n8n_tunnel_token:
+    name: cloudflare_n8n_tunnel_token-${CONFIG_VERSION:-0}
+    file: ../../secrets/cloudflare/n8n_tunnel_token

@@ -45,6 +45,24 @@ def test_grafana_sends_the_states_that_promtool_tests() -> None:
         assert rule["labels"]["tier"] == "core"
 
 
+def test_grafana_and_prometheus_say_the_same() -> None:
+    """Grafana's text reaches the contact point; promtool tests the one in Prometheus."""
+    prometheus = {r["alert"]: r for g in _yaml(CONFIGS / "prometheus" / "alert.rules")["groups"] for r in g["rules"] if "alert" in r}
+    grafana = {r["uid"]: r for g in _yaml(ALERTING)["groups"] for r in g["rules"]}
+    pairs = {
+        "OpenBaoSealed": "openbao_sealed",
+        "TrustAgentHealthyStoreSealed": "trust_agent_healthy_store_sealed",
+        "OpenBaoSealUnknown": "openbao_seal_unknown",
+    }
+    texts = {name: prometheus[name]["annotations"]["description"] for name in pairs}
+    # Grafana also reports a Prometheus that gives no answer.
+    cause = "or the blackbox exporter"
+    assert cause in texts["OpenBaoSealUnknown"]
+    texts["OpenBaoSealUnknown"] = texts["OpenBaoSealUnknown"].replace(cause, "or Prometheus, the blackbox exporter")
+    assert {name: grafana[uid]["annotations"]["description"] for name, uid in pairs.items()} == texts
+    assert "scale the unsealer to 0 first" in texts["OpenBaoSealed"]
+
+
 def test_prepared_seal_configs_differ_from_the_live_one_only_in_the_seal() -> None:
     def body(name: str) -> str:
         lines = (CONFIGS / "openbao" / name).read_text(encoding="utf-8").splitlines()
