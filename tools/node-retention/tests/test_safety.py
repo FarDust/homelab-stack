@@ -21,6 +21,7 @@ from node_retention.domain.rules import running_job_paths
 from tests.fakes import (
     DAY,
     GIB,
+    PROTECTED,
     FakeClock,
     FakeDocker,
     FakeFs,
@@ -227,14 +228,14 @@ def test_local_fs_reports_sockets_mounts_and_symlinked_ancestors(
         with monkeypatch.context() as cwd:
             cwd.chdir(tree)
             sock.bind("s")
-        assert LocalFileSystem().stats(str(tree)).has_socket
+        assert LocalFileSystem(PROTECTED).stats(str(tree)).has_socket
     finally:
         sock.close()
     mountinfo = tmp_path / "mountinfo"
     mountinfo.write_text("36 35 98:0 / /mnt/with\\040space rw - ext4 /dev/x rw\n", encoding="utf-8")
-    assert LocalFileSystem().mount_points(str(mountinfo)) == {"/mnt/with space"}
+    assert LocalFileSystem(PROTECTED).mount_points(str(mountinfo)) == {"/mnt/with space"}
     (tmp_path / "link").symlink_to(tree)
-    assert LocalFileSystem().resolve(str(tmp_path / "link")) == str(tree.resolve())
+    assert LocalFileSystem(PROTECTED).resolve(str(tmp_path / "link")) == str(tree.resolve())
 
 
 def test_apply_that_aborts_still_publishes_a_failed_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

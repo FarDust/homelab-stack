@@ -30,6 +30,7 @@ from node_retention.domain.models import (
     Skipped,
     TreeStats,
 )
+from node_retention.domain.protection import ProtectedItem
 from node_retention.domain.rules import in_use, is_within, matches_any, name_matches_any
 
 __all__ = ["Planner", "Ports", "UnknownPullRequests", "UnobservedCustody", "UnobservedProvenance"]
@@ -76,7 +77,8 @@ class Planner:
         self._jobs = running_jobs(self._s, p.jobs, p.procs)
         self.candidates, self.skipped, self.owner_notices = [], [], []
 
-    def build(self, *, root_only: bool = False) -> Plan:
+    def build(self, *, root_only: bool = False, docker_data: bool = True) -> Plan:
+        """The full plan; without `docker_data` it covers files only, which is enough to list what the owner's list keeps."""
         s, p = self._s, self._p
         self._root_only = root_only
         self._prepare()
@@ -92,7 +94,8 @@ class Planner:
         # Only bytes on the floor's own filesystem count toward it: tmpfs, a separate `/tmp` volume and Docker's
         # data root free nothing on `/` (docs/adr/node_disk_retention_adr.md, "Root floor on its own device").
         budget_used = self._tool_caches(free, self._root_bytes())
-        self._docker(root_only=root_only)
+        if docker_data:
+            self._docker(root_only=root_only)
         step_days: float | None = None
         if free + self._root_bytes() < s.floor_bytes:
             step = FloorStepDown(s, p, self._gate, self._now, self.skipped, self.owner_notices)
@@ -206,7 +209,8 @@ class Planner:
         age = max(0.0, self._now - st.newest_mtime)
         idle = max(0.0, self._now - st.newest_ts)
         if st.protected is not None:
-            self.skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason=f"protected data: {st.protected}"))
+            old = age >= min_age_s and idle >= idle_gate
+            self.skipped.append(self._kept(path, st, st.protected, old=old))
             return None
         if matches_any(path, s.protected_globs):
             self.skipped.append(Skipped(path=path, size_bytes=st.size_bytes, reason="protected path"))
@@ -326,7 +330,7 @@ class Planner:
             units = [u for u in units if self._path_on_root(u)]
             stale_units = [u for u in stale_units if self._path_on_root(u)]
         sized = self._sized(units)
-        stale_sized = self._sized(stale_units)
+        stale_sized = self._sized(stale_units, whole=False)
         # A unit inside another unit (uv `environments-v2/<hash>` under its cache) is already in the outer size.
         everything = [u for u, _ in sized + stale_sized]
         used = sum(
@@ -395,8 +399,15 @@ class Planner:
                 gained_floor += cand.size_bytes if self._path_on_root(path) else 0
         return used
 
-    def _sized(self, units: list[str]) -> list[tuple[str, TreeStats]]:
-        """Caches with their size. One with protected data, or one that cannot be read, neither counts nor goes."""
+    def _kept(self, path: str, stats: TreeStats, item: ProtectedItem, *, old: bool) -> Skipped:
+        return Skipped(
+            path=path, size_bytes=stats.size_bytes, reason=f"protected data: {item}", protected=item,
+            last_used_ts=stats.newest_ts if old else None,
+        )
+
+    def _sized(self, units: list[str], *, whole: bool = True) -> list[tuple[str, TreeStats]]:
+        """Caches with their size. One that cannot be read neither counts nor goes. Nor does one with protected data when it
+        could only go `whole`; where single files go, the others still do."""
         found: list[tuple[str, TreeStats]] = []
         for unit in units:
             if not self._p.fs.exists(unit):
@@ -406,11 +417,11 @@ class Planner:
             except IncompleteTreeError as exc:
                 self.skipped.append(unobserved_skip(unit, exc))
                 continue
-            if stats.protected is None:
+            if stats.protected is None or not whole:
                 found.append((unit, stats))
             else:
-                reason = f"protected data: {stats.protected}"
-                self.skipped.append(Skipped(path=unit, size_bytes=stats.size_bytes, reason=reason))
+                old = self._now - stats.newest_ts >= self._s.idle_hours * HOUR
+                self.skipped.append(self._kept(unit, stats, stats.protected, old=old))
         return found
 
     def _untagged_age(self, image: DanglingImage) -> float:

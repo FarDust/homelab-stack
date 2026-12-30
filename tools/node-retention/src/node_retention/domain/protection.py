@@ -1,98 +1,163 @@
-"""What no rule may ever remove, whatever the settings say.
+"""The owner's list of data that a file cleaner leaves in place. The list itself is configuration, not code.
 
-Decision record: docs/adr/node_disk_retention_adr.md, "Protected data and removal records (0.25.0)".
+Decision record: docs/adr/protected_data_list_adr.md.
 """
 
 from __future__ import annotations
 
-import re
-from fnmatch import fnmatch
-from itertools import pairwise
+import posixpath
+from fnmatch import fnmatchcase
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from node_retention.domain.rules import overlaps
 
-# Media library, Docker data (volumes included), game server data (under /var/lib) and system trees.
-PROTECTED_ROOTS = (
-    "/bin", "/boot", "/etc", "/lib", "/lib64", "/proc", "/sbin", "/sys", "/usr", "/var/lib", "/run",
-    "/srv/docker", "/srv/docker-data", "/srv/media",
-)
 
-MIB = 1024**2
-_LARGE = 10 * MIB
-NAME_ONLY = 1024  # size to pass when it is unknown: only names that always mean weights then count
+def _plain_pattern(text: str) -> str:
+    """Lower case with at most one `*`: every reader of the list, in any language, then matches the same names."""
+    if not text or text != text.lower() or text.count("*") > 1 or any(c in text for c in "?[]\\"):
+        raise ValueError(f"pattern {text!r} must be lower case, with one `*` at most and no other wildcard")
+    return text
 
-# Default model folders of the common tools, as consecutive path components in lower case.
-_MODEL_FOLDERS = (
-    *(
-        (".cache", name)
-        for name in (
-            "huggingface", "torch", "whisper", "faster-whisper", "clip", "open_clip", "vllm", "llama.cpp", "modelscope",
-            "ollama", "comfyui", "sentence-transformers", "sentence_transformers", "diffusers", "lm-studio", "kagglehub",
-            "gpt4all",
+
+def _name(text: str) -> str:
+    if "/" in text:
+        raise ValueError(f"pattern {text!r} is a file or folder name, so it has no `/`")
+    return _plain_pattern(text)
+
+
+def _root(text: str) -> str:
+    if not text.startswith("/") or text == "/" or posixpath.normpath(text) != text:
+        raise ValueError(f"root {text!r} must be an absolute, normalized path other than /")
+    return text
+
+
+Name = Annotated[str, AfterValidator(_name)]
+Folder = Annotated[str, AfterValidator(_plain_pattern)]
+Root = Annotated[str, AfterValidator(_root)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class ProtectedItem(_Strict):
+    """What was found: the group of the list, and the file, folder or root that decides."""
+
+    group: str
+    label: str
+    path: str
+
+    def __str__(self) -> str:
+        return f"{self.label} at {self.path!a}"
+
+
+class NotWhen(_Strict):
+    """A file name of the group that is not such data: below a size, inside one of these folders or with one of these names."""
+
+    why: str = Field(min_length=1)
+    below_bytes: int = Field(gt=0)
+    inside: tuple[Name, ...] = ()
+    file_names: tuple[Name, ...] = ()
+
+    @model_validator(mode="after")
+    def _has_a_place_or_name(self) -> NotWhen:
+        if not (self.inside or self.file_names):
+            raise ValueError("an exception needs `inside` or `file_names`")
+        return self
+
+    def covers(self, folders: list[str], name: str, size_bytes: int) -> bool:
+        return (
+            size_bytes < self.below_bytes
+            and (not self.inside or any(folder in self.inside for folder in folders))
+            and (not self.file_names or any(fnmatchcase(name, glob) for glob in self.file_names))
         )
-    ),
-    (".ollama", "models"), (".lmstudio",), (".u2net",), (".insightface",), (".easyocr",), (".keras", "models"),
-    ("fastembed_cache",), ("speech-models",),
-)
-_HUB_FOLDER = re.compile(r"models--.+")
-
-_WEIGHTS = (
-    "*.safetensors", "*.sft", "*.gguf", "*.ggml", "*.ckpt", "*.pt", "*.pt2", "*.pth", "*.onnx", "*.onnx_data", "*.tflite",
-    "*.keras", "*.nemo", "*.llamafile", "pytorch_model*.bin", "adapter_model*.bin", "diffusion_pytorch_model*.bin",
-    "pytorch_lora_weights*.bin", "learned_embeds*.bin", "ggml-*.bin",
-)
-_WEIGHTS_WHEN_LARGE = ("*.bin", "*.h5", "*.hdf5", "*.pb", "*.pkl", "*.npz", "*.msgpack")
-_BLOB = re.compile(r"(sha256-)?[0-9a-f]{40,64}")
-# Packages ship small weights and `.pth` path files that the next install brings back.
-_PACKAGE_FOLDERS = frozenset(
-    {"uv", "uv-cache", ".npm", "npm-cache", "_cacache", "go", "go-build", "site-packages", "node_modules", ".venv", "pip"}
-)
-_WORLDS_AND_SAVES = ("level.dat", "*.mca", "*.ess", "sav.dat", "*.sav")
 
 
-def protected_root(path: str, extra: tuple[str, ...] = ()) -> str | None:
-    """The protected root that `path` equals, lies in or contains, or None."""
-    return next((root for root in (*PROTECTED_ROOTS, *extra) if overlaps(path, root)), None)
+class ProtectedGroup(_Strict):
+    id: str = Field(pattern=r"^[a-z][a-z_]*$")
+    label: str = Field(min_length=1)
+    roots: tuple[Root, ...] = ()
+    folders: tuple[Folder, ...] = ()
+    file_names: tuple[Name, ...] = ()
+    not_when: tuple[NotWhen, ...] = ()
+
+    @model_validator(mode="after")
+    def _names_something(self) -> ProtectedGroup:
+        if not (self.roots or self.folders or self.file_names):
+            raise ValueError(f"group {self.id!r} names no root, folder or file")
+        return self
 
 
-def model_folder(path: str) -> str | None:
-    """The model folder that `path` is or lies in, or None. Upper and lower case count as the same."""
-    parts = path.split("/")
-    lowered = [part.lower() for part in parts]
-    for start, name in enumerate(lowered):
-        for folder in _MODEL_FOLDERS:
-            if tuple(lowered[start : start + len(folder)]) == folder:
-                return "/".join(parts[: start + len(folder)])
-        if _HUB_FOLDER.fullmatch(name):
-            return "/".join(parts[: start + 1])
-    return None
+class KeptImage(_Strict):
+    """A tagged image that node-retention never removes. `*` may stand at both ends, to mean "contains"."""
+
+    name: str
+    why: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _is_specific(self) -> KeptImage:
+        inner = self.name.strip("*")
+        if not inner or self.name.count("*") - inner.count("*") > 2 or inner.count("*") > 1:
+            raise ValueError(f"image name {self.name!r} must name something, with `*` at the ends and one inside at most")
+        if self.name != self.name.lower() or any(c in self.name for c in "?[]\\"):
+            raise ValueError(f"image name {self.name!r} must be lower case, with no wildcard other than `*`")
+        return self
 
 
-def protected_file(path: str, size_bytes: int) -> str | None:
-    """Why this regular file keeps the tree that holds it: model weights, a game world or a save."""
-    *folders, name = path.lower().split("/")
-    if any(fnmatch(name, glob) for glob in _WORLDS_AND_SAVES):
-        return "game world or save"
-    large = size_bytes >= _LARGE
-    if any(fnmatch(name, glob) for glob in _WEIGHTS):
-        if large or not (_PACKAGE_FOLDERS.intersection(folders) or (name.endswith((".pt", ".pth")) and size_bytes < 1024)):
-            return "model weights"
+class Approval(_Strict):
+    at: AwareDatetime
+    card: str = Field(min_length=1)
+
+
+class ProtectedData(_Strict):
+    """The list. Upper and lower case count as the same in file and folder names."""
+
+    schema_version: Literal[1]
+    about: str
+    approved: Approval
+    groups: tuple[ProtectedGroup, ...] = Field(min_length=1)
+    image_names: tuple[KeptImage, ...]
+
+    def image(self, tags: list[str]) -> KeptImage | None:
+        """The rule that keeps an image with one of these tags."""
+        return next((k for k in self.image_names if any(fnmatchcase(t.lower(), k.name) for t in tags)), None)
+
+    def root(self, path: str) -> ProtectedItem | None:
+        """The listed root that `path` equals, lies in or contains."""
+        for group in self.groups:
+            for root in group.roots:
+                if overlaps(path, root):
+                    return ProtectedItem(group=group.id, label=group.label, path=root)
         return None
-    if not large:
+
+    def folder(self, path: str) -> ProtectedItem | None:
+        """The listed folder that `path` is or lies in."""
+        parts = path.split("/")
+        lowered = [part.lower() for part in parts]
+        for group in self.groups:
+            for folder in group.folders:
+                names = folder.split("/")
+                for start in range(len(parts) - len(names) + 1):
+                    end = start + len(names)
+                    if all(fnmatchcase(a, b) for a, b in zip(lowered[start:end], names, strict=True)):
+                        return ProtectedItem(group=group.id, label=group.label, path="/".join(parts[:end]))
         return None
-    if any(fnmatch(name, glob) for glob in _WEIGHTS_WHEN_LARGE):
-        return "model weights"
-    if folders and folders[-1] == "blobs" and _BLOB.fullmatch(name):
-        return "model weights"
-    # A checkout of ComfyUI has this folder with only small placeholders; a large file there is somebody's model.
-    if any(a.startswith("comfyui") and b == "models" for a, b in pairwise(folders)):
-        return "model weights"
-    return None
 
+    def file(self, path: str, size_bytes: int | None) -> ProtectedItem | None:
+        """Whether this regular file is such data by its name. An unknown size (None) counts as large."""
+        *folders, name = path.lower().split("/")
+        for group in self.groups:
+            if any(fnmatchcase(name, glob) for glob in group.file_names) and not (
+                size_bytes is not None and any(e.covers(folders, name, size_bytes) for e in group.not_when)
+            ):
+                return ProtectedItem(group=group.id, label=group.label, path=path)
+        return None
 
-def protected_entry(path: str, *, is_dir: bool, size_bytes: int) -> str | None:
-    """Reason that names the entry, for the tree walk and for the rules that remove single files."""
-    if is_dir:
-        return f"model folder {path!a}" if model_folder(path) == path else None
-    found = protected_file(path, size_bytes)
-    return None if found is None else f"{found} {path!a}"
+    def entry(self, path: str, *, is_dir: bool, size_bytes: int) -> ProtectedItem | None:
+        """For a walk that visits every entry: a folder counts where it starts, a file by its name."""
+        if is_dir:
+            found = self.folder(path)
+            return found if found is not None and found.path == path else None
+        return self.file(path, size_bytes)

@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from node_retention.domain.cache_marker import CacheMarker
+from node_retention.domain.protection import ProtectedItem
 from node_retention.domain.tree_record import TreeRecord
 
 
@@ -46,7 +47,7 @@ class TreeStats(BaseModel):
     # open path in /proc/<pid>/fd, so a tree that contains one is treated as in use.
     has_socket: bool = False
     # Model weights, a model folder, a game world or a save found in the tree: it stays, whatever the settings say.
-    protected: str | None = None
+    protected: ProtectedItem | None = None
 
     @property
     def newest_ts(self) -> float:
@@ -139,6 +140,9 @@ class Skipped(BaseModel):
     path: str
     size_bytes: int
     reason: str
+    # Set when only the owner's list keeps an entry that a rule would otherwise have judged; `node-retention kept` lists them.
+    protected: ProtectedItem | None = None
+    last_used_ts: float | None = None
 
 
 class TreeProvenance(BaseModel):

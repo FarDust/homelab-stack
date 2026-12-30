@@ -8,7 +8,6 @@ from node_retention.config import Settings
 from node_retention.domain.errors import ProtectedImageError
 from node_retention.domain.models import Outcome
 from node_retention.domain.ports import Docker, FileSystem, JobLedger, Processes
-from node_retention.domain.protection import model_folder, protected_root
 from node_retention.domain.rules import contains_mount, is_within, job_lanes, overlaps, running_job_paths
 
 
@@ -35,19 +34,16 @@ def unsafe_reason(
 ) -> tuple[Outcome, str] | None:
     """Why `path` must not be deleted, or None when it is safe as far as paths go.
 
-    - it neither lies in nor contains a protected root (media library, Docker data, game servers, system trees);
+    - it neither lies in nor contains a root or folder of the owner's list of protected data;
     - the path lies strictly below a configured deletion root (or is a configured cache unit) and has no `..`;
     - no symlink in its ancestry leads elsewhere (`whole_path_resolves` also requires the path itself to be no
       symlink, for walks that descend into it);
     - no mount point lies at or below it, so a removal never crosses into another filesystem;
     - no job that may still run (job ledger) names a path inside it or above it.
     """
-    protected = protected_root(path, tuple(r.as_posix() for r in settings.protected_roots))
+    protected = settings.protected_data.root(path) or settings.protected_data.folder(path)
     if protected is not None:
-        return Outcome.SKIPPED_PROTECTED, f"protected data: {protected} is never removed"
-    models = model_folder(path)
-    if models is not None:
-        return Outcome.SKIPPED_PROTECTED, f"protected data: model folder {models}"
+        return Outcome.SKIPPED_PROTECTED, f"protected data: {protected}"
     if posixpath.normpath(path) != path or not settings.is_allowed_target(path):
         return Outcome.SKIPPED_UNSAFE, "outside the configured retention roots"
     parent = posixpath.dirname(path)

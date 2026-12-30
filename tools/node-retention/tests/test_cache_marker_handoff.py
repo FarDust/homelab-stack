@@ -16,6 +16,7 @@ from node_retention.domain.models import Outcome
 from tests.fakes import (
     GIB,
     HOUR,
+    PROTECTED,
     FakeClock,
     FakeContents,
     FakeCustody,
@@ -139,7 +140,7 @@ def test_local_marker_reader_fails_closed(tmp_path, shape):
     else:
         os.mkfifo(marker)
     with pytest.raises(IncompleteTreeError):
-        read_cache_marker(LocalFileSystem(), str(tmp_path))
+        read_cache_marker(LocalFileSystem(PROTECTED), str(tmp_path))
 
 
 @pytest.mark.parametrize("release", [False, True])

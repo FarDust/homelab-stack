@@ -18,6 +18,8 @@ from node_retention.application.planning import Planner, Ports
 from node_retention.config import Settings
 from node_retention.domain.models import Candidate, Category, Outcome, Plan
 from tests.fakes import (
+    LIST_FILE,
+    PROTECTED,
     FakeContents,
     FakeCustody,
     FakeDocker,
@@ -43,7 +45,7 @@ class World:
         self.root = self.base / "jobs"
         self.root.mkdir()
         values: dict[str, object] = {
-            "host": "node-a",
+            "host": "node-a", "protected_data_file": LIST_FILE,
             "home": self.base / "home",
             "ci_root": self.base / "home" / "ci",
             "tmp_root": self.base / "tmp",
@@ -60,12 +62,12 @@ class World:
         self.docker = FakeDocker()
         self.jobs = FakeLedger()
         self.ports = Ports(
-            fs=LocalFileSystem(),
+            fs=LocalFileSystem(PROTECTED),
             procs=self.procs,
             docker=self.docker,
             clock=Clock(),
             jobs=FakeJobs(self.jobs),
-            outputs=LocalBuildOutputs(),
+            outputs=LocalBuildOutputs(PROTECTED),
         )
 
     def project(self, name: str = "job/client", *, lock: bool = True, age_h: float = 72) -> Path:
@@ -283,10 +285,10 @@ def test_production_wiring_and_logged_plan(world: World, capsys: pytest.CaptureF
 def test_pruning_does_not_reset_folder_age(world: World) -> None:
     project = world.project()
     world.age(project.parent, 72)
-    before = LocalFileSystem().stats(str(project.parent)).newest_mtime
+    before = LocalFileSystem(PROTECTED).stats(str(project.parent)).newest_mtime
     manifest, _ = world.apply()
     assert [e.outcome for e in manifest.entries] == [Outcome.DELETED]
-    assert LocalFileSystem().stats(str(project.parent)).newest_mtime <= before
+    assert LocalFileSystem(PROTECTED).stats(str(project.parent)).newest_mtime <= before
 
 
 def test_symbols_and_other_module_outputs_stay(world: World) -> None:

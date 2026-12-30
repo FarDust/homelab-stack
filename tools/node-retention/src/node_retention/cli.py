@@ -42,6 +42,7 @@ from node_retention.adapters.tree_provenance import WalkTreeProvenance
 from node_retention.application import guard_backoff, image_use, skip_summary
 from node_retention.application.applying import Applier
 from node_retention.application.handle_scan import HandleScanner, HandleStatus
+from node_retention.application.kept_copies import KeptCopies, kept_for_owner
 from node_retention.application.metrics import (
     CHECK_FILE,
     DOCKER_FILE,
@@ -114,7 +115,7 @@ def _warn_skipped_rows(ledger: JobLedger) -> None:
 def _ports(settings: Settings) -> Ports:
     clock = SystemClock()
     return Ports(
-        fs=LocalFileSystem(),
+        fs=LocalFileSystem(settings.protected_data),
         procs=ProcProcesses(),
         docker=DockerCli(settings.textfile_helper_image, build_cache_reader=DockerEngineBuildCache().read),
         clock=clock,
@@ -124,10 +125,10 @@ def _ports(settings: Settings) -> Ports:
         ),
         custody=GitCustody(),
         provenance=WalkTreeProvenance(),
-        outputs=LocalBuildOutputs(),
+        outputs=LocalBuildOutputs(settings.protected_data),
         services=ServiceImagesFile(settings.service_images_file, settings.service_images_max_age_hours * 3600, clock),
         pressure=ProcIoPressure(),
-        tasks=DockerTasks(settings.textfile_helper_image, settings.stopped_task_log_service),
+        tasks=DockerTasks(settings.textfile_helper_image, settings.stopped_task_log_service, settings.protected_data),
         contents=GzipTreeContents(settings.shm_evidence_dir, GitCustody()),
         evidence=TarEvidenceArchive(
             settings.shm_evidence_dir,
@@ -206,6 +207,15 @@ def plan(as_json: JsonFlag = False) -> None:
         sys.stdout.write(result.model_dump_json(indent=2) + "\n")
     if result.protected_image_violations:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def kept() -> None:
+    """Old entries that only the owner's list keeps, as JSON on stdout, for the owner to decide. Nothing is changed."""
+    settings = _settings()
+    result = Planner(settings, _ports(settings)).build(docker_data=False)
+    rows = kept_for_owner(result.skipped)
+    sys.stdout.write(KeptCopies(host=result.host, observed_ts=time.time(), copies=rows).model_dump_json(indent=2) + "\n")
 
 
 def _fail_if_futile(settings: Settings, *, root_free: int, freed: int) -> None:

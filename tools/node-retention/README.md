@@ -10,7 +10,15 @@ uv run --project tools/node-retention node-retention apply         # manifest fi
 uv run --project tools/node-retention node-retention guard         # metrics; tmpfs collection; applies only under the floor
 uv run --project tools/node-retention node-retention guard --no-collect-shm # root guard with independent tmpfs collector
 uv run --project tools/node-retention node-retention shm-gc --dry-run  # idle /dev/shm job trees (drop --dry-run to remove)
+uv run --project tools/node-retention node-retention kept          # old copies that only the owner's list keeps, as JSON
 uv run --project tools/node-retention node-retention verify-images # exit 1 when a protected image is missing or drifted
+```
+
+Data that stays whatever the rules say is listed in one file for all cleaners, which must be on the node before the tool runs
+([decision](../../docs/adr/protected_data_list_adr.md)):
+
+```bash
+sudo install -D -m 644 tools/shared/protected_data.json /etc/homelab/protected-data.json
 ```
 
 Configuration comes from `NODE_RETENTION_*` variables (see `deploy/node-retention.env.example`). Two system
@@ -84,7 +92,7 @@ Run the tests with `uv run --project tools/node-retention pytest`.
 Unused tagged images: `apply` removes an image that no container, service spec or unfinished job uses, once it is older
 than `NODE_RETENTION_IMAGE_UNUSED_DAYS` (14), or `NODE_RETENTION_IMAGE_UNUSED_PRESSURE_DAYS` (3) while Docker's filesystem
 is at least `NODE_RETENTION_DOCKER_PRESSURE_PERCENT` (85) full. It needs `NODE_RETENTION_SERVICE_IMAGES_FILE`. Tags that
-match `NODE_RETENTION_IMAGE_KEEP_GLOBS`, images without a registry digest and unknown cases stay; `plan` lists each reason.
+match `image_names` of the owner's list, images without a registry digest and unknown cases stay; `plan` lists each reason.
 `NODE_RETENTION_IMAGE_UNUSED_ENABLED=false` turns the rule off. The manifest holds every tag and digest, so
 `docker pull <repository>@<digest>` brings a removed image back.
 

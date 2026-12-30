@@ -100,7 +100,7 @@ def _without_secrets(url: str) -> str:
         return address if at and ":" in user else url
     host, slash, tail = rest.partition("/")
     user, _, server = host.rpartition("@")
-    name, _, port = server.partition(":")
+    _, _, port = server.partition(":")
     if re.search("[?#]", user) or (port and "@" in tail) or ("@" in server + tail and re.search("[?#]", server)) or (port and not re.match(r"\d+([?#]|$)", port)):
         return f"{scheme}://(address not shown)"
     cut = re.split("[?#]", server)[0]

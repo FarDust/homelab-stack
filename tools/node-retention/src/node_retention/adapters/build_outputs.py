@@ -7,7 +7,7 @@ import stat
 
 from node_retention.domain.errors import IncompleteTreeError
 from node_retention.domain.models import OutputPartition, ProjectScan
-from node_retention.domain.protection import protected_entry
+from node_retention.domain.protection import ProtectedData
 from node_retention.domain.rules import OUTPUT_NAMES, PROJECT_FILES, is_kept_artifact, matches_any
 
 
@@ -29,6 +29,9 @@ def _entries(path: str) -> list[os.DirEntry[str]]:
 
 
 class LocalBuildOutputs:
+    def __init__(self, protected: ProtectedData) -> None:
+        self._protected = protected
+
     def projects(self, root: str, depth: int, skip_names: list[str]) -> ProjectScan:
         if not os.path.isdir(root) or os.path.islink(root):
             return ProjectScan(projects=[], unlisted=[])
@@ -87,7 +90,7 @@ class LocalBuildOutputs:
                     size = 0
                 seen.add((st.st_dev, st.st_ino))
             is_dir = stat.S_ISDIR(st.st_mode)
-            if protected_entry(current, is_dir=is_dir, size_bytes=st.st_size) is not None:
+            if self._protected.entry(current, is_dir=is_dir, size_bytes=st.st_size) is not None:
                 kept.append(current)
                 return True, 0
             if matches_any(current, protected_globs) or is_kept_artifact(relative, is_dir=stat.S_ISDIR(st.st_mode)):

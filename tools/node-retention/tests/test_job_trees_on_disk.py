@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from node_retention.adapters.local import LocalFileSystem
-from tests.fakes import GIB, HOUR, FakeFs, FakeProcs
+from tests.fakes import GIB, HOUR, PROTECTED, FakeFs, FakeProcs
 from tests.test_shm_trees import MIN, _paths, _plan, _row
 
 JOBS = "/data/agent-jobs"
@@ -62,7 +62,7 @@ def test_the_type_comes_from_the_deepest_mount(tmp_path: Path) -> None:
         "1 0 8:1 / / rw - ext4 /dev/a rw\n2 1 0:5 / /dev/shm rw - tmpfs tmpfs rw\n3 2 8:2 / /dev/shm/jobs rw - xfs /dev/b rw\n",
         encoding="utf-8",
     )
-    fs = LocalFileSystem()
+    fs = LocalFileSystem(PROTECTED)
     if fs.resolve("/dev/shm/x") == "/dev/shm/x":  # POSIX hosts only
         assert fs.filesystem_type("/dev/shm/x", str(table)) == "tmpfs"
         assert fs.filesystem_type("/dev/shm/jobs/x", str(table)) == "xfs"

@@ -21,6 +21,7 @@ from node_retention.domain.models import Outcome
 from tests.fakes import (
     GIB,
     HOUR,
+    PROTECTED,
     FakeClock,
     FakeContents,
     FakeCustody,
@@ -80,7 +81,7 @@ def test_an_entry_removed_between_listing_and_stat_marks_the_tree_changed(
 
     monkeypatch.setattr(os, "lstat", lstat)
     with pytest.raises(TreeChangedError, match="entry vanished while the tree was read") as failure:
-        LocalFileSystem().stats(str(root))
+        LocalFileSystem(PROTECTED).stats(str(root))
     assert isinstance(failure.value.__cause__, FileNotFoundError)
 
 
@@ -99,13 +100,13 @@ def test_a_subdirectory_removed_before_it_is_listed_marks_the_tree_changed(
 
     monkeypatch.setattr(os, "scandir", scandir)
     with pytest.raises(TreeChangedError, match="directory vanished while the tree was read"):
-        LocalFileSystem().stats(str(root))
+        LocalFileSystem(PROTECTED).stats(str(root))
 
 
 @linux_only
 def test_a_missing_root_is_unknown_not_activity(tmp_path: Path) -> None:
     with pytest.raises(IncompleteTreeError, match="cannot stat candidate tree entry") as failure:
-        LocalFileSystem().stats(str(tmp_path / "gone"))
+        LocalFileSystem(PROTECTED).stats(str(tmp_path / "gone"))
     assert not isinstance(failure.value, TreeChangedError)
 
 

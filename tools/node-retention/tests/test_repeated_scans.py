@@ -16,6 +16,7 @@ from tests.fakes import (
     GIB,
     HOUR,
     NOW,
+    PROTECTED,
     FakeClock,
     FakeContents,
     FakeCustody,
@@ -82,7 +83,7 @@ def test_stale_files_of_another_user_are_not_counted(tmp_path: Path, monkeypatch
     cached = cache / "entry"
     cached.write_bytes(b"x" * 8192)
     os.utime(cached, (NOW - 60 * HOUR, NOW - 60 * HOUR))
-    fs = LocalFileSystem()
+    fs = LocalFileSystem(PROTECTED)
     cutoff = NOW - 24 * HOUR
     assert fs.stale_files(cache.as_posix(), cutoff).count == 1
     other = os.getuid() + 1
@@ -106,4 +107,4 @@ def test_a_foreign_file_in_an_own_directory_is_still_counted(tmp_path: Path, mon
 
     monkeypatch.setattr("node_retention.adapters.local.os.getuid", lambda: other)
     monkeypatch.setattr("node_retention.adapters.local.os.stat", stat_directory_as_own)
-    assert LocalFileSystem().stale_files(tmp_path.as_posix(), NOW - 24 * HOUR).count == 1
+    assert LocalFileSystem(PROTECTED).stale_files(tmp_path.as_posix(), NOW - 24 * HOUR).count == 1

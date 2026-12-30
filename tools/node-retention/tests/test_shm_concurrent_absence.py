@@ -14,6 +14,7 @@ from node_retention.domain.models import Outcome
 from tests.fakes import (
     GIB,
     HOUR,
+    PROTECTED,
     FakeClock,
     FakeContents,
     FakeCustody,
@@ -78,7 +79,7 @@ def test_root_absence_revalidated_with_real_lstat(tmp_path: Path, stage: int, in
             return original_device(path)
         if interleaving == "probe-permission":
             raise PermissionError(errno.EACCES, "cannot prove absence", path)
-        return LocalFileSystem().device(path)
+        return LocalFileSystem(PROTECTED).device(path)
 
     fs.on_stats = concurrent_change
     fs.device = strict_device

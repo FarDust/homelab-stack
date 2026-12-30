@@ -14,6 +14,7 @@ from node_retention.domain.models import Plan
 from tests.fakes import (
     GIB,
     HOUR,
+    PROTECTED,
     FakeClock,
     FakeContents,
     FakeCustody,
@@ -71,9 +72,9 @@ def test_a_job_tree_ceiling_covers_a_mount_that_records_one_read_a_day(
 def test_read_recording_comes_from_the_mount_that_holds_the_path(tmp_path: Path, options: str, strict: bool) -> None:
     table = tmp_path / "mountinfo"
     table.write_text(f"1 0 8:1 / / rw,relatime - ext4 x rw\n2 1 0:2 / /dev/shm {options} - tmpfs t rw\n")
-    assert LocalFileSystem().records_every_read("/dev/shm/x", str(table)) is strict
-    assert LocalFileSystem().records_every_read("/dev/shmx", str(table)) is False
-    assert LocalFileSystem().records_every_read("/x", str(tmp_path / "gone")) is False
+    assert LocalFileSystem(PROTECTED).records_every_read("/dev/shm/x", str(table)) is strict
+    assert LocalFileSystem(PROTECTED).records_every_read("/dev/shmx", str(table)) is False
+    assert LocalFileSystem(PROTECTED).records_every_read("/x", str(tmp_path / "gone")) is False
 
 
 @pytest.mark.parametrize(("written_h", "read_h", "goes"), [(32, 12.5, True), (32, 2, False), (23, 12.5, False)])
@@ -108,4 +109,4 @@ def test_a_time_in_the_future_counts_as_the_change_time(tmp_path: Path) -> None:
     file = tmp_path / "f"
     file.write_text("x")
     os.utime(file, (time.time() + 10**8, time.time() + 10**8))
-    assert LocalFileSystem().stats(str(tmp_path)).newest_ts <= time.time() + 1
+    assert LocalFileSystem(PROTECTED).stats(str(tmp_path)).newest_ts <= time.time() + 1

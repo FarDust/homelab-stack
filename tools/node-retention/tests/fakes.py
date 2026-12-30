@@ -10,9 +10,11 @@ from node_retention.config import GIB, Settings
 from node_retention.domain.errors import EvidenceNotSavedError, LedgerUnreadableError
 from node_retention.domain.images import ImageRecord, ServiceImages
 from node_retention.domain.models import DanglingImage, StaleFiles, TreeProvenance, TreeStats
+from node_retention.domain.protection import ProtectedItem
 from node_retention.domain.rules import OpenPrs
 from node_retention.domain.tasks import TaskContainer
 from node_retention.domain.tree_record import TreeContents
+from node_retention.protected_data_file import read_protected_data
 
 NOW = 2_000_000_000.0
 DAY = 86400.0
@@ -43,7 +45,7 @@ class FakeFs:
         self.on_stats = lambda path: None  # hook: runs before each stats() call
         # path prefix -> device id; the longest prefix wins, default ROOT_DEV (tmpfs and Docker's data root apart)
         self.devices: dict[str, int] = {"/dev/shm": SHM_DEV, "/var/lib/docker": DOCKER_DEV}
-        self.protected: dict[str, str] = {}  # tree -> the protected data it holds
+        self.protected: dict[str, ProtectedItem | None] = {}  # tree -> the protected data it holds
         self.filesystems: dict[str, str | None] = {"/dev/shm": "tmpfs"}
         self.records: dict[str, str] = {}  # path of a record file -> its text
 
@@ -415,9 +417,14 @@ class FakeClock:
         return self.at
 
 
+LIST_FILE = Path(__file__).resolve().parents[2] / "shared" / "protected_data.json"
+PROTECTED = read_protected_data(LIST_FILE)
+
+
 def make_settings(tmp: Path, **overrides: object) -> Settings:
     values: dict[str, object] = {
         "host": "node-a",
+        "protected_data_file": LIST_FILE,
         "home": Path("/h"),
         "ci_root": Path("/h/ci"),
         "state_dir": tmp / "state",
@@ -436,7 +443,9 @@ __all__ = [
     "DOCKER_DEV",
     "GIB",
     "HOUR",
+    "LIST_FILE",
     "NOW",
+    "PROTECTED",
     "ROOT_DEV",
     "SHM_DEV",
     "FakeClock",

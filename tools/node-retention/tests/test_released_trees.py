@@ -19,6 +19,7 @@ from tests.fakes import (
     GIB,
     HOUR,
     NOW,
+    PROTECTED,
     FakeClock,
     FakeContents,
     FakeCustody,
@@ -147,7 +148,7 @@ def test_the_change_time_covers_a_copy_with_an_old_write_time(tmp_path: Path) ->
     (tmp_path / "old").write_text("x")
     os.utime(tmp_path / "old", (1, 1))
     os.utime(tmp_path, (1, 1))
-    stats = LocalFileSystem().stats(str(tmp_path))
+    stats = LocalFileSystem(PROTECTED).stats(str(tmp_path))
     assert stats.newest_mtime == 1 and stats.newest_ctime > 1e9
 
 

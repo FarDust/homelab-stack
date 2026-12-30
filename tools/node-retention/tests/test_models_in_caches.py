@@ -13,6 +13,7 @@ from node_retention.application.planning import Planner, Ports
 from node_retention.domain.errors import IncompleteTreeError
 from tests.fakes import (
     NOW,
+    PROTECTED,
     FakeClock,
     FakeContents,
     FakeCustody,
@@ -26,7 +27,7 @@ from tests.fakes import (
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the walk is written for Linux")
 OLD = NOW - 40 * 86400
-FOLDERS = ("huggingface", "torch", "whisper", "clip", "vllm", "llama.cpp", "modelscope")
+FOLDERS = ("models--org--one", "models--org--two")
 
 
 def _file(path: Path, size: int = 4096) -> Path:
@@ -51,7 +52,7 @@ def _plan(tmp_path: Path, fs: LocalFileSystem | None = None, **settings: object)
     cache = tmp_path / "home" / ".cache"
     _age(cache)
     ports = Ports(
-        fs=fs or OldTimes(), procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(FakeLedger()),
+        fs=fs or OldTimes(PROTECTED), procs=FakeProcs(), docker=FakeDocker(), clock=FakeClock(), jobs=FakeJobs(FakeLedger()),
         evidence=FakeEvidence(), contents=FakeContents(), custody=FakeCustody(),
     )
     options = {"cache_roots": [cache], "cache_units": [], "stale_file_units": [], "cache_budget_gib": 0.0, **settings}
@@ -83,14 +84,14 @@ def test_a_weight_file_in_any_folder_keeps_it_and_its_bytes_do_not_count(tmp_pat
     _file(cache / "tool" / "data")
     _, plan, chosen = _plan(tmp_path)
     assert chosen == {str(cache / "tool")}
-    assert plan.budget_used_bytes == LocalFileSystem().stats(str(cache / "tool")).size_bytes
+    assert plan.budget_used_bytes == LocalFileSystem(PROTECTED).stats(str(cache / "tool")).size_bytes
 
 
 def test_a_second_link_to_a_weight_file_is_found(tmp_path: Path) -> None:
     first = _file(tmp_path / "t" / "a" / "data")
     (tmp_path / "t" / "b").mkdir()
     os.link(first, tmp_path / "t" / "b" / "m.gguf")
-    assert LocalFileSystem().stats(str(tmp_path / "t")).protected is not None
+    assert LocalFileSystem(PROTECTED).stats(str(tmp_path / "t")).protected is not None
 
 
 def test_an_unreadable_folder_keeps_its_cache_and_the_rest_goes_on(tmp_path: Path) -> None:
@@ -103,20 +104,20 @@ def test_an_unreadable_folder_keeps_its_cache_and_the_rest_goes_on(tmp_path: Pat
     cache = tmp_path / "home" / ".cache"
     _file(cache / "locked" / "data")
     _file(cache / "tool" / "data")
-    _, _, chosen = _plan(tmp_path, Refuses())
+    _, _, chosen = _plan(tmp_path, Refuses(PROTECTED))
     assert chosen == {str(cache / "tool")}
 
 
 def test_old_file_pruning_leaves_weights_and_model_folders(tmp_path: Path) -> None:
     root = tmp_path / "unit"
-    weight, hub = _file(root / "x" / "m.ckpt"), _file(root / ".cache" / "huggingface" / "ref")
+    weight, hub = _file(root / "x" / "m.ckpt"), _file(root / "models--org--name" / "ref")
     plain = _file(root / "x" / "data")
     _age(root)
-    LocalFileSystem().prune_stale_files(str(root), NOW, lambda: set())
+    LocalFileSystem(PROTECTED).prune_stale_files(str(root), NOW, lambda: set())
     assert weight.exists() and hub.exists() and not plain.exists()
 
 
 def test_build_output_with_a_weight_file_is_split_around_it(tmp_path: Path) -> None:
     weight, plain = _file(tmp_path / "build" / "a" / "m.onnx"), _file(tmp_path / "build" / "b" / "data")
-    split = LocalBuildOutputs().partition(str(tmp_path / "build"), [])
+    split = LocalBuildOutputs(PROTECTED).partition(str(tmp_path / "build"), [])
     assert split.kept == [str(weight)] and split.removals == [str(plain.parent)]

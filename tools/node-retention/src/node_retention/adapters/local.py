@@ -24,7 +24,7 @@ from node_retention.domain.errors import (
 from node_retention.domain.ledger_rows import check_row, malformed_row_hides_no_job, parsed_object
 from node_retention.domain.models import StaleFiles, TreeStats
 from node_retention.domain.mountinfo import parse_mountinfo
-from node_retention.domain.protection import protected_entry
+from node_retention.domain.protection import ProtectedData, ProtectedItem
 from node_retention.domain.rules import FINISHED_EVENTS, in_use
 
 _OCTAL = re.compile(r"\\([0-7]{3})")
@@ -42,6 +42,9 @@ def _plausible(stamp: float, changed: float, now: float) -> float:
 
 
 class LocalFileSystem:
+    def __init__(self, protected: ProtectedData) -> None:
+        self._protected = protected
+
     def children(self, path: str) -> list[str]:
         try:
             with os.scandir(path) as it:
@@ -212,7 +215,7 @@ class LocalFileSystem:
         Hardlinked files are counted once (uv and npm caches hardlink heavily).
         """
         size, newest_m, newest_a, newest_c, has_socket = 0, 0.0, 0.0, 0.0, False
-        protected: str | None = None
+        protected: ProtectedItem | None = None
         now = time.time()
         seen: set[tuple[int, int]] = set()
         stack: list[tuple[str, bool]] = [(path, False)]
@@ -234,7 +237,7 @@ class LocalFileSystem:
             has_socket = has_socket or stat.S_ISSOCK(st.st_mode)
             # Before the hard link shortcut below: a second link to a weight file is still a weight file.
             if protected is None and (is_dir or stat.S_ISREG(st.st_mode)):
-                protected = protected_entry(current, is_dir=is_dir, size_bytes=st.st_size)
+                protected = self._protected.entry(current, is_dir=is_dir, size_bytes=st.st_size)
             if stat.S_ISREG(st.st_mode):
                 if not in_git_dir and os.path.basename(current) not in GIT_METADATA_FILES:
                     newest_a = max(newest_a, _plausible(st.st_atime, st.st_ctime, now))
@@ -280,7 +283,7 @@ class LocalFileSystem:
                 except (FileNotFoundError, PermissionError) as exc:
                     raise IncompleteTreeError(f"cannot stat stale candidate entry: {entry.path}") from exc
                 is_dir = stat.S_ISDIR(st.st_mode)
-                if protected_entry(entry.path, is_dir=is_dir, size_bytes=st.st_size) is not None:
+                if self._protected.entry(entry.path, is_dir=is_dir, size_bytes=st.st_size) is not None:
                     continue
                 if is_dir:
                     stack.append(entry.path)

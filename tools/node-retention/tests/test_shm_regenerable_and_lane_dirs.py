@@ -25,6 +25,7 @@ from node_retention.domain.rules import stray_name_pid
 from tests.fakes import (
     GIB,
     HOUR,
+    PROTECTED,
     FakeClock,
     FakeContents,
     FakeCustody,
@@ -263,13 +264,13 @@ def test_local_find_dirs_returns_outermost_matches_and_never_enters_git_or_links
         (tmp_path / "b" / "node_modules").symlink_to(tmp_path / "a", target_is_directory=True)
     except OSError:
         pytest.skip("symlinks are not permitted on this host")
-    found = LocalFileSystem().find_dirs(str(tmp_path), [".venv", "node_modules", "pytest-of-*"], 3)
+    found = LocalFileSystem(PROTECTED).find_dirs(str(tmp_path), [".venv", "node_modules", "pytest-of-*"], 3)
     assert found == [
         str(tmp_path / "a" / ".venv"),
         str(tmp_path / "a" / "web" / "node_modules"),
         str(tmp_path / "pytest-of-user"),
     ]
-    assert LocalFileSystem().find_dirs(str(tmp_path / "absent"), ["node_modules"], 3) == []
+    assert LocalFileSystem(PROTECTED).find_dirs(str(tmp_path / "absent"), ["node_modules"], 3) == []
 
 
 def test_local_find_dirs_does_not_enter_another_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -290,7 +291,7 @@ def test_local_find_dirs_does_not_enter_another_filesystem(tmp_path: Path, monke
         return OtherDevice(st) if os.fspath(path).endswith("mounted") else st
 
     monkeypatch.setattr("node_retention.adapters.local.os.lstat", lstat)
-    found = LocalFileSystem().find_dirs(str(tmp_path), ["node_modules"], 3)
+    found = LocalFileSystem(PROTECTED).find_dirs(str(tmp_path), ["node_modules"], 3)
     assert found == [str(tmp_path / "plain" / "node_modules")]
 
 
