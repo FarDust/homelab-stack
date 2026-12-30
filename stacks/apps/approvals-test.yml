@@ -1,6 +1,7 @@
 version: '3.9'
 # Short-lived second copy of approvals.yml for the end-to-end test of agent-lifecycle. Stack apps-approvals-test. It has its own database, sealing
-# keys, spool and owner (a test person), and sends no notifications. Remove the stack, its volume, its secrets and this file after the test.
+# keys, spool and owner (a test person), and its
+# notifications go to a topic that nobody reads. Remove the stack, its volume, its secrets and this file after the test.
 # Tailnet only: a private host behind the proxy, no public route.
 services:
   api:
@@ -21,17 +22,22 @@ services:
       - {source: db_dsn, target: db_dsn, uid: '10001', mode: 0400}
       - {source: sealing_keys, target: sealing_keys, uid: '10001', mode: 0400}
       - {source: flags_token, target: flags_token, uid: '10001', mode: 0400}
+      - {source: ntfy_token, target: ntfy_token, uid: '10001', mode: 0400}
     environment:
       ALC_APPROVALS_PUBLIC_URL: https://approvals-test.${LOCAL_DOMAIN?err}
       ALC_APPROVALS_HUMAN_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/${ALC_APPROVALS_HUMAN_REALM:-sigilcore}
       ALC_APPROVALS_MACHINE_ISSUER: https://idp.${LOCAL_DOMAIN?err}/realms/${ALC_APPROVALS_MACHINE_REALM:-cluster-services}
       ALC_APPROVALS_OWNER_SUBJECT: ${ALC_APPROVALS_TEST_OWNER_SUBJECT?err}
       ALC_APPROVALS_OWNER_CLIENT: alc-approvals-app-test
+      ALC_APPROVALS_AUDIENCE: alc-approvals-api-test  # tokens of the test clients are refused by the live service, and the reverse
       ALC_APPROVALS_DATABASE_DSN_FILE: /run/secrets/db_dsn
       ALC_APPROVALS_SEALING_KEYS_FILE: /run/secrets/sealing_keys
       ALC_APPROVALS_SPOOL_MIB: '256'
       ALC_APPROVALS_UNLEASH_URL: https://flags.${LOCAL_DOMAIN?err}/api/frontend
       ALC_APPROVALS_UNLEASH_TOKEN_FILE: /run/secrets/flags_token
+      ALC_APPROVALS_NTFY_URL: http://apps-ntfy_ntfy:8080
+      ALC_APPROVALS_NTFY_TOPIC: alc-approvals-test  # nobody reads it; a purge waits until its notice is accepted
+      ALC_APPROVALS_NTFY_TOKEN_FILE: /run/secrets/ntfy_token
     deploy:
       replicas: 1  # one process owns the spool and the memory of used proofs
       placement:
@@ -82,3 +88,6 @@ secrets:
   flags_token:
     external: true
     name: alc_approvals_flags_token_v${ALC_APPROVALS_FLAGS_SECRET_VERSION:-1}
+  ntfy_token:
+    external: true
+    name: alc_approvals_test_ntfy_token_v1
