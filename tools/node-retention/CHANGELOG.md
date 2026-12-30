@@ -18,6 +18,14 @@
 - When the filesystem type of a jobs root is unknown, `shm-gc` removes nothing and fails.
 - A repository that Git cannot read is named in the record. The file list of a tree that stays is dropped.
 
+## 0.24.2
+
+- Fix: a commit counts as stored elsewhere only on a remote-tracking branch whose remote is a real server (https or ssh on another
+  host). Two clones of each other, a clone of a bundle, and a clone whose local origin was gone used to count, so their unpushed
+  commits could go with the folder.
+- Fix: a full run no longer stops when Docker has no build cache to free. The daemon then leaves the figure out of its answer, which
+  was read as a broken answer.
+
 ## 0.24.1
 
 - Fix: on a pytest scratch volume, directories that can never be removed (another name, a link, a live run) are no longer

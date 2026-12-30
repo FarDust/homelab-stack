@@ -84,6 +84,9 @@ def _age_everything(root: Path, seconds: float) -> None:
     os.utime(root, (past, past))
 
 
+SERVER = "https://git.example.org/repo.git"  # the clones of these tests stand for clones of a server
+
+
 def _pushed_job_tree(base: Path, name: str) -> Path:
     """A finished job's tree: a clone whose work is all on its remote, with a .gitignore and an ignored output."""
     remote = base / f"{name}-remote.git"
@@ -99,6 +102,7 @@ def _pushed_job_tree(base: Path, name: str) -> Path:
     tree = base / "agent-jobs" / name
     tree.mkdir(parents=True)
     _git(tree, "clone", "-q", "--branch", "main", str(remote), "src")
+    _git(tree / "src", "remote", "set-url", "origin", SERVER)
     (tree / "src" / "out").mkdir()
     (tree / "src" / "out" / "build.log").write_text("ok\n")
     _age_everything(tree, OLD)
@@ -141,6 +145,8 @@ def _tree_with_submodule(base: Path) -> Path:
         "src",
     )
     assert (tree / "src" / "sub" / ".git").is_file()
+    for repo in (tree / "src", tree / "src" / "sub"):
+        _git(repo, "remote", "set-url", "origin", SERVER)
     shutil.rmtree(sub_tree)
     _age_everything(tree, OLD)
     return tree

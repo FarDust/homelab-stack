@@ -5,6 +5,12 @@
 - `tools/node-retention` 0.25.0 reads one owner's list of data that stays, applies the memory rules for job trees only to memory, and records
   files, commits and owners before a tree goes. See [the list ADR](docs/adr/protected_data_list_adr.md).
 
+- `tools/node-retention` 0.24.2: unpushed commits are kept unless a real Git server has them. See
+  [the ADR](docs/adr/node_disk_retention_adr.md).
+
+- `host-config/cloudflared` moves the token of a connector installed on a node from its command line to a file only root can
+  read. See [the ADR](docs/adr/cloudflared_tunnel_token_secret_adr.md).
+
 - Fix: the Loki replica server gets 512M instead of 192M, from a measured peak of 391 MB. It holds the whole file list, which
   grew eightfold, and the kernel stopped it six times in a week. See [the ADR](docs/adr/loki_sync_memory_budget_adr.md).
 
