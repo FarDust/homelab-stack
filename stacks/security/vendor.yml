@@ -13,6 +13,11 @@ services:
       replicas: 1
       restart_policy:
         condition: any
+      placement:
+        constraints:
+          # The only way in from outside stays on a node that is always on; docs/adr/cloudflared_tunnel_token_secret_adr.md
+          - node.labels.storage.manager == true
+          - node.labels.node.ephemeral != true
     networks:
       - traefik-public
 

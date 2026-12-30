@@ -36,6 +36,18 @@ def test_login_services_restart_after_any_exit(stack: str, name: str) -> None:
     assert "max_attempts" not in policy
 
 
+def test_the_shared_login_middleware_lives_with_the_login_service() -> None:
+    """Traefik forgets the labels of a stopped service, and every router that names the middleware then stops too."""
+    prefix = "traefik.http.middlewares.oauth2-proxy-forward-auth."
+    owners = {
+        (path.name, name)
+        for path in (ROOT / "stacks").glob("*/*.yml")
+        for name, service in ((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("services") or {}).items()
+        if prefix in str((service.get("deploy") or {}).get("labels"))
+    }
+    assert owners == {("identity-gateway.yml", "oauth2-proxy")}
+
+
 def test_docker_health_check_tolerates_a_saturated_node() -> None:
     check = _service("identity", "keycloak")["healthcheck"]
     assert "/health/live" in check["test"][-1]

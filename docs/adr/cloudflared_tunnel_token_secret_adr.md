@@ -13,6 +13,9 @@ Only the file form keeps the value out of those places.
 - The Swarm service mounts the token as the secret `cloudflare_n8n_tunnel_token`, readable only by the user of the image
   (65532), and starts with `--token-file /run/secrets/cloudflare_n8n_tunnel_token`.
 - `CLOUDFLARE_N8N_TUNNEL_TOKEN` leaves the environment contract and `.env.example`. The source file under `secrets/` stays.
+- The connector runs only on the stable nodes (`storage.manager`, not ephemeral), added 2026-12-29. It is the only way in from
+  outside. Without a constraint it moved to an ephemeral node whose `traefik-public` network did not reach the node of the
+  service behind it, and every outside request ended in a 502 after 30 seconds while the connector itself looked healthy.
 
 ## Alternatives
 

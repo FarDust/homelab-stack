@@ -21,6 +21,12 @@ def test_a_connector_is_found():
 
 
 @pytest.mark.parametrize("service", SERVICES)
+def test_the_connector_stays_on_the_stable_nodes(service):
+    constraints = service["deploy"]["placement"]["constraints"]
+    assert set(constraints) == {"node.labels.storage.manager == true", "node.labels.node.ephemeral != true"}
+
+
+@pytest.mark.parametrize("service", SERVICES)
 def test_the_token_is_a_mounted_secret(service):
     command = service["command"] if isinstance(service["command"], list) else service["command"].split()
     assert "--token" not in command and not any(part.startswith("--token=") for part in command)
